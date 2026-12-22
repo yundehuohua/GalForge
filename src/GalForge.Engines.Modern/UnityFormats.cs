@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Text;
 using AssetsTools.NET;
 using AssetsTools.NET.Extra;
@@ -81,6 +82,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         AssetsManager? manager = null;
         AssetsManager? unpackedManager = null;
         MemoryStream? sourceMem = null;
+        FileStream? tempFileStream = null;
         MemoryStream? unpackedMem = null;
         FileStream? unpackedFileStream = null;
         bool ownershipTransferred = false;
@@ -111,7 +113,9 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                 Directory.CreateDirectory(baseTmp);
                 tempFile = Path.Combine(baseTmp, $"galforge-unity-{Guid.NewGuid():N}.bundle");
                 await CopyBoundedToFileAsync(source, tempFile, context.Limits.MaxTempDiskBytes, context.CancellationToken).ConfigureAwait(false);
-                bunInst = manager.LoadBundleFile(tempFile, unpackIfPacked: false);
+                // Open the stream explicitly so failure cleanup can always close it even if LoadBundleFile throws before registration.
+                tempFileStream = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read);
+                bunInst = manager.LoadBundleFile(tempFileStream, virtualName, unpackIfPacked: false);
             }
 
             long totalDecompressed = 0;
@@ -168,6 +172,10 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                     manager = null;
                     sourceMem?.Dispose();
                     sourceMem = null;
+                    tempFileStream?.Dispose();
+                    tempFileStream = null;
+                    CleanupTemp(tempFile);
+                    tempFile = null;
                 }
                 else
                 {
@@ -196,6 +204,8 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                     activeManager = unpackedManager;
                     manager.UnloadAll();
                     manager = null;
+                    tempFileStream?.Dispose();
+                    tempFileStream = null;
                     CleanupTemp(tempFile);
                     tempFile = null;
                 }
@@ -231,7 +241,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             }
 
             var session = new UnityBundleSession(
-                virtualName, source, activeManager, activeBundle, entries, sourceMem, unpackedMem, unpackedFileStream, tempFile, unpackedTempFile);
+                virtualName, source, activeManager, activeBundle, entries, sourceMem, tempFileStream, unpackedMem, unpackedFileStream, tempFile, unpackedTempFile);
             ownershipTransferred = true;
             return Result<IArchiveSession>.Ok(session);
         }
@@ -261,6 +271,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                 unpackedManager?.UnloadAll();
                 manager?.UnloadAll();
                 unpackedFileStream?.Dispose();
+                tempFileStream?.Dispose();
                 unpackedMem?.Dispose();
                 sourceMem?.Dispose();
                 CleanupTemp(tempFile);
@@ -278,10 +289,10 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                 return Result.Fail(DiagnosticCode.MalformedData, "Invalid UnityFS header signature.");
 
             if (source.Length - pos < 4) return Result.Fail(DiagnosticCode.MalformedData, "Truncated UnityFS version.");
-            _ = source.ReadUInt32BE(pos);
+            uint formatVersion = source.ReadUInt32BE(pos);
             pos += 4;
 
-            if (!TrySkipAsciiZ(source, ref pos, 64, out _) || !TrySkipAsciiZ(source, ref pos, 64, out _))
+            if (!TrySkipAsciiZ(source, ref pos, 64, out string genVer) || !TrySkipAsciiZ(source, ref pos, 64, out string engVer))
                 return Result.Fail(DiagnosticCode.MalformedData, "Invalid UnityFS version strings.");
 
             // size(8) + compressedBlocksInfoSize(4) + uncompressedBlocksInfoSize(4) + flags(4) = 20 bytes
@@ -292,18 +303,98 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             long declaredSize = declaredSizeU <= long.MaxValue ? (long)declaredSizeU : -1;
             uint compBlocksInfo = source.ReadUInt32BE(pos + 8);
             uint uncompBlocksInfo = source.ReadUInt32BE(pos + 12);
+            uint flags = source.ReadUInt32BE(pos + 16);
 
             if (declaredSize <= 0 || declaredSize > source.Length)
                 return Result.Fail(DiagnosticCode.MalformedData, $"UnityFS declared size ({declaredSize}) exceeds source length ({source.Length}).");
 
             long metaCap = Math.Min(limits.MaxIndexBytes, limits.MaxMemoryCacheBytes);
-            if (compBlocksInfo > metaCap || uncompBlocksInfo > metaCap)
+            uint compType = flags & 0x3F;
+            if (compType > 3)
+                return Result.Fail(DiagnosticCode.UnsupportedVariant, $"Unsupported UnityFS blocks info compression type {compType}.");
+
+            if (compType == 1)
+            {
+                long lzmaCap = Math.Min(metaCap, 4L * 1024 * 1024);
+                if (compBlocksInfo > lzmaCap || uncompBlocksInfo > lzmaCap)
+                    return Result.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"UnityFS LZMA blocks info metadata ({compBlocksInfo}/{uncompBlocksInfo} bytes) exceeds limit ({lzmaCap}).");
+            }
+            else if (compBlocksInfo > metaCap || uncompBlocksInfo > metaCap)
+            {
                 return Result.Fail(
                     DiagnosticCode.ResourceLimitExceeded,
                     $"UnityFS blocks info metadata ({compBlocksInfo}/{uncompBlocksInfo} bytes) exceeds limit ({metaCap}).");
+            }
 
-            if (compBlocksInfo > source.Length)
-                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS compressed blocks info exceeds file length.");
+            // Compute exact blocksInfo offset matching AssetsTools.NET 3.0.6 AssetBundleHeader.GetBundleInfoOffset.
+            long blocksInfoOffset;
+            if ((flags & 0x80) != 0)
+            {
+                blocksInfoOffset = declaredSize - compBlocksInfo;
+            }
+            else
+            {
+                long baseHeader = genVer.Length + engVer.Length + 26L;
+                long rawOffset = (flags & 0x100) != 0 ? baseHeader + 10L : baseHeader + sig.Length + 1L;
+                blocksInfoOffset = formatVersion >= 7 ? (rawOffset + 15L) & ~15L : rawOffset;
+            }
+
+            if (blocksInfoOffset < 0 || blocksInfoOffset > source.Length || compBlocksInfo > source.Length - blocksInfoOffset)
+                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS blocks info range exceeds file length.");
+
+            if (uncompBlocksInfo < 24)
+                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS blocks info is truncated.");
+
+            if (compType == 1)
+            {
+                return Result.Ok();
+            }
+
+            byte[] compBytes = source.ReadBytesAt(blocksInfoOffset, (int)compBlocksInfo);
+            byte[] blocksInfo;
+            if (compType == 0)
+            {
+                if (compBlocksInfo != uncompBlocksInfo)
+                    return Result.Fail(DiagnosticCode.MalformedData, "Uncompressed UnityFS blocks info size mismatch.");
+                blocksInfo = compBytes;
+            }
+            else
+            {
+                blocksInfo = new byte[uncompBlocksInfo];
+                var lz4Res = DecompressLz4Block(compBytes, blocksInfo);
+                if (!lz4Res.IsSuccess) return lz4Res;
+            }
+
+            const int MaxBlockCount = 65536;
+            int blockCountRaw = BinaryPrimitives.ReadInt32BigEndian(blocksInfo.AsSpan(16, 4));
+            if (blockCountRaw < 0)
+                return Result.Fail(DiagnosticCode.MalformedData, $"UnityFS negative block count ({blockCountRaw}).");
+            if (blockCountRaw > MaxBlockCount)
+                return Result.Fail(DiagnosticCode.ResourceLimitExceeded, $"UnityFS block count ({blockCountRaw}) exceeds limit ({MaxBlockCount}).");
+            if ((long)blockCountRaw * 10 > blocksInfo.Length - 24)
+                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS block table exceeds blocks info length.");
+
+            long totalDecompressed = 0;
+            int cursor = 20;
+            for (int i = 0; i < blockCountRaw; i++, cursor += 10)
+            {
+                uint blkDecomp = BinaryPrimitives.ReadUInt32BigEndian(blocksInfo.AsSpan(cursor, 4));
+                totalDecompressed = checked(totalDecompressed + blkDecomp);
+                if (totalDecompressed > limits.MaxExtractionBytes)
+                    return Result.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"UnityFS declared decompressed payload exceeds MaxExtractionBytes ({limits.MaxExtractionBytes}).");
+            }
+
+            int dirCountRaw = BinaryPrimitives.ReadInt32BigEndian(blocksInfo.AsSpan(cursor, 4));
+            if (dirCountRaw < 0)
+                return Result.Fail(DiagnosticCode.MalformedData, $"UnityFS negative directory count ({dirCountRaw}).");
+            if (dirCountRaw > limits.MaxEntryCount)
+                return Result.Fail(DiagnosticCode.ResourceLimitExceeded, $"UnityFS directory count ({dirCountRaw}) exceeds limit ({limits.MaxEntryCount}).");
+            if ((long)dirCountRaw * 21 > blocksInfo.Length - (24L + (long)blockCountRaw * 10))
+                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS directory table exceeds blocks info length.");
 
             return Result.Ok();
         }
@@ -311,6 +402,75 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         {
             return Result.Fail(DiagnosticCode.MalformedData, $"Malformed UnityFS header: {ex.Message}");
         }
+    }
+
+    private static Result DecompressLz4Block(ReadOnlySpan<byte> src, byte[] dst)
+    {
+        int srcPos = 0;
+        int dstPos = 0;
+
+        while (srcPos < src.Length)
+        {
+            byte token = src[srcPos++];
+            int litLen = token >> 4;
+            if (litLen == 15)
+            {
+                byte b;
+                do
+                {
+                    if (srcPos >= src.Length)
+                        return Result.Fail(DiagnosticCode.MalformedData, "Truncated LZ4 literal length in UnityFS blocks info.");
+                    b = src[srcPos++];
+                    if (litLen > int.MaxValue - b)
+                        return Result.Fail(DiagnosticCode.MalformedData, "LZ4 literal length overflow in UnityFS blocks info.");
+                    litLen += b;
+                } while (b == 255);
+            }
+
+            if (litLen > src.Length - srcPos || litLen > dst.Length - dstPos)
+                return Result.Fail(DiagnosticCode.MalformedData, "LZ4 literals exceed bounds in UnityFS blocks info.");
+
+            src.Slice(srcPos, litLen).CopyTo(dst.AsSpan(dstPos, litLen));
+            srcPos += litLen;
+            dstPos += litLen;
+
+            if (srcPos >= src.Length) break;
+
+            if (src.Length - srcPos < 2)
+                return Result.Fail(DiagnosticCode.MalformedData, "Truncated LZ4 match offset in UnityFS blocks info.");
+            int offset = src[srcPos] | (src[srcPos + 1] << 8);
+            srcPos += 2;
+            if (offset == 0 || offset > dstPos)
+                return Result.Fail(DiagnosticCode.MalformedData, "Invalid LZ4 match offset in UnityFS blocks info.");
+
+            int matchLen = (token & 0x0F) + 4;
+            if ((token & 0x0F) == 15)
+            {
+                byte b;
+                do
+                {
+                    if (srcPos >= src.Length)
+                        return Result.Fail(DiagnosticCode.MalformedData, "Truncated LZ4 match length in UnityFS blocks info.");
+                    b = src[srcPos++];
+                    if (matchLen > int.MaxValue - b)
+                        return Result.Fail(DiagnosticCode.MalformedData, "LZ4 match length overflow in UnityFS blocks info.");
+                    matchLen += b;
+                } while (b == 255);
+            }
+
+            if (matchLen > dst.Length - dstPos)
+                return Result.Fail(DiagnosticCode.MalformedData, "LZ4 match exceeds output bounds in UnityFS blocks info.");
+
+            for (int i = 0; i < matchLen; i++)
+            {
+                dst[dstPos] = dst[dstPos - offset];
+                dstPos++;
+            }
+        }
+
+        return dstPos == dst.Length
+            ? Result.Ok()
+            : Result.Fail(DiagnosticCode.MalformedData, $"UnityFS blocks info LZ4 output length mismatch ({dstPos} != {dst.Length}).");
     }
 
     private static bool TrySkipAsciiZ(IBinarySource source, ref long pos, int maxLen, out string text)
@@ -413,6 +573,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         BundleFileInstance bunInst,
         List<UnityEntry> entries,
         MemoryStream? sourceMem,
+        FileStream? tempFileStream,
         MemoryStream? unpackedMem,
         FileStream? unpackedFileStream,
         string? tempFile,
@@ -471,6 +632,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         {
             manager.UnloadAll();
             unpackedFileStream?.Dispose();
+            tempFileStream?.Dispose();
             unpackedMem?.Dispose();
             sourceMem?.Dispose();
             CleanupTemp(tempFile);

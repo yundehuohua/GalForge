@@ -36,6 +36,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private long _previewSeq;
     private string? _lastOpenedRoot;
     private readonly StudioSessionManager _studio = new();
+    private readonly SemaphoreSlim _studioSaveGate = new(1, 1);
+    private long _studioRevision;
     private bool _suppressLayerRefresh;
     private bool _suppressTreeSelectionLoad;
     private readonly AudioPreviewService _audioPlayer = new();
@@ -136,6 +138,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     partial void OnSearchQueryChanged(string value) => ApplyEntryFilter();
     partial void OnMediaFilterIndexChanged(int value) => ApplyEntryFilter();
+    partial void OnStudioTitleChanged(string value) => BumpStudioRevision();
+    partial void OnStudioCanvasWidthChanged(int value) => BumpStudioRevision();
+    partial void OnStudioCanvasHeightChanged(int value) => BumpStudioRevision();
+
+    private void BumpStudioRevision() => Interlocked.Increment(ref _studioRevision);
 
     partial void OnSelectedTreeNodeChanged(VfsTreeNodeViewModel? value)
     {
@@ -147,6 +154,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     partial void OnSelectedFileNodeChanged(VfsNode? value)
     {
+        Interlocked.Increment(ref _previewSeq);
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
@@ -154,7 +162,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             var cts = new CancellationTokenSource();
             _previewCts = cts;
-            long seq = Interlocked.Increment(ref _previewSeq);
+            long seq = Volatile.Read(ref _previewSeq);
             _ = PreviewNodeGuardedAsync(value, seq, cts.Token);
         }
     }
@@ -706,6 +714,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 StudioCanvasWidth = Math.Max(1, w);
                 StudioCanvasHeight = Math.Max(1, h);
                 StudioTitle = node.Name;
+                BumpStudioRevision();
                 SelectedTabIndex = 1;
                 await RefreshStudioPreviewAsync();
                 return;
@@ -730,6 +739,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         StudioCanvasWidth = Math.Max(StudioCanvasWidth, singleImg.Width);
         StudioCanvasHeight = Math.Max(StudioCanvasHeight, singleImg.Height);
         StudioTitle = node.Name;
+        BumpStudioRevision();
         SelectedTabIndex = 1;
         await RefreshStudioPreviewAsync();
     }
@@ -740,14 +750,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         foreach (string fp in filePaths)
         {
             string full = Path.GetFullPath(fp);
-            long fileLen = new FileInfo(full).Length;
-            if (fileLen > ResourceLimits.Default.MaxDecodedImageBytes)
+            var readRes = await StudioSessionManager.ReadFileBoundedAsync(full, ResourceLimits.Default.MaxDecodedImageBytes);
+            if (!readRes.IsSuccess)
             {
-                AddDiagnostic(DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"图像文件超出大小上限: {full}", full));
+                AddDiagnostic(readRes.Error!);
                 continue;
             }
 
-            byte[] bytes = await File.ReadAllBytesAsync(full);
+            byte[] bytes = readRes.Value;
             var dec = StraightAlphaImageDecoder.DecodeBytes(bytes, ResourceLimits.Default, full);
             if (!dec.IsSuccess)
             {
@@ -773,6 +783,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 0,
                 StudioLayers.Count,
                 true)));
+            BumpStudioRevision();
         }
 
         SelectedStudioLayer = StudioLayers.LastOrDefault();
@@ -821,14 +832,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var relFiles = new List<(string FilePath, int Width, int Height)>(imgFiles.Length);
         foreach (var item in imgFiles)
         {
-            long fileLen = new FileInfo(item.FilePath).Length;
-            if (fileLen > ResourceLimits.Default.MaxDecodedImageBytes)
+            var readRes = await StudioSessionManager.ReadFileBoundedAsync(item.FilePath, ResourceLimits.Default.MaxDecodedImageBytes);
+            if (!readRes.IsSuccess)
             {
-                AddDiagnostic(DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"图像文件超出大小上限: {item.FilePath}", item.FilePath));
+                AddDiagnostic(readRes.Error!);
                 continue;
             }
             string rel = Path.GetRelativePath(rootCheck.Value, item.FilePath).Replace('\\', '/');
-            _studio.ImageCache[rel] = await File.ReadAllBytesAsync(item.FilePath);
+            _studio.ImageCache[rel] = readRes.Value;
             relFiles.Add((rel, item.Width, item.Height));
         }
 
@@ -844,20 +855,38 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public async Task SaveStudioProjectAsync(string outputPath)
     {
         if (StudioLayers.Count == 0) return;
-        var saved = await _studio.SaveProjectPortableAsync(
-            outputPath,
-            BuildCurrentComposition(),
-            _extractionService,
-            BuildContext(null, CancellationToken.None));
-        if (!saved.IsSuccess)
+        await _studioSaveGate.WaitAsync();
+        try
         {
-            AddDiagnostic(saved.Error!);
-            StatusText = $"保存项目失败（已中止，避免覆盖或损坏）: {saved.Error!.Message}";
-            return;
-        }
+            if (StudioLayers.Count == 0) return;
+            long rev = Volatile.Read(ref _studioRevision);
+            var snapshotComp = BuildCurrentComposition();
+            var saved = await _studio.SaveProjectPortableAsync(
+                outputPath,
+                snapshotComp,
+                _extractionService,
+                BuildContext(null, CancellationToken.None));
+            if (!saved.IsSuccess)
+            {
+                AddDiagnostic(saved.Error!);
+                StatusText = $"保存项目失败（已中止，避免覆盖或损坏）: {saved.Error!.Message}";
+                return;
+            }
 
-        LoadComposition(saved.Value, _studio.AuthorizedBaseDir);
-        StatusText = $"项目已安全保存（含可移植图层路径）: {outputPath}";
+            if (Volatile.Read(ref _studioRevision) == rev)
+            {
+                LoadComposition(saved.Value, _studio.AuthorizedBaseDir);
+                StatusText = $"项目已安全保存（含可移植图层路径）: {outputPath}";
+            }
+            else
+            {
+                StatusText = $"项目快照已保存至 {outputPath}（保存期间检测到新的编辑，已保留当前画布状态）";
+            }
+        }
+        finally
+        {
+            _studioSaveGate.Release();
+        }
     }
 
     public async Task LoadStudioProjectAsync(string projectPath)
@@ -870,8 +899,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        _studio.Clear();
-        LoadComposition(loaded.Value, Path.GetDirectoryName(Path.GetFullPath(projectPath)));
+        await _studioSaveGate.WaitAsync();
+        try
+        {
+            BumpStudioRevision();
+            _studio.Clear();
+            LoadComposition(loaded.Value, Path.GetDirectoryName(Path.GetFullPath(projectPath)));
+        }
+        finally
+        {
+            _studioSaveGate.Release();
+        }
         await RefreshStudioPreviewAsync();
         StatusText = $"已打开项目: {loaded.Value.Name}";
     }
@@ -949,13 +987,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             if (cacheSnapshot.ContainsKey(layer.SourceRef) || string.IsNullOrEmpty(baseDirSnapshot)) continue;
             var safe = SafePathValidator.ResolveSafeFullPath(baseDirSnapshot, layer.SourceRef);
-            if (safe.IsSuccess && File.Exists(safe.Value))
+            if (!safe.IsSuccess) continue;
+            var readRes = await StudioSessionManager.ReadFileBoundedAsync(safe.Value, ResourceLimits.Default.MaxDecodedImageBytes);
+            if (readRes.IsSuccess)
             {
-                long len = new FileInfo(safe.Value).Length;
-                if (len <= ResourceLimits.Default.MaxDecodedImageBytes)
-                {
-                    cacheSnapshot[layer.SourceRef] = await File.ReadAllBytesAsync(safe.Value);
-                }
+                cacheSnapshot[layer.SourceRef] = readRes.Value;
             }
         }
 
@@ -1122,6 +1158,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (idx <= 0) return;
         StudioLayers.Move(idx, idx - 1);
         ReindexLayers();
+        BumpStudioRevision();
         _ = RefreshStudioPreviewAsync();
     }
 
@@ -1133,6 +1170,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (idx < 0 || idx >= StudioLayers.Count - 1) return;
         StudioLayers.Move(idx, idx + 1);
         ReindexLayers();
+        BumpStudioRevision();
         _ = RefreshStudioPreviewAsync();
     }
 
@@ -1237,6 +1275,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 nameof(StudioLayerViewModel.Opacity) or
                 nameof(StudioLayerViewModel.BlendMode))
             {
+                BumpStudioRevision();
                 _ = RefreshStudioPreviewAsync();
             }
         };
@@ -1244,6 +1283,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void LoadComposition(SpriteCompositionDefinition def, string? baseDir)
     {
+        BumpStudioRevision();
         _studio.AuthorizedBaseDir = baseDir;
         StudioTitle = def.Name;
         StudioCanvasWidth = Math.Max(1, def.CanvasWidth);
@@ -1352,6 +1392,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         PreviewBitmap?.Dispose();
         StudioPreviewBitmap?.Dispose();
         _activeCts?.Dispose();
+        _studioSaveGate.Dispose();
         if (_vfs is not null) await _vfs.DisposeAsync();
     }
 }

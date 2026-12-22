@@ -178,19 +178,106 @@ public sealed class StudioSessionManager
             return safe.MapFailure<byte[]>();
         }
 
-        if (!File.Exists(safe.Value))
-        {
-            return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer image file not found: {sourceRef}", sourceRef);
-        }
+        return await ReadFileBoundedAsync(safe.Value, limits.MaxDecodedImageBytes, cancellationToken).ConfigureAwait(false);
+    }
 
-        long fileLen = new FileInfo(safe.Value).Length;
-        if (fileLen > limits.MaxDecodedImageBytes)
+    public static async ValueTask<Result<byte[]>> ReadFileBoundedAsync(
+        string path,
+        long maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
         {
-            return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, $"Layer image file ({fileLen} bytes) exceeds limit ({limits.MaxDecodedImageBytes}).", sourceRef);
-        }
+            long effectiveCap = Math.Min(maxBytes, int.MaxValue);
+            await using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (fs.Length > effectiveCap)
+            {
+                return Result<byte[]>.Fail(
+                    DiagnosticCode.ResourceLimitExceeded,
+                    $"File ({fs.Length} bytes) exceeds limit ({effectiveCap}).",
+                    path);
+            }
 
-        byte[] bytes = await File.ReadAllBytesAsync(safe.Value, cancellationToken).ConfigureAwait(false);
-        return Result<byte[]>.Ok(bytes);
+            using var ms = new MemoryStream((int)Math.Max(0, fs.Length));
+            byte[] buf = new byte[81920];
+            long total = 0;
+            while (true)
+            {
+                int remaining = (int)Math.Min(buf.Length, effectiveCap - total + 1);
+                int n = await fs.ReadAsync(buf.AsMemory(0, remaining), cancellationToken).ConfigureAwait(false);
+                if (n == 0) break;
+                total += n;
+                if (total > effectiveCap)
+                {
+                    return Result<byte[]>.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"File grew beyond limit ({effectiveCap} bytes) while reading.",
+                        path);
+                }
+                ms.Write(buf, 0, n);
+            }
+
+            return Result<byte[]>.Ok(ms.ToArray());
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer image file not found: {path}", path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.IoError, ex.Message, path);
+        }
+    }
+
+    public static Result<byte[]> ReadFileBounded(
+        string path,
+        long maxBytes,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
+            long effectiveCap = Math.Min(maxBytes, int.MaxValue);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, FileOptions.SequentialScan);
+            if (fs.Length > effectiveCap)
+            {
+                return Result<byte[]>.Fail(
+                    DiagnosticCode.ResourceLimitExceeded,
+                    $"File ({fs.Length} bytes) exceeds limit ({effectiveCap}).",
+                    path);
+            }
+
+            using var ms = new MemoryStream((int)Math.Max(0, fs.Length));
+            byte[] buf = new byte[81920];
+            long total = 0;
+            while (true)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int remaining = (int)Math.Min(buf.Length, effectiveCap - total + 1);
+                int n = fs.Read(buf, 0, remaining);
+                if (n == 0) break;
+                total += n;
+                if (total > effectiveCap)
+                {
+                    return Result<byte[]>.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"File grew beyond limit ({effectiveCap} bytes) while reading.",
+                        path);
+                }
+                ms.Write(buf, 0, n);
+            }
+
+            return Result<byte[]>.Ok(ms.ToArray());
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer image file not found: {path}", path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.IoError, ex.Message, path);
+        }
     }
 
     public static ValueTask<Result<DecodedImage>> ResolveLayerFromSnapshotAsync(
@@ -215,18 +302,17 @@ public sealed class StudioSessionManager
                 return ValueTask.FromResult(safe.MapFailure<DecodedImage>());
             }
 
-            if (File.Exists(safe.Value))
+            var readRes = ReadFileBounded(safe.Value, limits.MaxDecodedImageBytes, ct);
+            if (!readRes.IsSuccess)
             {
-                long len = new FileInfo(safe.Value).Length;
-                if (len > limits.MaxDecodedImageBytes)
+                if (readRes.Error!.Code != DiagnosticCode.MissingCompanion)
                 {
-                    return ValueTask.FromResult(Result<DecodedImage>.Fail(
-                        DiagnosticCode.ResourceLimitExceeded,
-                        $"Layer image file ({len} bytes) exceeds limit ({limits.MaxDecodedImageBytes}).",
-                        layer.LayerId));
+                    return ValueTask.FromResult(readRes.MapFailure<DecodedImage>());
                 }
-
-                bytes = File.ReadAllBytes(safe.Value);
+            }
+            else
+            {
+                bytes = readRes.Value;
             }
         }
 

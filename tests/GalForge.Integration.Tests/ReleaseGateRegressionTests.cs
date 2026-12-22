@@ -28,9 +28,23 @@ public sealed class ReleaseGateRegressionTests
     public async Task Gate1_CompressedLz4UnityBundleExtractsExactPayload(bool inMemory)
     {
         byte[] expected = inMemory
-            ? "DATA"u8.ToArray()
-            : Enumerable.Range(0, 2048).Select(i => (byte)((i * 37 + 13) & 0xFF)).ToArray();
+            ? Enumerable.Range(0, 512).Select(i => (byte)(i & 0x0F)).ToArray()
+            : Enumerable.Range(0, 4096).Select(i => (byte)(i < 2048 ? (i * 37 + 13) & 0xFF : 0x42)).ToArray();
         byte[] packed = BuildRealLz4UnityFsBundle([("payload.bin", expected, 0u)]);
+
+        // Confirm AssetsTools.NET genuinely LZ4-compressed the data block rather than storing it raw,
+        // and confirm the temp-file case genuinely exceeds MaxMemoryCacheBytes.
+        if (!inMemory)
+        {
+            Assert.True(packed.Length > 256, $"Expected packed length > 256 to exercise temp-file path, got {packed.Length}.");
+        }
+        using (var verifyMs = new MemoryStream(packed, writable: false))
+        {
+            var verifyBun = new AssetBundleFile();
+            verifyBun.Read(new AssetsFileReader(verifyMs));
+            Assert.NotEqual(0, verifyBun.BlockAndDirInfo.BlockInfos[0].Flags & 0x3F);
+            verifyBun.Close();
+        }
 
         string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-u1-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tmpDir);
@@ -48,18 +62,21 @@ public sealed class ReleaseGateRegressionTests
             var fmt = new UnityBundleArchiveFormat();
             var opened = await fmt.OpenAsync("lz4.bundle", src, ctx);
             Assert.True(opened.IsSuccess, opened.Error?.Message);
-            await using var session = opened.Value;
+            await using (var session = opened.Value)
+            {
+                ArchiveEntry? first = null;
+                await foreach (var e in session.EnumerateEntriesAsync(ctx)) { first = e; break; }
+                Assert.NotNull(first);
+                Assert.Equal("payload.bin", first!.NormalizedPath);
 
-            ArchiveEntry? first = null;
-            await foreach (var e in session.EnumerateEntriesAsync(ctx)) { first = e; break; }
-            Assert.NotNull(first);
-            Assert.Equal("payload.bin", first!.NormalizedPath);
+                var entryRes = await session.OpenEntrySourceAsync(first.Id, new OperationContext { Limits = ResourceLimits.Default });
+                Assert.True(entryRes.IsSuccess, entryRes.Error?.Message);
+                using var entrySrc = entryRes.Value;
+                byte[] actual = await entrySrc.ReadAllBytesBoundedAsync(8192);
+                Assert.Equal(expected, actual);
+            }
 
-            var entryRes = await session.OpenEntrySourceAsync(first.Id, new OperationContext { Limits = ResourceLimits.Default });
-            Assert.True(entryRes.IsSuccess, entryRes.Error?.Message);
-            using var entrySrc = entryRes.Value;
-            byte[] actual = await entrySrc.ReadAllBytesBoundedAsync(4096);
-            Assert.Equal(expected, actual);
+            Assert.Empty(Directory.GetFiles(tmpDir, "galforge-unity-*.bundle"));
         }
         finally
         {
@@ -101,15 +118,20 @@ public sealed class ReleaseGateRegressionTests
             string bundlePath = Path.Combine(tmpDir, "nested.bundle");
             await File.WriteAllBytesAsync(bundlePath, bundle);
 
-            using var sp = GalForgeServices.BuildServiceProvider();
-            var registry = sp.GetRequiredService<FormatRegistry>();
+            var registry = new FormatRegistry();
+            registry.AddArchiveFormat(new UnityBundleArchiveFormat());
+            registry.AddArchiveFormat(new NestedCabStubFormat());
             await using var vfs = (await VirtualFileSystem.OpenPathAsync(bundlePath, registry, OperationContext.Default)).Value;
 
             var bundleChildren = (await vfs.ListChildrenAsync(vfs.Root.Id, OperationContext.Default)).Value;
             var cabNode = Assert.Single(bundleChildren, n => n.Name == "CAB-test123");
 
-            // Create an archive session inside the nested bundle (simulate CAB entry resolving sibling CAB-test123.resS).
-            var resolver = vfs.CreateCompanionResolver(cabNode.Id);
+            // Descend INTO the nested CAB session so resolution genuinely walks inner child -> CAB miss -> parent bundle hit -> .resS.
+            var cabChildren = await vfs.ListChildrenAsync(cabNode.Id, OperationContext.Default);
+            Assert.True(cabChildren.IsSuccess, cabChildren.Error?.Message);
+            var texChild = Assert.Single(cabChildren.Value, n => n.Name == "Texture2D_1.png");
+
+            var resolver = vfs.CreateCompanionResolver(texChild.Id);
             var tex = new TextureFile
             {
                 m_StreamData = new TextureFile.StreamingInfo { path = "archive:/CAB-test123/CAB-test123.resS", offset = 2, size = 4 }
@@ -131,30 +153,52 @@ public sealed class ReleaseGateRegressionTests
         Directory.CreateDirectory(tmpDir);
         try
         {
-            byte[] packed = BuildRealLz4UnityFsBundle([("a.bin", new byte[256], 0u)]);
-            using (var src = new MemoryBinarySource(packed))
+            // (a) Valid tiny LZ4 blocksInfo declaring blockCount = 10,000,000 must be rejected BEFORE AssetsTools.NET allocates arrays.
+            byte[] bombBlocksInfo = new byte[24];
+            BinaryPrimitives.WriteInt32BigEndian(bombBlocksInfo.AsSpan(16, 4), 10_000_000);
+            byte[] lz4BlocksInfo = [0xF0, 0x09, .. bombBlocksInfo];
+            byte[] bombBundle = BuildRawUnityFsBundle(flags: 2u, compBlocksInfo: lz4BlocksInfo, uncompSize: (uint)bombBlocksInfo.Length, payload: []);
+            using (var bombSrc = new MemoryBinarySource(bombBundle))
             {
-                // Tiny MaxIndexBytes triggers pre-validation rejection BEFORE AssetsTools.NET allocates metadata!
-                var ctx = new OperationContext
-                {
-                    TempDirectory = tmpDir,
-                    Limits = new ResourceLimits { MaxIndexBytes = 8, MaxMemoryCacheBytes = 8 }
-                };
-                var res = await new UnityBundleArchiveFormat().OpenAsync("too-big-meta.bundle", src, ctx);
-                Assert.False(res.IsSuccess);
-                Assert.Equal(DiagnosticCode.ResourceLimitExceeded, res.Error!.Code);
+                var bombRes = await new UnityBundleArchiveFormat().OpenAsync("bomb-blocks.bundle", bombSrc, new OperationContext { TempDirectory = tmpDir });
+                Assert.False(bombRes.IsSuccess);
+                Assert.Equal(DiagnosticCode.ResourceLimitExceeded, bombRes.Error!.Code);
             }
 
-            // Tiny MaxTempDiskBytes forces failure after temp copy check.
-            using (var src = new MemoryBinarySource(packed))
+            // (b) Corrupt LZMA bundle larger than MaxMemoryCacheBytes forces temp file + FileStream creation, then fails inside LoadBundleFile.
+            byte[] corruptLzmaPayload = Enumerable.Repeat((byte)0xA5, 64).ToArray();
+            byte[] corruptBundle = BuildRawUnityFsBundle(flags: 1u, compBlocksInfo: corruptLzmaPayload, uncompSize: 64, payload: new byte[400]);
+            using (var corruptSrc = new MemoryBinarySource(corruptBundle))
             {
                 var ctx = new OperationContext
                 {
                     TempDirectory = tmpDir,
-                    Limits = new ResourceLimits { MaxMemoryCacheBytes = 100, MaxTempDiskBytes = 100 }
+                    Limits = new ResourceLimits { MaxMemoryCacheBytes = 128, MaxIndexBytes = 128, MaxTempDiskBytes = 10 * 1024 * 1024 }
                 };
-                var res = await new UnityBundleArchiveFormat().OpenAsync("too-big-temp.bundle", src, ctx);
+                var res = await new UnityBundleArchiveFormat().OpenAsync("corrupt-lzma.bundle", corruptSrc, ctx);
                 Assert.False(res.IsSuccess);
+            }
+            Assert.Empty(Directory.GetFiles(tmpDir, "galforge-unity-*.bundle"));
+
+            // (c) Overhead-only temp budget boundary: force tempFile (packed.Length > 256) so remainingTemp == totalDecompressed
+            // leaves zero room for header/blocksInfo/alignment overhead.
+            byte[] payload = Enumerable.Range(0, 1024).Select(i => (byte)(i < 512 ? (i * 37 + 13) & 0xFF : 0x42)).ToArray();
+            byte[] packed = BuildRealLz4UnityFsBundle([("a.bin", payload, 0u)]);
+            Assert.True(packed.Length > 256, $"Expected packed.Length > 256, got {packed.Length}.");
+            using (var overheadSrc = new MemoryBinarySource(packed))
+            {
+                var ctx = new OperationContext
+                {
+                    TempDirectory = tmpDir,
+                    Limits = new ResourceLimits
+                    {
+                        MaxMemoryCacheBytes = 256,
+                        MaxTempDiskBytes = packed.Length + payload.Length
+                    }
+                };
+                var res = await new UnityBundleArchiveFormat().OpenAsync("overhead.bundle", overheadSrc, ctx);
+                if (res.IsSuccess) await res.Value.DisposeAsync();
+                Assert.False(res.IsSuccess, "Overhead-only budget boundary should reject unpacked bundle.");
                 Assert.Equal(DiagnosticCode.ResourceLimitExceeded, res.Error!.Code);
             }
 
@@ -216,6 +260,17 @@ public sealed class ReleaseGateRegressionTests
             using var imgA = imgARes.Value; using var imgB = imgBRes.Value;
             Assert.Equal([255, 0, 0, 255], imgA.Pixels[..4]);
             Assert.Equal([0, 0, 255, 255], imgB.Pixels[..4]);
+
+            // 5. Failed save due to missing layer must leave existing JSON completely untouched.
+            byte[] originalJson = await File.ReadAllBytesAsync(projPath);
+            var brokenComp = loaded2.Value with
+            {
+                Layers = [.. loaded2.Value.Layers, new SpriteLayerDefinition("missing", "ghost", "hero_layers/does_not_exist.png", ZIndex: 2)]
+            };
+            var failedSave = await studio.SaveProjectPortableAsync(projPath, brokenComp, extSvc, OperationContext.Default);
+            Assert.False(failedSave.IsSuccess);
+            Assert.Equal(DiagnosticCode.MissingCompanion, failedSave.Error!.Code);
+            Assert.Equal(originalJson, await File.ReadAllBytesAsync(projPath));
         }
         finally
         {
@@ -233,14 +288,31 @@ public sealed class ReleaseGateRegressionTests
         try
         {
             using var sp = GalForgeServices.BuildServiceProvider();
+            var registry = sp.GetRequiredService<FormatRegistry>();
             var extSvc = sp.GetRequiredService<IExtractionService>();
             var studio = new StudioSessionManager();
 
-            string key1 = StudioSessionManager.MakeVfsKey(Guid.NewGuid().ToString("N"), "n1");
-            string key2 = StudioSessionManager.MakeVfsKey(Guid.NewGuid().ToString("N"), "n1");
+            byte[] greenPng = MakeSolidPng(1, 1, 10, 200, 30, 255);
+            byte[] magentaPng = MakeSolidPng(1, 1, 200, 10, 90, 255);
+            string asar1Path = Path.Combine(tmpDir, "a.asar");
+            string asar2Path = Path.Combine(tmpDir, "b.asar");
+            await File.WriteAllBytesAsync(asar1Path, BuildTinyAsar("one.png", greenPng));
+            await File.WriteAllBytesAsync(asar2Path, BuildTinyAsar("two.png", magentaPng));
+
+            await using var vfs1 = (await VirtualFileSystem.OpenPathAsync(asar1Path, registry, OperationContext.Default)).Value;
+            await using var vfs2 = (await VirtualFileSystem.OpenPathAsync(asar2Path, registry, OperationContext.Default)).Value;
+            var node1 = Assert.Single((await vfs1.ListChildrenAsync(vfs1.Root.Id, OperationContext.Default)).Value);
+            var node2 = Assert.Single((await vfs2.ListChildrenAsync(vfs2.Root.Id, OperationContext.Default)).Value);
+            Assert.Equal(node1.Id.Value, node2.Id.Value);
+
+            string key1 = StudioSessionManager.MakeVfsKey(vfs1.SessionId, node1.Id.Value);
+            string key2 = StudioSessionManager.MakeVfsKey(vfs2.SessionId, node2.Id.Value);
             Assert.NotEqual(key1, key2);
-            studio.ImageCache[key1] = MakeSolidPng(1, 1, 10, 200, 30, 255);
-            studio.ImageCache[key2] = MakeSolidPng(1, 1, 200, 10, 90, 255);
+
+            using (var s1 = (await vfs1.OpenSourceAsync(node1.Id, OperationContext.Default)).Value)
+                studio.ImageCache[key1] = await s1.ReadAllBytesBoundedAsync(4096);
+            using (var s2 = (await vfs2.OpenSourceAsync(node2.Id, OperationContext.Default)).Value)
+                studio.ImageCache[key2] = await s2.ReadAllBytesBoundedAsync(4096);
 
             var comp = new SpriteCompositionDefinition("c", "Cross", 1, 1, [], [
                 new SpriteLayerDefinition("l1", "one", key1, ZIndex: 0),
@@ -353,7 +425,9 @@ public sealed class ReleaseGateRegressionTests
             {
                 current = BuildTinyAsar($"nest{d}.asar", current);
             }
-            string deepAsarPath = Path.Combine(tmpDir, "deep.asar");
+            string wrapDir = Path.Combine(tmpDir, "wrap");
+            Directory.CreateDirectory(wrapDir);
+            string deepAsarPath = Path.Combine(wrapDir, "deep.asar");
             await File.WriteAllBytesAsync(deepAsarPath, current);
 
             string cliDll = Path.Combine(Path.GetDirectoryName(typeof(ReleaseGateRegressionTests).Assembly.Location)!, "galforge.dll");
@@ -366,7 +440,7 @@ public sealed class ReleaseGateRegressionTests
             };
             psi.ArgumentList.Add(cliDll);
             psi.ArgumentList.Add("extract");
-            psi.ArgumentList.Add(deepAsarPath);
+            psi.ArgumentList.Add(wrapDir);
             psi.ArgumentList.Add("--output");
             psi.ArgumentList.Add(Path.Combine(tmpDir, "out"));
             psi.ArgumentList.Add("--json");
@@ -375,10 +449,80 @@ public sealed class ReleaseGateRegressionTests
             await proc.WaitForExitAsync();
             Assert.NotEqual(0, proc.ExitCode);
             Assert.Contains("resourceLimitExceeded", stdout, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("Stopped descending nested archive beyond depth 4", stdout, StringComparison.Ordinal);
         }
         finally
         {
             Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private static byte[] BuildRawUnityFsBundle(uint flags, byte[] compBlocksInfo, uint uncompSize, byte[] payload)
+    {
+        using var ms = new MemoryStream();
+        ms.Write("UnityFS\0"u8);
+        Span<byte> b4 = stackalloc byte[4];
+        Span<byte> b8 = stackalloc byte[8];
+        BinaryPrimitives.WriteUInt32BigEndian(b4, 7u);
+        ms.Write(b4);
+        ms.Write("5.x.x\0"u8);
+        ms.Write("2022.3.0f1\0"u8);
+        long sizeOffset = ms.Position;
+        ms.Write(new byte[8]);
+        BinaryPrimitives.WriteUInt32BigEndian(b4, (uint)compBlocksInfo.Length);
+        ms.Write(b4);
+        BinaryPrimitives.WriteUInt32BigEndian(b4, uncompSize);
+        ms.Write(b4);
+        BinaryPrimitives.WriteUInt32BigEndian(b4, flags);
+        ms.Write(b4);
+        while ((ms.Position & 15) != 0) ms.WriteByte(0);
+        ms.Write(compBlocksInfo);
+        ms.Write(payload);
+        long total = ms.Position;
+        ms.Position = sizeOffset;
+        BinaryPrimitives.WriteUInt64BigEndian(b8, (ulong)total);
+        ms.Write(b8);
+        return ms.ToArray();
+    }
+
+    private sealed class NestedCabStubFormat : IArchiveFormat
+    {
+        public string FormatId => "test.cab.stub";
+        public string DisplayName => "Test CAB Stub";
+        public string EngineFamily => "Unity";
+        public IReadOnlyList<string> KnownExtensions => [];
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
+            => virtualName.Equals("CAB-test123", StringComparison.OrdinalIgnoreCase)
+                ? new FormatProbeResult(FormatId, 1.0, ["test stub"])
+                : FormatProbeResult.NoMatch(FormatId);
+
+        public ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
+            => ValueTask.FromResult(Result<IArchiveSession>.Ok(new StubSession(virtualName, source)));
+
+        private sealed class StubSession(string sourceName, IBinarySource owner) : IArchiveSession
+        {
+            private static readonly ArchiveEntry Child = new(
+                new ArchiveEntryId(1), "Texture2D_1.png", "Texture2D/Texture2D_1.png", 4, 4, ArchiveEntryCapabilities.Extract);
+
+            public string FormatId => "test.cab.stub";
+            public string EngineFamily => "Unity";
+            public string SourceName => sourceName;
+            public IReadOnlyDictionary<string, string> Metadata { get; } = new Dictionary<string, string>();
+
+            public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
+            {
+                yield return Child;
+                await Task.CompletedTask;
+            }
+
+            public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
+                => ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(new byte[] { 1, 2, 3, 4 })));
+
+            public ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
+                => ValueTask.FromResult(Result<Stream>.Ok(new MemoryStream([1, 2, 3, 4], writable: false)));
+
+            public ValueTask DisposeAsync() => owner.DisposeAsync();
         }
     }
 
