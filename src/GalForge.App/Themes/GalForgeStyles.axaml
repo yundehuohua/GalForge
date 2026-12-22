@@ -1,0 +1,313 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- ===== Base ===== -->
+  <Style Selector="Window">
+    <Setter Property="Background" Value="{DynamicResource GF.WindowBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+
+  <!-- ===== Typography ===== -->
+  <Style Selector="TextBlock.h1"><Setter Property="FontSize" Value="18" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.h2"><Setter Property="FontSize" Value="14" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.h3"><Setter Property="FontSize" Value="13" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.welcome"><Setter Property="FontSize" Value="22" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="TextBlock.section">
+    <Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="TextBlock.secondary"><Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" /></Style>
+  <Style Selector="TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextMutedBrush}" /><Setter Property="FontSize" Value="11" />
+  </Style>
+  <Style Selector="TextBlock.mono"><Setter Property="FontFamily" Value="{StaticResource GF.MonoFont}" /></Style>
+  <Style Selector="TextBox.mono"><Setter Property="FontFamily" Value="{StaticResource GF.MonoFont}" /></Style>
+  <Style Selector="TextBlock.accent-text"><Setter Property="Foreground" Value="{DynamicResource GF.AccentTextBrush}" /></Style>
+  <Style Selector="TextBlock.danger-text">
+    <Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" /><Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="TextBlock.field-label">
+    <Setter Property="FontSize" Value="12" /><Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+    <Setter Property="Margin" Value="0,4,0,0" />
+  </Style>
+
+  <!-- ===== Surfaces ===== -->
+  <Style Selector="Border.chrome">
+    <Setter Property="Background" Value="{DynamicResource GF.ChromeBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+  </Style>
+  <Style Selector="Border.rail">
+    <Setter Property="Background" Value="{DynamicResource GF.RailBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,1,0" />
+  </Style>
+  <Style Selector="Border.card">
+    <Setter Property="Background" Value="{DynamicResource GF.CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusCard}" />
+    <Setter Property="Padding" Value="12" />
+  </Style>
+  <Style Selector="Border.list-card">
+    <Setter Property="Background" Value="{DynamicResource GF.ElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="12,10" />
+  </Style>
+  <Style Selector="Border.elevated">
+    <Setter Property="Background" Value="{DynamicResource GF.ElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusCard}" />
+    <Setter Property="Padding" Value="12,8" />
+  </Style>
+  <Style Selector="Border.pane-header">
+    <Setter Property="Background" Value="{DynamicResource GF.ElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,0,0,1" />
+    <Setter Property="CornerRadius" Value="10,10,0,0" /><Setter Property="Padding" Value="8,6" />
+  </Style>
+  <Style Selector="Border.pane-footer">
+    <Setter Property="Background" Value="{DynamicResource GF.ElevatedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+    <Setter Property="CornerRadius" Value="0,0,10,10" /><Setter Property="Padding" Value="8,6" />
+  </Style>
+  <Style Selector="Border.toolbar">
+    <Setter Property="Background" Value="{DynamicResource GF.CardBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" /><Setter Property="CornerRadius" Value="{StaticResource GF.RadiusCard}" />
+    <Setter Property="Padding" Value="12,8" />
+  </Style>
+  <Style Selector="Border.vsep">
+    <Setter Property="Width" Value="1" /><Setter Property="Height" Value="22" /><Setter Property="Margin" Value="8,0" />
+    <Setter Property="Background" Value="{DynamicResource GF.BorderBrush}" />
+  </Style>
+  <Style Selector="Border.preview-surface">
+    <Setter Property="Background" Value="{DynamicResource GF.CanvasBrush}" />
+    <Setter Property="CornerRadius" Value="8" /><Setter Property="ClipToBounds" Value="True" />
+  </Style>
+  <Style Selector="Border.preview-surface.checker">
+    <Setter Property="Background" Value="{DynamicResource GF.CheckerboardBrush}" />
+  </Style>
+  <Style Selector="Border.drop-overlay">
+    <Setter Property="Background" Value="{DynamicResource GF.OverlayBrush}" />
+  </Style>
+  <Style Selector="Rectangle.dropzone">
+    <Setter Property="Stroke" Value="{DynamicResource GF.BorderStrongBrush}" />
+    <Setter Property="StrokeThickness" Value="2" /><Setter Property="StrokeDashArray" Value="6,4" />
+    <Setter Property="RadiusX" Value="12" /><Setter Property="RadiusY" Value="12" />
+  </Style>
+  <Style Selector="Rectangle.dropzone.active"><Setter Property="Stroke" Value="{DynamicResource GF.AccentBrush}" /></Style>
+
+  <!-- ===== Callouts (left accent bar) ===== -->
+  <Style Selector="Border.callout">
+    <Setter Property="BorderThickness" Value="3,0,0,0" /><Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="12,10" />
+  </Style>
+  <Style Selector="Border.callout.info"><Setter Property="Background" Value="{DynamicResource GF.InfoBgBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+  <Style Selector="Border.callout.warning"><Setter Property="Background" Value="{DynamicResource GF.WarningBgBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+  <Style Selector="Border.callout.danger"><Setter Property="Background" Value="{DynamicResource GF.DangerBgBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource GF.DangerFgBrush}" /></Style>
+  <Style Selector="Border.callout.success"><Setter Property="Background" Value="{DynamicResource GF.SuccessBgBrush}" /><Setter Property="BorderBrush" Value="{DynamicResource GF.SuccessFgBrush}" /></Style>
+  <Style Selector="Border.callout.warning TextBlock.h3"><Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+  <Style Selector="Border.callout.warning PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+  <Style Selector="Border.callout.danger TextBlock.h3"><Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" /></Style>
+  <Style Selector="Border.callout.danger PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" /></Style>
+  <Style Selector="Border.callout.success TextBlock.h3"><Setter Property="Foreground" Value="{DynamicResource GF.SuccessFgBrush}" /></Style>
+  <Style Selector="Border.callout.success PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.SuccessFgBrush}" /></Style>
+  <Style Selector="Border.callout.info TextBlock.h3"><Setter Property="Foreground" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+  <Style Selector="Border.callout.info PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+
+  <!-- ===== Chips & status pills ===== -->
+  <Style Selector="Border.chip">
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" />
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusPill}" /><Setter Property="Padding" Value="8,2" />
+  </Style>
+  <Style Selector="Border.chip TextBlock"><Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" /></Style>
+  <Style Selector="Border.chip.xs"><Setter Property="Padding" Value="6,0" /></Style>
+  <Style Selector="Border.pill">
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusPill}" /><Setter Property="Padding" Value="8,2" />
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" />
+  </Style>
+  <Style Selector="Border.pill TextBlock"><Setter Property="FontSize" Value="11" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector="Border.pill.success"><Setter Property="Background" Value="{DynamicResource GF.SuccessBgBrush}" /></Style>
+  <Style Selector="Border.pill.success TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.SuccessFgBrush}" /></Style>
+  <Style Selector="Border.pill.success PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.SuccessFgBrush}" /></Style>
+  <Style Selector="Border.pill.warning"><Setter Property="Background" Value="{DynamicResource GF.WarningBgBrush}" /></Style>
+  <Style Selector="Border.pill.warning TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+  <Style Selector="Border.pill.warning PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+  <Style Selector="Border.pill.danger"><Setter Property="Background" Value="{DynamicResource GF.DangerBgBrush}" /></Style>
+  <Style Selector="Border.pill.danger TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" /></Style>
+  <Style Selector="Border.pill.danger PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" /></Style>
+  <Style Selector="Border.pill.info"><Setter Property="Background" Value="{DynamicResource GF.InfoBgBrush}" /></Style>
+  <Style Selector="Border.pill.info TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+  <Style Selector="Border.pill.info PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+
+  <!-- Kind badges in the file list -->
+  <Style Selector="Border.kind-badge">
+    <Setter Property="CornerRadius" Value="4" /><Setter Property="Padding" Value="6,1" />
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" /><Setter Property="HorizontalAlignment" Value="Left" />
+  </Style>
+  <Style Selector="Border.kind-badge TextBlock"><Setter Property="FontSize" Value="11" /><Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" /></Style>
+  <Style Selector="Border.kind-badge.arch"><Setter Property="Background" Value="{DynamicResource GF.InfoBgBrush}" /></Style>
+  <Style Selector="Border.kind-badge.arch TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.InfoFgBrush}" /></Style>
+  <Style Selector="Border.kind-badge.lock"><Setter Property="Background" Value="{DynamicResource GF.WarningBgBrush}" /></Style>
+  <Style Selector="Border.kind-badge.lock TextBlock"><Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" /></Style>
+
+  <!-- ===== Icons ===== -->
+  <Style Selector="PathIcon.i10"><Setter Property="Width" Value="10" /><Setter Property="Height" Value="10" /></Style>
+  <Style Selector="PathIcon.i12"><Setter Property="Width" Value="12" /><Setter Property="Height" Value="12" /></Style>
+  <Style Selector="PathIcon.i16"><Setter Property="Width" Value="16" /><Setter Property="Height" Value="16" /></Style>
+  <Style Selector="PathIcon.i20"><Setter Property="Width" Value="20" /><Setter Property="Height" Value="20" /></Style>
+  <Style Selector="PathIcon.i32"><Setter Property="Width" Value="32" /><Setter Property="Height" Value="32" /></Style>
+  <Style Selector="PathIcon.i48"><Setter Property="Width" Value="48" /><Setter Property="Height" Value="48" /></Style>
+  <Style Selector="PathIcon.accent"><Setter Property="Foreground" Value="{DynamicResource GF.AccentTextBrush}" /></Style>
+  <Style Selector="PathIcon.muted"><Setter Property="Foreground" Value="{DynamicResource GF.TextMutedBrush}" /></Style>
+  <Style Selector="PathIcon.folder"><Setter Property="Foreground" Value="{DynamicResource GF.KindFolderBrush}" /></Style>
+  <Style Selector="PathIcon.archive"><Setter Property="Foreground" Value="{DynamicResource GF.KindArchiveBrush}" /></Style>
+  <Style Selector="PathIcon.image"><Setter Property="Foreground" Value="{DynamicResource GF.KindImageBrush}" /></Style>
+  <Style Selector="PathIcon.audio"><Setter Property="Foreground" Value="{DynamicResource GF.KindAudioBrush}" /></Style>
+  <Style Selector="PathIcon.text"><Setter Property="Foreground" Value="{DynamicResource GF.KindTextBrush}" /></Style>
+  <Style Selector="Border.lock-badge">
+    <Setter Property="Width" Value="12" /><Setter Property="Height" Value="12" /><Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Background" Value="{DynamicResource GF.WarningBgBrush}" />
+    <Setter Property="HorizontalAlignment" Value="Right" /><Setter Property="VerticalAlignment" Value="Bottom" />
+    <Setter Property="Margin" Value="0,0,-4,-3" />
+  </Style>
+  <Style Selector="Border.lock-badge PathIcon">
+    <Setter Property="Width" Value="8" /><Setter Property="Height" Value="8" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.WarningFgBrush}" />
+  </Style>
+
+  <!-- ===== Buttons: :is(Button) also covers DropDownButton, ToggleButton and RepeatButton ===== -->
+  <Style Selector=":is(Button)">
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusControl}" />
+  </Style>
+  <Style Selector=":is(Button).primary">
+    <Setter Property="Background" Value="{DynamicResource GF.AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.OnAccentBrush}" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector=":is(Button).primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.AccentHoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.OnAccentBrush}" />
+  </Style>
+  <Style Selector=":is(Button).primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.AccentPressedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.OnAccentBrush}" />
+  </Style>
+  <Style Selector=":is(Button).primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextMutedBrush}" />
+  </Style>
+  <Style Selector=":is(Button).primary PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.OnAccentBrush}" /></Style>
+
+  <Style Selector=":is(Button).subtle">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+  <Style Selector=":is(Button).subtle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+  <Style Selector=":is(Button).subtle:pressed /template/ ContentPresenter#PART_ContentPresenter, ToggleButton.subtle:checked /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+
+  <Style Selector=":is(Button).pill">
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusPill}" /><Setter Property="Padding" Value="10,3" />
+    <Setter Property="FontSize" Value="12" /><Setter Property="MinHeight" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" />
+  </Style>
+  <Style Selector=":is(Button).icon">
+    <Setter Property="Padding" Value="6" /><Setter Property="MinWidth" Value="30" /><Setter Property="MinHeight" Value="30" />
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector=":is(Button).icon:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+  </Style>
+  <Style Selector=":is(Button).small"><Setter Property="Padding" Value="8,2" /><Setter Property="FontSize" Value="12" /></Style>
+  <Style Selector=":is(Button).danger">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" />
+  </Style>
+  <Style Selector=":is(Button).danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.DangerBgBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.DangerFgBrush}" />
+  </Style>
+  <Style Selector=":is(Button).crumb">
+    <Setter Property="Background" Value="Transparent" /><Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,2" /><Setter Property="MinHeight" Value="0" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+  </Style>
+  <Style Selector=":is(Button).crumb.current"><Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" /><Setter Property="FontWeight" Value="SemiBold" /></Style>
+  <Style Selector=":is(Button).crumb:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+  </Style>
+
+  <!-- ===== Left nav rail ===== -->
+  <Style Selector="ListBox.rail"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="ListBox.rail > ListBoxItem">
+    <Setter Property="Padding" Value="10,8" /><Setter Property="Margin" Value="0,2" />
+    <Setter Property="CornerRadius" Value="8" /><Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="ListBox.rail > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="ListBox.rail > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.rail > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.rail > ListBoxItem:selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+  <Style Selector="ListBox.rail > ListBoxItem:selected PathIcon"><Setter Property="Foreground" Value="{DynamicResource GF.AccentTextBrush}" /></Style>
+  <Style Selector="ListBox.rail Border.rail-indicator">
+    <Setter Property="Width" Value="3" /><Setter Property="CornerRadius" Value="2" /><Setter Property="Margin" Value="-10,2,7,2" />
+    <Setter Property="Background" Value="{DynamicResource GF.AccentBrush}" />
+  </Style>
+
+  <!-- ===== Dense lists ===== -->
+  <Style Selector="ListBox.dense"><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="ListBox.dense > ListBoxItem">
+    <Setter Property="Padding" Value="8,2" /><Setter Property="MinHeight" Value="30" />
+  </Style>
+  <Style Selector="ListBox.dense > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+  </Style>
+  <Style Selector="ListBox.dense > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.dense > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter, ListBox.dense > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.SelectedBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextPrimaryBrush}" />
+  </Style>
+  <!-- Contrast promotion for muted text on selected rows -->
+  <Style Selector="ListBoxItem:selected TextBlock.muted, TreeViewItem:selected TextBlock.muted">
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+  </Style>
+
+  <!-- Filter chips -->
+  <Style Selector="ListBox.chips"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="ListBox.chips > ListBoxItem">
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusPill}" /><Setter Property="Padding" Value="10,3" />
+    <Setter Property="Margin" Value="0,0,6,0" /><Setter Property="MinHeight" Value="0" /><Setter Property="FontSize" Value="12" />
+    <Setter Property="Background" Value="{DynamicResource GF.ChipBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.TextSecondaryBrush}" />
+  </Style>
+  <Style Selector="ListBox.chips > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+  </Style>
+  <Style Selector="ListBox.chips > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter, ListBox.chips > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource GF.AccentBrush}" />
+    <Setter Property="Foreground" Value="{DynamicResource GF.OnAccentBrush}" />
+  </Style>
+
+  <!-- ===== VFS tree ===== -->
+  <Style Selector="TreeView.vfs TreeViewItem"><Setter Property="MinHeight" Value="28" /></Style>
+  <Style Selector="TreeView.vfs TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+    <Setter Property="Background" Value="{DynamicResource GF.SelectedBrush}" />
+  </Style>
+
+  <!-- ===== Misc ===== -->
+  <Style Selector="GridSplitter"><Setter Property="Background" Value="Transparent" /></Style>
+  <Style Selector="GridSplitter:pointerover"><Setter Property="Background" Value="{DynamicResource GF.BorderStrongBrush}" /></Style>
+  <Style Selector="TabControl.pages"><Setter Property="Background" Value="Transparent" /><Setter Property="Padding" Value="0" /></Style>
+  <Style Selector="TabControl.pages TabItem"><Setter Property="IsVisible" Value="False" /></Style>
+</Styles>

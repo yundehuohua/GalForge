@@ -14,11 +14,16 @@ public sealed partial class StudioLayerViewModel : ObservableObject
     public SpriteSourceRect? SourceRect { get; }
 
     [ObservableProperty] private bool _visible;
-    [ObservableProperty] private int _offsetX;
-    [ObservableProperty] private int _offsetY;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetX;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetY;
     [ObservableProperty] private int _zIndex;
-    [ObservableProperty] private float _opacity;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OpacityText), nameof(IsTranslucent))] private float _opacity;
     [ObservableProperty] private SpriteBlendMode _blendMode;
+
+    public bool HasGroup => !string.IsNullOrEmpty(GroupId);
+    public string OffsetText => $"{OffsetX:+0;-0;0}, {OffsetY:+0;-0;0}";
+    public string OpacityText => $"{Opacity * 100:0}%";
+    public bool IsTranslucent => Opacity < 0.999f;
 
     public StudioLayerViewModel(SpriteLayerDefinition def, bool mutuallyExclusive = false)
     {

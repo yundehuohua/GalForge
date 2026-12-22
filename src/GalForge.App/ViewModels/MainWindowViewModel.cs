@@ -5,6 +5,7 @@ using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GalForge.App.Audio;
+using GalForge.App.Presentation;
 using GalForge.Application;
 using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
@@ -44,12 +45,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private string? _currentAudioExt;
 
     [ObservableProperty] private int _selectedTabIndex;
-    [ObservableProperty] private bool _isDarkTheme = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ThemeLabel))] private bool _isDarkTheme = true;
+    public string ThemeLabel => IsDarkTheme ? "暗色" : "亮色";
+    [ObservableProperty] private bool _isDragOver;
+    [ObservableProperty] private bool _hasOpenedRoot;
+    [ObservableProperty] private string _rootLabel = string.Empty;
+    [ObservableProperty] private string _openedRootPath = string.Empty;
     [ObservableProperty] private string _statusText = "就绪 — 拖入游戏目录或资源包开始浏览";
     [ObservableProperty] private double _progressValue;
     [ObservableProperty] private bool _isBusy;
 
-    // Explorer state
+    // Explorer navigation & list chrome
+    private long _navSeq;
+    private bool _suppressHistory;
+    private VfsNodeId? _selectAfterNavigate;
+    private readonly Stack<VfsTreeNodeViewModel> _backStack = new();
+    private readonly Dictionary<string, DiagnosticMessage> _containerFailures = new(StringComparer.Ordinal);
+    public ObservableCollection<BreadcrumbSegment> Breadcrumbs { get; } = [];
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(NavigateUpCommand))] private bool _canNavigateUp;
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(NavigateBackCommand))] private bool _canNavigateBack;
+    [ObservableProperty] private string _entryCountText = string.Empty;
+    [ObservableProperty] private string _entryEmptyText = "此目录为空";
+    [ObservableProperty] private bool _hasVisibleEntries;
+    [ObservableProperty] private bool _hasExtractableEntries;
+    [ObservableProperty] private string _extractListButtonText = "解包当前列表";
+    [ObservableProperty] private bool _extractIncludeArchives = true;
+    public bool HasSelection => SelectedFileNode is not null;
+    public bool HasFileSelection => SelectedFileNode is { } n && !UiFormat.IsContainer(n);
+
+    // Explorer & Inspector state
     [ObservableProperty] private string _inspectionSummary = "尚未打开游戏目录或压缩包";
     [ObservableProperty] private string _searchQuery = string.Empty;
     [ObservableProperty] private int _mediaFilterIndex;
@@ -61,6 +85,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _decodeImagesOnExtract = true;
     [ObservableProperty] private bool _hasAudioPreview;
     [ObservableProperty] private string _audioStatus = string.Empty;
+    [ObservableProperty] private InspectorState _inspectorState = InspectorState.None;
+    [ObservableProperty] private ProtectionHint? _activeProtectionHint;
+    [ObservableProperty] private FolderSummary? _currentFolderSummary;
+    [ObservableProperty] private EngineInspectionItem? _selectedEngine;
+    [ObservableProperty] private bool _previewFitToPane = true;
+    [ObservableProperty] private bool _previewCheckerboard = true;
+    [ObservableProperty] private bool _previewTruncated;
+    [ObservableProperty] private string _previewHex = string.Empty;
+    [ObservableProperty] private string? _previewNote;
+    [ObservableProperty] private string _previewErrorText = string.Empty;
 
     public ObservableCollection<VfsTreeNodeViewModel> TreeRoots { get; } = [];
     public ObservableCollection<VfsNode> VisibleEntries { get; } = [];
@@ -74,8 +108,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private Bitmap? _studioPreviewBitmap;
     [ObservableProperty] private StudioLayerViewModel? _selectedStudioLayer;
     [ObservableProperty] private bool _trimOnExport = true;
-    [ObservableProperty] private double _studioZoom = 1.0;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(StudioZoomText))] private double _studioZoom = 1.0;
+    public string StudioZoomText => $"{StudioZoom * 100:0}%";
+    [ObservableProperty] private bool _studioFitToView = true;
     [ObservableProperty] private bool _showCheckerboard = true;
+    public bool HasStudioLayers => StudioLayers.Count > 0;
     [ObservableProperty] private string _studioHint = "可从资源浏览器点击「送入立绘合成」，或导入 PNG 图层 / 目录(智能分组)";
     [ObservableProperty] private string _batchTemplate = "{name}_{index:D4}.png";
     [ObservableProperty] private bool _hasPendingAlign;
@@ -87,7 +124,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     // Schemes & Keys state
     public ObservableCollection<SchemeCatalogEntry> BuiltInSchemes { get; } = [];
+    public ObservableCollection<SchemeCatalogEntry> KeyedSchemes { get; } = [];
     public ObservableCollection<UserKeyOverride> UserOverrides { get; } = [];
+    public bool HasUserOverrides => UserOverrides.Count > 0;
+    [ObservableProperty] private SchemeCatalogEntry? _selectedKeyScheme;
+    [ObservableProperty] private string _keyFormContext = string.Empty;
+    [ObservableProperty] private string _keyFormatHint = string.Empty;
+    private string? _keyFormatHintRaw;
+    [ObservableProperty] private string? _keyValidationError;
+    [ObservableProperty] private bool _revealKeyPassword;
+    [ObservableProperty] private bool _hasPendingKeyRetry;
+    private VfsNodeId? _pendingKeyRetry;
+    public event EventHandler? KeyEntryFocusRequested;
     [ObservableProperty] private string _newOverrideLabel = string.Empty;
     [ObservableProperty] private string _newOverrideEngineId = "archive.catsystem2.int";
     [ObservableProperty] private string _newOverrideFolderMatch = string.Empty;
@@ -102,6 +150,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     // Diagnostics state
     public ObservableCollection<DiagnosticMessage> Diagnostics { get; } = [];
+    [ObservableProperty] private int _errorCount;
+    [ObservableProperty] private int _warningCount;
+    public bool HasDiagnostics => Diagnostics.Count > 0;
+    public bool HasWarningsOrErrors => ErrorCount + WarningCount > 0;
+    public string DiagnosticsBadgeText => ErrorCount > 0 ? $"{ErrorCount} 错误" : $"{WarningCount} 警告";
 
     public MainWindowViewModel(
         FormatRegistry registry,
@@ -119,6 +172,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _externalToolRunner = externalToolRunner;
         _catalog = catalog;
         _compositor = compositor;
+        StudioLayers.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasStudioLayers));
+        Diagnostics.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasDiagnostics));
+        UserOverrides.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasUserOverrides));
     }
 
     public async Task InitializeAsync()
@@ -143,12 +199,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void BumpStudioRevision() => _studio.BumpRevision();
 
-    partial void OnSelectedTreeNodeChanged(VfsTreeNodeViewModel? value)
+    partial void OnSelectedTreeNodeChanged(VfsTreeNodeViewModel? oldValue, VfsTreeNodeViewModel? newValue)
     {
-        if (!_suppressTreeSelectionLoad && value is not null)
-        {
-            _ = LoadTreeNodeChildrenGuardedAsync(value);
-        }
+        if (_suppressTreeSelectionLoad || newValue is null || newValue.IsPlaceholder) return;
+        bool push = !_suppressHistory && oldValue is { IsPlaceholder: false } && !ReferenceEquals(oldValue, newValue);
+        _ = NavigateGuardedAsync(newValue, oldValue, push);
     }
 
     partial void OnSelectedFileNodeChanged(VfsNode? value)
@@ -157,6 +212,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
+        OnPropertyChanged(nameof(HasSelection));
+        OnPropertyChanged(nameof(HasFileSelection));
+        OpenSelectedEntryCommand.NotifyCanExecuteChanged();
         if (value is not null)
         {
             var cts = new CancellationTokenSource();
@@ -164,19 +222,209 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             long seq = Volatile.Read(ref _previewSeq);
             _ = PreviewNodeGuardedAsync(value, seq, cts.Token);
         }
+        else
+        {
+            ResetPreviewMedia();
+            InspectorState = HasOpenedRoot ? InspectorState.FolderSummary : InspectorState.None;
+        }
     }
 
-    private async Task LoadTreeNodeChildrenGuardedAsync(VfsTreeNodeViewModel vm)
+    private VfsTreeNodeViewModel CreateTreeNode(VfsNode node, VfsTreeNodeViewModel? parent) =>
+        new(node, parent, EnsureTreeChildrenGuardedAsync);
+
+    private void PopulateTreeChildren(VfsTreeNodeViewModel vm, IReadOnlyList<VfsNode> children)
     {
+        if (vm.IsLoaded) return;
+        vm.Children.Clear();
+        foreach (var c in children.Where(UiFormat.IsContainer))
+        {
+            vm.Children.Add(CreateTreeNode(c, vm));
+        }
+        vm.IsLoaded = true;
+    }
+
+    private async Task EnsureTreeChildrenGuardedAsync(VfsTreeNodeViewModel vm)
+    {
+        if (_vfs is null || vm.IsLoaded || vm.IsLoading) return;
+        vm.IsLoading = true;
         try
         {
-            await LoadTreeNodeChildrenAsync(vm);
+            var ctx = BuildContext(_lastOpenedRoot, _activeCts?.Token ?? CancellationToken.None);
+            var res = await _vfs.ListChildrenAsync(vm.Node.Id, ctx);
+            if (res.IsSuccess) PopulateTreeChildren(vm, res.Value);
+            else MarkContainerFailure(vm, res.Error!);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             ReportError($"展开目录失败: {ex.Message}");
         }
+        finally
+        {
+            vm.IsLoading = false;
+        }
+    }
+
+    private void MarkContainerFailure(VfsTreeNodeViewModel vm, DiagnosticMessage error)
+    {
+        AddDiagnostic(error);
+        _containerFailures[vm.Node.Id.Value] = error;
+        vm.Children.Clear();
+        vm.IsExpanded = false;
+        vm.NeedsKey = UiFormat.IsKeyError(error);
+        vm.LoadError = UiFormat.LocalizeDiagnostic(error, vm.Node.Name);
+        StatusText = vm.LoadError;
+    }
+
+    private async Task NavigateGuardedAsync(VfsTreeNodeViewModel target, VfsTreeNodeViewModel? previous, bool push)
+    {
+        try
+        {
+            await NavigateAsync(target, previous, push);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ReportError($"打开目录失败: {ex.Message}");
+        }
+    }
+
+    private async Task NavigateAsync(VfsTreeNodeViewModel target, VfsTreeNodeViewModel? previous, bool pushHistory)
+    {
+        if (_vfs is null) return;
+        long seq = Interlocked.Increment(ref _navSeq);
+        var ctx = BuildContext(_lastOpenedRoot, _activeCts?.Token ?? CancellationToken.None);
+        Result<IReadOnlyList<VfsNode>> res;
+        target.IsLoading = true;
+        try
+        {
+            res = await _vfs.ListChildrenAsync(target.Node.Id, ctx);
+        }
+        finally
+        {
+            target.IsLoading = false;
+        }
+        if (seq != Volatile.Read(ref _navSeq)) return;
+
+        if (!res.IsSuccess)
+        {
+            MarkContainerFailure(target, res.Error!);
+            if (previous is not null && ReferenceEquals(SelectedTreeNode, target))
+            {
+                _suppressTreeSelectionLoad = true;
+                try { SelectedTreeNode = previous; }
+                finally { _suppressTreeSelectionLoad = false; }
+            }
+            var row = VisibleEntries.FirstOrDefault(n => n.Id == target.Node.Id);
+            if (row is not null && !Equals(SelectedFileNode, row)) SelectedFileNode = row;
+            else ShowContainerCard(target.Node);
+            return;
+        }
+
+        _containerFailures.Remove(target.Node.Id.Value);
+        PopulateTreeChildren(target, res.Value);
+        if (pushHistory && previous is not null) _backStack.Push(previous);
+        if (target.Parent is { } p) p.IsExpanded = true;
+
+        _allCurrentEntries.Clear();
+        _allCurrentEntries.AddRange(res.Value);
+        if (SearchQuery.Length > 0) SearchQuery = string.Empty;
+        else ApplyEntryFilter();
+
+        RebuildBreadcrumbs(target);
+        CanNavigateUp = target.Parent is not null;
+        CanNavigateBack = _backStack.Count > 0;
+        CurrentFolderSummary = BuildFolderSummary(target.Node, res.Value);
+        StatusText = $"{target.Node.DisplayPath} · {res.Value.Count:N0} 项";
+
+        if (_selectAfterNavigate is { } sel)
+        {
+            _selectAfterNavigate = null;
+            SelectedFileNode = VisibleEntries.FirstOrDefault(n => n.Id == sel);
+        }
+        else
+        {
+            SelectedFileNode = null;
+            InspectorState = InspectorState.FolderSummary;
+        }
+    }
+
+    public async Task OpenEntryAsync(VfsNode node)
+    {
+        if (_vfs is null || SelectedTreeNode is not { } current) return;
+        if (!UiFormat.IsContainer(node))
+        {
+            if (HasAudioPreview) PlayAudioPreview();
+            return;
+        }
+        if (!current.IsLoaded) await EnsureTreeChildrenGuardedAsync(current);
+        var child = current.Children.FirstOrDefault(c => !c.IsPlaceholder && c.Node.Id == node.Id);
+        if (child is null) return;
+        if (_containerFailures.Remove(child.Node.Id.Value) || child.NeedsKey) child.ResetForRetry();
+        current.IsExpanded = true;
+        SelectedTreeNode = child;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenSelectedEntry))]
+    private Task OpenSelectedEntryAsync() => SelectedFileNode is { } n ? OpenEntryAsync(n) : Task.CompletedTask;
+    private bool CanOpenSelectedEntry() => SelectedFileNode is { } n && UiFormat.IsContainer(n);
+
+    [RelayCommand(CanExecute = nameof(CanNavigateUp))]
+    private void NavigateUp()
+    {
+        if (SelectedTreeNode?.Parent is not { } parent) return;
+        _selectAfterNavigate = SelectedTreeNode.Node.Id;
+        SelectedTreeNode = parent;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanNavigateBack))]
+    private void NavigateBack()
+    {
+        if (_backStack.Count == 0) return;
+        var target = _backStack.Pop();
+        _suppressHistory = true;
+        try { SelectedTreeNode = target; }
+        finally { _suppressHistory = false; }
+        CanNavigateBack = _backStack.Count > 0;
+    }
+
+    [RelayCommand]
+    private void NavigateToBreadcrumb(BreadcrumbSegment? seg)
+    {
+        if (seg is not null && !ReferenceEquals(seg.Node, SelectedTreeNode)) SelectedTreeNode = seg.Node;
+    }
+
+    private void RebuildBreadcrumbs(VfsTreeNodeViewModel target)
+    {
+        var chain = new List<VfsTreeNodeViewModel>();
+        for (var n = target; n is not null; n = n.Parent) chain.Add(n);
+        chain.Reverse();
+        Breadcrumbs.Clear();
+        for (int i = 0; i < chain.Count; i++)
+        {
+            Breadcrumbs.Add(new(chain[i], i == 0 && RootLabel.Length > 0 ? RootLabel : chain[i].Name, i == chain.Count - 1));
+        }
+    }
+
+    private static FolderSummary BuildFolderSummary(VfsNode folder, IReadOnlyList<VfsNode> items)
+    {
+        int dirs = 0, arch = 0, prot = 0, img = 0, aud = 0, txt = 0, other = 0;
+        long total = 0;
+        foreach (var n in items)
+        {
+            total += n.Size ?? 0;
+            if (n.Kind == VfsNodeKind.Directory) dirs++;
+            else if (UiFormat.IsContainer(n))
+            {
+                arch++;
+                if (UiFormat.IsProtected(n)) prot++;
+            }
+            else if ((n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0) img++;
+            else if ((n.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0) aud++;
+            else if ((n.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0) txt++;
+            else other++;
+        }
+        return new(folder.Name, folder.DisplayPath, items.Count, dirs, arch, prot, img, aud, txt, other, UiFormat.Size(total));
     }
 
     private async Task PreviewNodeGuardedAsync(VfsNode node, long seq, CancellationToken ct)
@@ -225,6 +473,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             VisibleEntries.Clear();
             _allCurrentEntries.Clear();
             DetectedEngines.Clear();
+            _backStack.Clear();
+            _containerFailures.Clear();
+            Breadcrumbs.Clear();
+            CanNavigateBack = false;
+            CanNavigateUp = false;
+            HasOpenedRoot = false;
+            InspectorState = InspectorState.None;
 
             var ctx = BuildContext(path, ct);
             var reportRes = await _detector.InspectDirectoryAsync(path, ctx);
@@ -252,7 +507,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             }
 
             _vfs = vfsRes.Value;
-            var rootVm = new VfsTreeNodeViewModel(_vfs.Root);
+            RootLabel = _vfs.RootLabel;
+            OpenedRootPath = path;
+            HasOpenedRoot = true;
+            var rootVm = CreateTreeNode(_vfs.Root, null);
             TreeRoots.Add(rootVm);
 
             _suppressTreeSelectionLoad = true;
@@ -265,7 +523,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 _suppressTreeSelectionLoad = false;
             }
 
-            await LoadTreeNodeChildrenAsync(rootVm);
+            await NavigateAsync(rootVm, previous: null, pushHistory: false);
+            rootVm.IsExpanded = true;
             StatusText = $"已打开: {_vfs.RootLabel}";
         }
         catch (OperationCanceledException)
@@ -329,23 +588,57 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             };
             if (match) VisibleEntries.Add(n);
         }
+
+        int extractable = VisibleEntries.Count(n => n.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry);
+        HasVisibleEntries = VisibleEntries.Count > 0;
+        HasExtractableEntries = extractable > 0;
+        ExtractListButtonText = $"解包当前列表 ({extractable:N0})";
+        EntryCountText = VisibleEntries.Count == _allCurrentEntries.Count
+            ? $"{_allCurrentEntries.Count:N0} 项 · 可解包文件 {extractable:N0}"
+            : $"显示 {VisibleEntries.Count:N0} / {_allCurrentEntries.Count:N0} 项 · 可解包文件 {extractable:N0}";
+        EntryEmptyText = _allCurrentEntries.Count == 0 ? "此目录为空"
+            : q.Length > 0 ? $"没有匹配「{q}」的文件" : "当前筛选条件下没有文件";
     }
 
-    private async Task PreviewNodeAsync(VfsNode node, long seq, CancellationToken ct)
+    private void ResetPreviewMedia()
     {
-        if (_vfs is null || node.Kind == VfsNodeKind.Directory) return;
-
-        bool IsCurrent() => seq == Volatile.Read(ref _previewSeq) && !ct.IsCancellationRequested;
-
-        PreviewBitmap?.Dispose();
+        var old = PreviewBitmap;
         PreviewBitmap = null;
+        old?.Dispose();
         PreviewText = string.Empty;
+        PreviewHex = string.Empty;
+        PreviewNote = null;
+        PreviewTruncated = false;
         _audioPlayer.Stop();
         _currentAudioBytes = null;
         _currentAudioExt = null;
         HasAudioPreview = false;
         AudioStatus = string.Empty;
+    }
+
+    private async Task PreviewNodeAsync(VfsNode node, long seq, CancellationToken ct)
+    {
+        if (_vfs is null) return;
+
+        bool IsCurrent() => seq == Volatile.Read(ref _previewSeq) && !ct.IsCancellationRequested;
+
+        ResetPreviewMedia();
         PreviewInfo = $"{node.Name} ({FormatSize(node.Size)}) · {node.FormatId ?? "原始文件"}";
+
+        if (node.Kind == VfsNodeKind.Directory)
+        {
+            PreviewInfo = $"{node.Name} · 目录 · {node.DisplayPath}";
+            InspectorState = InspectorState.Directory;
+            return;
+        }
+
+        if (UiFormat.IsContainer(node))
+        {
+            ShowContainerCard(node);
+            return;
+        }
+
+        InspectorState = InspectorState.Loading;
 
         var ctx = BuildContext(_lastOpenedRoot, ct);
         var srcRes = await _vfs.OpenSourceAsync(node.Id, ctx);
@@ -358,7 +651,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (!srcRes.IsSuccess)
         {
             AddDiagnostic(srcRes.Error!);
-            PreviewInfo = $"无法读取: {srcRes.Error!.Message}";
+            PreviewErrorText = UiFormat.LocalizeDiagnostic(srcRes.Error!, node.Name);
+            InspectorState = InspectorState.Error;
             return;
         }
 
@@ -388,13 +682,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                     if (!IsCurrent()) { bmp.Dispose(); return; }
                     PreviewBitmap = bmp;
                     PreviewInfo = $"{node.Name} · {first.Width}×{first.Height} · 偏移({first.OffsetX},{first.OffsetY}) · 层数={set.Images.Count}";
+                    InspectorState = InspectorState.Image;
                     return;
                 }
             }
             else
             {
                 AddDiagnostic(dec.Error!);
-                PreviewInfo = $"图像解码失败: {dec.Error!.Message}";
+                PreviewNote = $"图像解码失败：{dec.Error!.Message}";
             }
         }
 
@@ -411,12 +706,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 if (!IsCurrent()) { bmp.Dispose(); return; }
                 PreviewBitmap = bmp;
                 PreviewInfo = $"{node.Name} · {bmp.PixelSize.Width}×{bmp.PixelSize.Height} ({FormatSize(node.Size)})";
+                InspectorState = InspectorState.Image;
                 return;
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                if (IsCurrent()) PreviewInfo = $"标准图像预览失败: {ex.Message}";
+                if (IsCurrent())
+                {
+                    PreviewErrorText = $"标准图像预览失败：{ex.Message}";
+                    InspectorState = InspectorState.Error;
+                }
                 return;
             }
         }
@@ -434,10 +734,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 HasAudioPreview = true;
                 AudioStatus = $"已解码音频 ({adec.Value.ContainerFormat}) · {FormatSize(_currentAudioBytes.Length)}";
                 PreviewInfo = $"{node.Name} · {AudioStatus}";
+                InspectorState = InspectorState.Audio;
                 return;
             }
             AddDiagnostic(adec.Error!);
-            PreviewInfo = $"音频解码提示: {adec.Error!.Message}";
+            PreviewNote = $"音频解码提示：{adec.Error!.Message}";
         }
 
         if (ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".hca" or ".adx" or ".wem" && source.Length <= 64L * 1024 * 1024)
@@ -449,6 +750,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             HasAudioPreview = true;
             AudioStatus = $"音频 ({ext}) · {FormatSize(_currentAudioBytes.Length)}";
             PreviewInfo = $"{node.Name} · {AudioStatus}";
+            InspectorState = InspectorState.Audio;
             return;
         }
 
@@ -460,8 +762,185 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await source.ReadExactlyAtAsync(0, bytes, ct);
             if (!IsCurrent()) return;
             PreviewText = DecodeTextSmart(bytes, out string encName);
+            PreviewTruncated = source.Length > readLen;
             PreviewInfo = $"{node.Name} · 编码={encName} · {FormatSize(node.Size)}";
+            InspectorState = InspectorState.Text;
+            return;
         }
+
+        // 5. Fallback: bounded hex peek (512 B)
+        int peek = (int)Math.Min(source.Length, 512);
+        var head = new byte[peek];
+        if (peek > 0) await source.ReadExactlyAtAsync(0, head, ct);
+        if (!IsCurrent()) return;
+        PreviewHex = UiFormat.HexDump(head);
+        InspectorState = InspectorState.Binary;
+    }
+
+    private void ShowContainerCard(VfsNode node)
+    {
+        bool failed = _containerFailures.TryGetValue(node.Id.Value, out var failure);
+        PreviewInfo = $"{node.Name} · {UiFormat.Size(node.Size)} · {node.FormatId ?? "封包"}";
+        if (failed && !UiFormat.IsKeyError(failure!))
+        {
+            PreviewErrorText = UiFormat.LocalizeDiagnostic(failure!, node.Name);
+            InspectorState = InspectorState.Error;
+        }
+        else if (failed || UiFormat.IsProtected(node))
+        {
+            ActiveProtectionHint = BuildProtectionHint(node.Id, node.Name, node.EngineFamily, node.FormatId, failure);
+            InspectorState = InspectorState.ProtectedArchive;
+        }
+        else
+        {
+            InspectorState = InspectorState.Archive;
+        }
+    }
+
+    private ProtectionHint BuildProtectionHint(
+        VfsNodeId? nodeId,
+        string nodeName,
+        string? family,
+        string? formatIdHint,
+        DiagnosticMessage? failure,
+        ProtectionRequirement? requirement = null)
+    {
+        var req = failure?.Requirement ?? requirement;
+        string formatId = req?.EngineId ?? formatIdHint ?? "unknown";
+        var scheme = BuiltInSchemes.FirstOrDefault(s => string.Equals(s.FormatId, formatId, StringComparison.OrdinalIgnoreCase));
+        var reqParam = req?.RequiredParameters.FirstOrDefault();
+        var catParam = scheme?.Parameters.FirstOrDefault(p => reqParam is null || string.Equals(p.KeyName, reqParam.KeyName, StringComparison.OrdinalIgnoreCase))
+                       ?? scheme?.Parameters.FirstOrDefault();
+        string keyName = reqParam?.KeyName ?? catParam?.KeyName ?? "key";
+        string engine = family ?? scheme?.EngineFamily ?? "未知引擎";
+        string hint = UiFormat.LocalizeFormatHint(catParam?.FormatHint ?? reqParam?.FormatHint);
+
+        var keys = _catalog.BuildKeyProvider(_lastOpenedRoot);
+        bool configured = keys.TryGetValue(formatId, keyName, out _) || keys.TryGetValue(engine, keyName, out _);
+
+        string explanation = failure?.Code switch
+        {
+            DiagnosticCode.ProtectedResource => $"已找到 {keyName}，但格式不正确或与该封包不匹配（需要 {hint}）。请检查后重新保存。",
+            DiagnosticCode.KeyRequired => $"「{nodeName}」是 {scheme?.DisplayName ?? engine} 加密封包，读取文件列表需要密钥参数 {keyName}，当前尚未为此游戏配置。",
+            _ => configured
+                ? "检测到加密标记，且已为此游戏保存密钥。双击该封包或点击下方「重试」即可尝试打开。"
+                : "检测到加密标记。若该游戏需要密钥，请先填写后再打开。"
+        };
+
+        var siblings = _allCurrentEntries
+            .Where(n => (nodeId is null || n.Id != nodeId.Value) &&
+                        (n.Kind == VfsNodeKind.Directory ||
+                         (UiFormat.IsContainer(n) && !UiFormat.IsProtected(n) && !_containerFailures.ContainsKey(n.Id.Value))))
+            .Take(4)
+            .Select(n => n.Kind == VfsNodeKind.Directory ? n.Name + "/" : n.Name)
+            .ToArray();
+        string? suggestion = siblings.Length > 0
+            ? $"不需要密钥也能用：同目录下的 {string.Join("、", siblings)} 未加密，可直接双击进入浏览、预览和解包。"
+            : null;
+
+        return new ProtectionHint(
+            nodeId,
+            nodeName,
+            engine,
+            formatId,
+            req?.SchemeName ?? scheme?.DisplayName ?? formatId,
+            keyName,
+            catParam?.DisplayName ?? keyName,
+            hint,
+            explanation,
+            configured,
+            suggestion,
+            failure is null ? null : $"{failure.Code}: {failure.Message}");
+    }
+
+    [RelayCommand]
+    private void ShowEngineDetails(EngineInspectionItem? item)
+    {
+        if (item is null) return;
+        SelectedEngine = item;
+        if (item.Requirement is not null || item.Status == EngineSupportStatus.ProtectedResource)
+        {
+            ActiveProtectionHint = BuildProtectionHint(null, item.FormatId, item.EngineFamily, item.FormatId, null, item.Requirement);
+        }
+        InspectorState = InspectorState.EngineInfo;
+    }
+
+    [RelayCommand]
+    private void ShowDiagnostics() => SelectedTabIndex = 4;
+
+    [RelayCommand]
+    private void GoToKeySettings(ProtectionHint? hint)
+    {
+        hint ??= ActiveProtectionHint;
+        if (hint is null) return;
+        string folder = Path.GetFileName((_lastOpenedRoot ?? string.Empty).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        SelectedKeyScheme = KeyedSchemes.FirstOrDefault(s => string.Equals(s.FormatId, hint.FormatId, StringComparison.OrdinalIgnoreCase));
+        NewOverrideEngineId = hint.FormatId;
+        NewOverrideKeyName = hint.KeyName;
+        NewOverrideFolderMatch = folder;
+        NewOverrideLabel = string.IsNullOrEmpty(folder) ? hint.SchemeName : $"{folder} · {hint.EngineFamily}";
+        NewOverrideKeyValue = string.Empty;
+        RevealKeyPassword = false;
+        _keyFormatHintRaw = SelectedKeyScheme?.Parameters.FirstOrDefault(p => p.KeyName == hint.KeyName)?.FormatHint;
+        KeyFormatHint = hint.FormatHint;
+        KeyFormContext = hint.NodeId is null
+            ? $"正在为 {hint.EngineFamily}（{hint.FormatId}）填写 {hint.KeyName}"
+            : $"正在为「{hint.NodeName}」（{hint.EngineFamily}）填写 {hint.KeyName}";
+        _pendingKeyRetry = hint.NodeId;
+        HasPendingKeyRetry = false;
+        SelectedTabIndex = 2;
+        KeyEntryFocusRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    [RelayCommand]
+    private void PrefillKeyFormFromScheme(SchemeCatalogEntry? entry)
+    {
+        if (entry is null) return;
+        SelectedKeyScheme = entry;
+        RevealKeyPassword = false;
+        KeyFormContext = $"为 {entry.DisplayName} 填写 {entry.Parameters.FirstOrDefault()?.KeyName}";
+        _pendingKeyRetry = null;
+        HasPendingKeyRetry = false;
+        KeyEntryFocusRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    partial void OnSelectedKeySchemeChanged(SchemeCatalogEntry? value)
+    {
+        if (value?.Parameters.FirstOrDefault() is not { } p) return;
+        NewOverrideEngineId = value.FormatId;
+        NewOverrideKeyName = p.KeyName;
+        _keyFormatHintRaw = p.FormatHint;
+        KeyFormatHint = UiFormat.LocalizeFormatHint(p.FormatHint);
+        ValidateKeyValue();
+    }
+
+    partial void OnNewOverrideKeyValueChanged(string value) => ValidateKeyValue();
+
+    private void ValidateKeyValue()
+    {
+        KeyValidationError = null;
+        if (string.IsNullOrWhiteSpace(NewOverrideKeyValue)) return;
+        if (UiFormat.TryGetHexLength(_keyFormatHintRaw, out int len))
+        {
+            string norm = UiFormat.NormalizeHex(NewOverrideKeyValue);
+            if (norm.Length != len || !norm.All(Uri.IsHexDigit))
+            {
+                KeyValidationError = $"需要 {len} 位十六进制字符，当前为 {norm.Length} 位" + (norm.All(Uri.IsHexDigit) ? "" : "（含非十六进制字符）");
+            }
+        }
+    }
+
+    [RelayCommand]
+    private async Task RetryProtectedArchiveAsync()
+    {
+        var id = _pendingKeyRetry ?? ActiveProtectionHint?.NodeId;
+        _pendingKeyRetry = null;
+        HasPendingKeyRetry = false;
+        SelectedTabIndex = 0;
+        if (id is null) return;
+        var node = _allCurrentEntries.FirstOrDefault(n => n.Id == id.Value);
+        if (node is not null) await OpenEntryAsync(node);
+        else StatusText = "请在资源列表中重新双击该封包以重试";
     }
 
     [RelayCommand]
@@ -515,6 +994,106 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             try { Directory.Delete(tempRoot, recursive: true); } catch { }
         }
+    }
+
+    private const int MaxCollectDirectoryDepth = 64;
+
+    public async Task ExtractSelectedAsync(string outputDir)
+    {
+        if (_vfs is null || SelectedFileNode is not { } sel) return;
+        CancelActiveOperation();
+        _activeCts?.Dispose();
+        _activeCts = new CancellationTokenSource();
+        IsBusy = true;
+        ProgressValue = 0;
+        try
+        {
+            var progress = new Progress<OperationProgress>(p =>
+            {
+                ProgressValue = (p.Fraction ?? 0) * 100.0;
+                StatusText = $"解包中 {p.Completed}/{p.Total}: {p.CurrentItem}";
+            });
+            var ctx = BuildContext(_lastOpenedRoot, _activeCts.Token, progress);
+            IReadOnlyList<VfsNode> files;
+            if (!UiFormat.IsContainer(sel))
+            {
+                files = [sel];
+            }
+            else
+            {
+                StatusText = $"正在收集「{sel.Name}」中的文件…";
+                files = await CollectExtractableAsync(sel, ExtractIncludeArchives, ctx);
+            }
+            if (files.Count == 0)
+            {
+                StatusText = "没有可解包的文件";
+                return;
+            }
+            var summary = await _extractor.ExtractNodesAsync(
+                _vfs, files, outputDir, new ExtractionOptions(DecodeImagesToPng: DecodeImagesOnExtract), ctx);
+            foreach (var d in summary.Diagnostics) AddDiagnostic(d);
+            StatusText = $"解包完成: 成功 {summary.Succeeded}, 失败 {summary.Failed}";
+            ProgressValue = 100;
+        }
+        catch (OperationCanceledException)
+        {
+            StatusText = "解包已取消";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private async Task<List<VfsNode>> CollectExtractableAsync(VfsNode root, bool includeArchives, OperationContext ctx)
+    {
+        var result = new List<VfsNode>();
+        var queue = new Queue<(VfsNode Node, int DirDepth, int ArchiveDepth)>();
+        queue.Enqueue((root, 0, root.Kind == VfsNodeKind.Directory ? 0 : 1));
+        int cap = ctx.Limits.MaxEntryCount;
+        int skipped = 0;
+        while (queue.Count > 0)
+        {
+            ctx.CancellationToken.ThrowIfCancellationRequested();
+            var (node, dd, ad) = queue.Dequeue();
+            var res = await _vfs!.ListChildrenAsync(node.Id, ctx);
+            if (!res.IsSuccess)
+            {
+                AddDiagnostic(res.Error!);
+                if (UiFormat.IsKeyError(res.Error!)) skipped++;
+                continue;
+            }
+            foreach (var c in res.Value)
+            {
+                if (c.Kind == VfsNodeKind.Directory)
+                {
+                    if (dd < MaxCollectDirectoryDepth) queue.Enqueue((c, dd + 1, ad));
+                    continue;
+                }
+                if (UiFormat.IsContainer(c) && includeArchives && ad < ctx.Limits.MaxNestingDepth)
+                {
+                    queue.Enqueue((c, dd, ad + 1));
+                    continue;
+                }
+                result.Add(c);
+                if (result.Count >= cap)
+                {
+                    AddDiagnostic(DiagnosticMessage.Warn(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"已达到单次解包上限 {cap:N0} 个文件，其余未包含",
+                        root.DisplayPath));
+                    return result;
+                }
+            }
+        }
+        if (skipped > 0)
+        {
+            AddDiagnostic(DiagnosticMessage.Warn(
+                DiagnosticCode.KeyRequired,
+                $"已跳过 {skipped} 个需要密钥的封包（详见上方诊断）",
+                root.DisplayPath));
+        }
+        return result;
     }
 
     public async Task ExtractCurrentListAsync(string outputDir)
@@ -1090,12 +1669,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private void StudioZoomIn()
+    {
+        StudioFitToView = false;
+        StudioZoom = Math.Clamp(StudioZoom * 1.25, 0.1, 8);
+    }
+
+    [RelayCommand]
+    private void StudioZoomOut()
+    {
+        StudioFitToView = false;
+        StudioZoom = Math.Clamp(StudioZoom / 1.25, 0.1, 8);
+    }
+
+    [RelayCommand]
+    private void StudioZoomReset()
+    {
+        StudioFitToView = false;
+        StudioZoom = 1.0;
+    }
+
+    [RelayCommand]
     public async Task RefreshStudioPreviewAsync()
     {
         if (StudioLayers.Count == 0)
         {
-            StudioPreviewBitmap?.Dispose();
+            var oldEmpty = StudioPreviewBitmap;
             StudioPreviewBitmap = null;
+            oldEmpty?.Dispose();
             return;
         }
 
@@ -1120,9 +1721,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        StudioPreviewBitmap?.Dispose();
+        var old = StudioPreviewBitmap;
         using var ms = new MemoryStream(png.Value, writable: false);
         StudioPreviewBitmap = new Bitmap(ms);
+        old?.Dispose();
     }
 
     public async Task ExportStudioImageAsync(string outputPath, bool webp)
@@ -1194,17 +1796,34 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
+        ValidateKeyValue();
+        if (KeyValidationError is not null)
+        {
+            StatusText = $"密钥格式不正确：{KeyValidationError}";
+            return;
+        }
+
+        string value = UiFormat.TryGetHexLength(_keyFormatHintRaw, out _)
+            ? UiFormat.NormalizeHex(NewOverrideKeyValue)
+            : NewOverrideKeyValue.Trim();
+
         var ov = new UserKeyOverride(
             Guid.NewGuid().ToString("N")[..12],
             string.IsNullOrWhiteSpace(NewOverrideLabel) ? NewOverrideEngineId : NewOverrideLabel.Trim(),
             NewOverrideEngineId.Trim(),
             string.IsNullOrWhiteSpace(NewOverrideFolderMatch) ? null : NewOverrideFolderMatch.Trim(),
-            new Dictionary<string, string> { [NewOverrideKeyName.Trim()] = NewOverrideKeyValue.Trim() });
+            new Dictionary<string, string> { [NewOverrideKeyName.Trim()] = value });
 
         await _catalog.SaveUserOverrideAsync(ov);
         NewOverrideKeyValue = string.Empty;
+        RevealKeyPassword = false;
         RefreshCatalogCollections();
         StatusText = $"已保存密钥覆盖: {ov.Label}";
+        if (_pendingKeyRetry is not null)
+        {
+            HasPendingKeyRetry = true;
+            StatusText += " — 点击「返回资源解包并重试打开」";
+        }
     }
 
     [RelayCommand]
@@ -1244,6 +1863,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         _diagSink.Clear();
         Diagnostics.Clear();
+        RecountDiagnostics();
     }
 
     private void AttachLayerHandler(StudioLayerViewModel layer)
@@ -1318,7 +1938,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private void RefreshCatalogCollections()
     {
         BuiltInSchemes.Clear();
-        foreach (var s in _catalog.BuiltIn.Schemes) BuiltInSchemes.Add(s);
+        KeyedSchemes.Clear();
+        foreach (var s in _catalog.BuiltIn.Schemes)
+        {
+            BuiltInSchemes.Add(s);
+            if (s.Parameters.Count > 0) KeyedSchemes.Add(s);
+        }
         UserOverrides.Clear();
         foreach (var u in _catalog.UserOverrides) UserOverrides.Add(u);
     }
@@ -1336,6 +1961,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _diagSink.Report(d);
         Diagnostics.Insert(0, d);
         while (Diagnostics.Count > 500) Diagnostics.RemoveAt(Diagnostics.Count - 1);
+        RecountDiagnostics();
+    }
+
+    private void RecountDiagnostics()
+    {
+        ErrorCount = Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error);
+        WarningCount = Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Warning);
+        OnPropertyChanged(nameof(HasWarningsOrErrors));
+        OnPropertyChanged(nameof(DiagnosticsBadgeText));
     }
 
     private static string DecodeTextSmart(byte[] bytes, out string encodingName)
@@ -1370,15 +2004,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
     }
 
-    private static string FormatSize(long? bytes)
-    {
-        if (!bytes.HasValue) return "-";
-        double b = bytes.Value;
-        string[] units = ["B", "KB", "MB", "GB"];
-        int u = 0;
-        while (b >= 1024 && u < units.Length - 1) { b /= 1024; u++; }
-        return $"{b:0.#} {units[u]}";
-    }
+    private static string FormatSize(long? bytes) => UiFormat.Size(bytes);
 
     private StudioLayerViewModel CreateTrackedLayer(SpriteLayerDefinition def, bool mutuallyExclusive = false)
     {
@@ -1392,8 +2018,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _audioPlayer.Dispose();
-        PreviewBitmap?.Dispose();
-        StudioPreviewBitmap?.Dispose();
+        var oldPreview = PreviewBitmap;
+        PreviewBitmap = null;
+        oldPreview?.Dispose();
+        var oldStudio = StudioPreviewBitmap;
+        StudioPreviewBitmap = null;
+        oldStudio?.Dispose();
         _activeCts?.Dispose();
         _studioSaveGate.Dispose();
         if (_vfs is not null) await _vfs.DisposeAsync();
