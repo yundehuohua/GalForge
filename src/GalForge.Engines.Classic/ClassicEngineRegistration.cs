@@ -1,13 +1,5 @@
-using GalForge.Core.Archives;
-using GalForge.Core.Media;
-using GalForge.Core.Studio;
-
 namespace GalForge.Engines.Classic;
 
-/// <summary>
-/// Registration entry point for classic Japanese visual novel engines.
-/// Track A1 (Codex gpt-6.3-astra) implements all codecs inside GalForge.Engines.Classic.
-/// </summary>
 public static class ClassicEngineRegistration
 {
     public static void Register(
@@ -15,8 +7,25 @@ public static class ClassicEngineRegistration
         Action<IImageDecoder> addImage,
         Action<ISpriteMetadataReader> addSpriteMetadata)
     {
-        _ = addArchive;
-        _ = addImage;
-        _ = addSpriteMetadata;
+        addArchive(new Xp3ArchiveFormat());
+        addArchive(new SiglusPckArchiveFormat());
+        addArchive(new ArtemisPfsArchiveFormat());
+        addArchive(new BgiArcArchiveFormat());
+        addArchive(new AdvHdArcArchiveFormat());
+        addArchive(new CatSystem2IntArchiveFormat());
+
+        addImage(new TlgImageDecoder());
+        addImage(new G00ImageDecoder());
+        addImage(new BgiImageDecoder());
+        addImage(new WipImageDecoder());
+        addImage(new PnaImageDecoder());
+        addImage(new Hg3ImageDecoder());
+
+        addSpriteMetadata(new KrkrFgimageMetadataReader());
+        addSpriteMetadata(new G00SpriteMetadataReader());
+        addSpriteMetadata(new ArtemisSpriteMetadataReader());
+        addSpriteMetadata(new PnaSpriteMetadataReader());
+        addSpriteMetadata(new Hg3SpriteMetadataReader());
+        addSpriteMetadata(new PimgSpriteMetadataReader());
     }
 }

@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\GalForge.Core\GalForge.Core.csproj" />
+    <ProjectReference Include="..\GalForge.Infrastructure\GalForge.Infrastructure.csproj" />
   </ItemGroup>
 </Project>

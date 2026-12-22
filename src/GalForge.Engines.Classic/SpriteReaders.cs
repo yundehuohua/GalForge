@@ -1,0 +1,236 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace GalForge.Engines.Classic;
+
+public abstract class SpriteReader(string id, string display, string family, params string[] extensions)
+    : ClassicFormat(id, display, family, extensions), ISpriteMetadataReader
+{
+    protected abstract ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c);
+
+    public async ValueTask<Result<IReadOnlyList<SpriteCompositionDefinition>>> ReadAsync(
+        string virtualName, IBinarySource source, OperationContext context)
+    {
+        try
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            Require(Matches(virtualName, source, context.Limits), "Invalid sprite metadata.");
+            var sprite = await Parse(virtualName, source, context).ConfigureAwait(false);
+            Pixels(sprite.CanvasWidth, sprite.CanvasHeight, context.Limits);
+            Require(sprite.Layers.Count > 0);
+            return Result<IReadOnlyList<SpriteCompositionDefinition>>.Ok([sprite]);
+        }
+        catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException or RegexMatchTimeoutException)
+        { return Failure<IReadOnlyList<SpriteCompositionDefinition>>(e, virtualName); }
+    }
+
+    protected SpriteCompositionDefinition Definition(string name, int w, int h,
+        IReadOnlyList<SpriteLayerDefinition> layers, IReadOnlyList<SpriteGroupDefinition>? groups = null) =>
+        new(name, Path.GetFileNameWithoutExtension(name), w, h, groups ?? [], layers, SourceFormatId: FormatId);
+
+    protected SpriteCompositionDefinition Layers(string name, JsonNode? tree, ResourceLimits limits, bool pimg)
+    {
+        var root = tree as JsonObject;
+        var list = tree as JsonArray ?? root?["layers"] as JsonArray ?? root?["layer"] as JsonArray;
+        if (list == null) throw new InvalidDataException("Missing layer array.");
+        string stem = Path.GetFileNameWithoutExtension(name);
+        var layers = new List<SpriteLayerDefinition>();
+        var groups = new Dictionary<string, SpriteGroupDefinition>();
+        int w = Int(root, "width", 0), h = Int(root, "height", 0), right = 1, bottom = 1, count = 0;
+        void Visit(JsonArray array, string? parent)
+        {
+            foreach (var node in array)
+            {
+                Size(++count, limits.MaxEntryCount);
+                if (node is not JsonObject row) throw new InvalidDataException("Invalid layer.");
+                string id = Field(row, "layer_id") ?? Field(row, "id") ?? count.ToString();
+                string title = Field(row, "name") ?? id;
+                string? group = Field(row, "group_layer_id") ?? Field(row, "group") ?? parent;
+                int type = Int(row, "layer_type", 0);
+                if (row["layers"] is JsonArray || type == 2)
+                {
+                    groups[id] = new(id, title);
+                    if (row["layers"] is JsonArray children) Visit(children, id);
+                    continue;
+                }
+                if (group is "-1" or "") group = null;
+                if (group != null) groups.TryAdd(group, new(group, group));
+                int x = Int(row, "left", Int(row, "x", 0)), y = Int(row, "top", Int(row, "y", 0));
+                int width = Int(row, "width", 1), height = Int(row, "height", 1);
+                Pixels(width, height, limits);
+                right = Math.Max(right, checked(x + width));
+                bottom = Math.Max(bottom, checked(y + height));
+                string? source = Field(row, "source") ?? Field(row, "file") ?? Field(row, "filename") ?? Field(row, "storage");
+                source ??= pimg || row["layer_id"] != null ? $"{stem}_{id}.png" : title;
+                string visible = Field(row, "visible") ?? "1";
+                float opacity = float.Parse(Field(row, "opacity") ?? "255", CultureInfo.InvariantCulture);
+                Require(opacity is >= 0 and <= 255 && visible is "0" or "1" or "true" or "false");
+                layers.Add(new(id, title, source, x, y, Int(row, "z", layers.Count), visible is "1" or "true",
+                    pimg || opacity > 1 ? opacity / 255 : opacity, GroupId: group,
+                    Metadata: new Dictionary<string, string>
+                    {
+                        ["width"] = width.ToString(), ["height"] = height.ToString(), ["layer_type"] = type.ToString()
+                    }));
+            }
+        }
+        Visit(list, null);
+        return Definition(name, w == 0 ? right : w, h == 0 ? bottom : h, layers, groups.Values.ToList());
+    }
+
+    private static int Int(JsonObject? row, string key, int fallback) =>
+        Field(row, key) is string s ? int.Parse(s, CultureInfo.InvariantCulture) : fallback;
+
+    private static string? Field(JsonObject? row, string key)
+    {
+        if (row?[key] is not JsonValue value) return null;
+        if (value.TryGetValue<bool>(out bool b)) return b ? "true" : "false";
+        return value.ToString();
+    }
+
+    protected static string Text(IBinarySource s, long max, bool probe = false)
+    {
+        var bytes = Bytes(s, 0, probe ? Math.Min(s.Length, max) : s.Length, max);
+        if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return Wide.GetString(bytes, 2, bytes.Length - 2);
+        try { return Utf8.GetString(bytes).TrimStart('\ufeff'); }
+        catch (DecoderFallbackException) { return Sjis.GetString(bytes); }
+    }
+}
+
+public sealed class PimgSpriteMetadataReader() : SpriteReader("metadata.psb.pimg", "PSB layers", "M2 PSB / E-mote", ".pimg", ".psb", ".mdf")
+{
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
+        s.Length >= 8 && (Magic(s, "PSB\0"u8) || Magic(s, "mdf\0"u8));
+
+    protected override bool HasProtection(string name, IBinarySource source) =>
+        Magic(source, "PSB\0"u8) && source.ReadUInt16LE(6) != 0;
+
+    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c) =>
+        ValueTask.FromResult(Layers(name, PsbBinaryReader.Read(s, c.Limits), c.Limits, true));
+}
+
+public abstract class FrameReader(string id, ClassicImage decoder)
+    : SpriteReader(id, decoder.DisplayName + " layers", decoder.EngineFamily, decoder.KnownExtensions.ToArray())
+{
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
+        decoder.Probe(name, s, limits).IsMatch && (decoder is not G00ImageDecoder || s.ReadUInt8(0) == 2);
+
+    protected override async ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
+    {
+        var result = await decoder.DecodeAsync(name, s, c).ConfigureAwait(false);
+        if (!result.IsSuccess) throw new FormatFailure(result.Error!.Code, result.Error.Message);
+        using var set = result.Value;
+        var layers = set.Images.Select((img, i) => new SpriteLayerDefinition(i.ToString(), img.Name ?? i.ToString(),
+            name, img.OffsetX, img.OffsetY, i, SubImageIndex: i)).ToArray();
+        return Definition(name, set.CanvasWidth ?? set.Images[0].Width, set.CanvasHeight ?? set.Images[0].Height, layers);
+    }
+}
+
+public sealed class G00SpriteMetadataReader() : FrameReader("metadata.g00", new G00ImageDecoder());
+public sealed class Hg3SpriteMetadataReader() : FrameReader("metadata.catsystem2.hg3", new Hg3ImageDecoder());
+public sealed class PnaSpriteMetadataReader() : FrameReader("metadata.advhd.pna", new PnaImageDecoder());
+
+public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fgimage", "fgimage", "Kirikiri", ".txt", ".sinfo", ".json", ".pbd")
+{
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    {
+        if (Magic(s, "KBAD100\0"u8)) return true;
+        if (!Extension(name)) return false;
+        string text = Text(s, limits.MaxProbeBytes, true).TrimStart();
+        if (text.StartsWith('{') || text.StartsWith('['))
+            return text.Contains("\"layers\"") || text.Contains("\"layer_id\"") || text.Contains("\"source\"");
+        return text.Contains('\t') && (text.Contains("layer_id") || text.Split('\n').Take(32).Any(line =>
+        {
+            var fields = line.Split('\t');
+            return fields.Length >= 3 && fields[0].Length > 0 && int.TryParse(fields[1], out _) && int.TryParse(fields[2], out _);
+        }));
+    }
+
+    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
+    {
+        var limits = c.Limits;
+        if (Magic(s, "KBAD100\0"u8))
+            return ValueTask.FromResult(Layers(name, Pbd.Read(s, limits), limits, false));
+        string text = Text(s, limits.MaxMetadataBytes).TrimStart(' ', '\r', '\n');
+        if (text.StartsWith('{') || text.StartsWith('['))
+            return ValueTask.FromResult(Layers(name, JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }), limits, false));
+        var rows = new JsonArray();
+        var root = new JsonObject { ["layers"] = rows };
+        string[]? columns = null;
+        using var reader = new StringReader(text);
+        while (reader.ReadLine() is string line)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            if (line.StartsWith('#'))
+            {
+                if (!line.Contains("layer_id")) continue;
+                line = line.TrimStart('#', ' ');
+            }
+            if (line.Count(ch => ch == '\t') > 128) throw new InvalidDataException("Too many stand table columns.");
+            string[] fields = line.Split('\t');
+            if (fields.Contains("layer_id") || fields.Contains("left") || fields.Contains("x"))
+            { columns = fields; continue; }
+            Size(rows.Count + 1, limits.MaxEntryCount);
+            Require(fields.Length >= 3);
+            var row = new JsonObject();
+            columns ??= ["source", "x", "y", "width", "height", "z"];
+            for (int i = 0; i < Math.Min(fields.Length, columns.Length); i++)
+                if (fields[i].Length != 0 && columns[i].Length != 0) row[columns[i]] = fields[i];
+            if (row["layer_id"] == null && row["source"] == null && row["name"] == null && row["file"] == null && row["storage"] == null)
+            {
+                root["width"] = row["width"]?.DeepClone();
+                root["height"] = row["height"]?.DeepClone();
+            }
+            else rows.Add(row);
+        }
+        return ValueTask.FromResult(Layers(name, root, limits, false));
+    }
+}
+
+public sealed class ArtemisSpriteMetadataReader() : SpriteReader("metadata.artemis.sprite", "Artemis sprite table", "Artemis", ".ipt", ".ast")
+{
+    private static readonly Regex Fields = new("""(?<key>[a-z_]+)\s*[:=]\s*(?:"(?<value>[^"]+)"|'(?<value>[^']+)'|(?<value>[-.\w/\\]+))""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
+        Extension(name) && Rows(Text(s, limits.MaxProbeBytes, true)).Any(IsLayer);
+
+    private static bool IsLayer(JsonObject row) =>
+        (row["file"] ?? row["storage"] ?? row["filename"] ?? row["source"] ?? row["name"]) != null &&
+        (row["x"] ?? row["left"]) != null && (row["y"] ?? row["top"]) != null;
+
+    private static IEnumerable<JsonObject> Rows(string text)
+    {
+        foreach (string fragment in text.Split(['{', '}'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var row = new JsonObject();
+            foreach (Match m in Fields.Matches(fragment))
+            {
+                string key = m.Groups["key"].Value.ToLowerInvariant();
+                if (row.ContainsKey(key) && IsLayer(row)) { yield return row; row = new(); }
+                row[key] = m.Groups["value"].Value;
+            }
+            if (row.Count > 0) yield return row;
+        }
+    }
+
+    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
+    {
+        var layers = new JsonArray();
+        var root = new JsonObject { ["layers"] = layers };
+        foreach (var row in Rows(Text(s, c.Limits.MaxMetadataBytes)))
+        {
+            if (IsLayer(row))
+            {
+                Size(layers.Count + 1L, c.Limits.MaxEntryCount);
+                layers.Add(row);
+            }
+            else if (row["width"] != null && row["height"] != null)
+            {
+                root["width"] = row["width"]!.DeepClone();
+                root["height"] = row["height"]!.DeepClone();
+            }
+        }
+        return ValueTask.FromResult(Layers(name, root, c.Limits, false));
+    }
+}
