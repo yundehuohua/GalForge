@@ -79,14 +79,16 @@ internal static class Binary
         return Sjis.GetString(end < 0 ? bytes : bytes[..end]);
     }
 
-    internal static byte[] Inflate(byte[] packed, long length, long max)
+    internal static byte[] Inflate(byte[] packed, long length, long max, bool allowTrailingPadding = false)
     {
         int size = Size(length, max);
         Require(packed.Length >= 6);
         using var z = new ZLibStream(new MemoryStream(packed, false), CompressionMode.Decompress);
         var data = new byte[size];
         z.ReadExactly(data);
-        Require(z.ReadByte() == -1 && BinaryPrimitives.ReadUInt32BigEndian(packed.AsSpan(^4)) == Adler(data),
+        // ZLibStream validates complete RFC 1950 streams; keep strict trailer check unless caller allows trailing padding.
+        Require(z.ReadByte() == -1
+            && (allowTrailingPadding || BinaryPrimitives.ReadUInt32BigEndian(packed.AsSpan(^4)) == Adler(data)),
             "Invalid zlib length or checksum.");
         return data;
     }

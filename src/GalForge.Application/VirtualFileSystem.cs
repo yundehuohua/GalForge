@@ -537,14 +537,14 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         string ext = Path.GetExtension(path).ToLowerInvariant();
         return ext switch
         {
-            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tlg" or ".g00" or ".hg3" or ".wip" or ".pna" or ".rpgmvp" or ".png_" or ".ctex"
+            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tlg" or ".g00" or ".hg3" or ".wip" or ".pna" or ".elg" or ".rpgmvp" or ".png_" or ".ctex"
                 => ArchiveEntryCapabilities.PreviewImage,
             ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".owp" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
                 => ArchiveEntryCapabilities.PreviewAudio,
             ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua"
                 => ArchiveEntryCapabilities.PreviewText,
             ".pimg" or ".pbd" => ArchiveEntryCapabilities.SpriteMetadata | ArchiveEntryCapabilities.PreviewImage,
-            ".xp3" or ".pfs" or ".arc" or ".int" or ".pck" or ".ovk" or ".asar" or ".rpa" or ".bundle" or ".unity3d" or ".assets"
+            ".xp3" or ".pfs" or ".arc" or ".int" or ".pck" or ".ovk" or ".lpk" or ".asar" or ".rpa" or ".bundle" or ".unity3d" or ".assets"
                 => ArchiveEntryCapabilities.NestedArchive,
             _ => ArchiveEntryCapabilities.None
         };

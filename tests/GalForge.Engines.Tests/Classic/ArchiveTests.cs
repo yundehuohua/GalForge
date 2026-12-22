@@ -37,7 +37,7 @@ public class ArchiveTests
     {
         var all = new List<IFormatProbe>();
         ClassicEngineRegistration.Register(all.Add, all.Add, all.Add);
-        Assert.Equal(18, all.Select(f => f.FormatId).Distinct().Count());
+        Assert.Equal(20, all.Select(f => f.FormatId).Distinct().Count());
         using var nonsense = new MemoryBinarySource(new byte[200]);
         foreach (var f in all)
         foreach (var ext in f.KnownExtensions)

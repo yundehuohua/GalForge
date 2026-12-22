@@ -26,7 +26,7 @@
         }
       ],
       "notes": "Supports standard unprotected XP3 v1/v2 archives and user-supplied simple XOR / documented Cxdec scheme parameters.",
-      "keyGuide": "标准未加密 XP3 可直接浏览；若提示需要密钥，可在公开社区文档（按作品名搜索 xp3 方案参数）获取单字节 XOR 密钥或 Cxdec 控制块 JSON 后填入本页，也支持通过 JSON 批量导入。",
+      "keyGuide": "标准未加密 XP3 可直接浏览；若提示需要密钥，可在公开社区文档（按作品名搜索 xp3 方案参数）获取单字节 XOR 密钥或 Cxdec 控制块 JSON 后填入本页，也支持通过 JSON 批量导入。部分较新的柚子社 Kirikiri Z 作品（附带 .xp3.sig 或索引含 yuz:/YuzuCrypt）使用每部作品独立的自定义加密，需使用对应的合法方案参数。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -210,6 +210,37 @@
       "extensions": [ ".owp" ],
       "parameters": [],
       "notes": "Automatically derives the single-byte XOR key from the OggS page header and decodes directly to playable Ogg Vorbis.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "lucifen.lpk",
+      "engineFamily": "Lucifen",
+      "formatId": "archive.lucifen.lpk",
+      "displayName": "Lucifen LPK Archive (LPK1)",
+      "defaultStatus": "supported",
+      "extensions": [ ".lpk" ],
+      "parameters": [
+        {
+          "keyName": "lpk_scheme",
+          "displayName": "Lucifen LPK Scheme JSON",
+          "description": "Optional scheme override JSON (baseKey1, baseKey2, contentXor, rotatePattern, optional fileKey1/fileKey2).",
+          "isSecret": true,
+          "formatHint": "{\"baseKey1\":\"0xA5B9AC6B\",\"baseKey2\":\"0x9A639DE5\",\"contentXor\":\"0x5D\",\"rotatePattern\":\"0x31746285\"}"
+        }
+      ],
+      "notes": "Supports Lucifen LPK1 archives with Okumura LZSS, header/whole-content transforms, and automatic key lookup from companion SCRIPT.LPK (gameinit.sob).",
+      "keyGuide": "Navel 等 Lucifen 引擎作品（如《我们没有翅膀》）的 LPK 封包在默认方案下会自动读取同目录 SCRIPT.LPK 中的 gameinit.sob 推导其余封包密钥，无需手动填写；仅定制密钥变体才需填入 lpk_scheme JSON。",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "lucifen.elg",
+      "engineFamily": "Lucifen",
+      "formatId": "image.lucifen.elg",
+      "displayName": "Lucifen ELG Image",
+      "defaultStatus": "supported",
+      "extensions": [ ".elg" ],
+      "parameters": [],
+      "notes": "Supports ELG type 0/1/2 images (8/24/32 bpp) decoded to straight-alpha RGBA8888 with signed offsets.",
       "provenance": "GalForge clean-room MIT specification"
     }
   ]

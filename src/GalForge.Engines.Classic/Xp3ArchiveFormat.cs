@@ -21,6 +21,8 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         var aliases = new Dictionary<uint, string>();
         var files = new List<FileInfo>();
         var visited = new HashSet<long>();
+        bool sawCustomProtectionChunk = false;
+        int skippedFileEntries = 0;
         long pointer = 11, used = 0;
         while (true)
         {
@@ -29,14 +31,14 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             Require(offset >= 19 && visited.Add(offset), "Invalid or cyclic XP3 index.");
             Size(visited.Count, c.Limits.MaxEntryCount);
             byte flags = s.ReadUInt8(offset);
-            Require((flags & 0x7e) == 0);
+            if ((flags & 0x7e) != 0) throw Protected(true, "xp3_xor_key", "xp3_cxdec_scheme");
             long size = s.ReadInt64LE(checked(offset + 1));
             bool zipped = (flags & 1) != 0;
             long raw = zipped ? s.ReadInt64LE(checked(offset + 9)) : size;
             long start = checked(offset + (zipped ? 17 : 9));
             long available = c.Limits.MaxIndexBytes - used;
             var bytes = Bytes(s, start, size, available);
-            if (zipped) bytes = Inflate(bytes, raw, available);
+            if (zipped) bytes = Inflate(bytes, raw, available, allowTrailingPadding: true);
             used = checked(used + Math.Max(size, raw));
             using var index = new MemoryBinarySource(bytes);
             foreach (var (id, pos, length) in Chunks(index))
@@ -44,23 +46,59 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 using var chunk = index.Slice(pos, length);
                 if (id == "File")
                 {
-                    Size(files.Count + 1L, c.Limits.MaxEntryCount);
-                    files.Add(ParseFile(chunk, s.Length, c.Limits));
+                    var parsed = TryParseFile(chunk, s.Length, c.Limits);
+                    if (parsed is null)
+                    {
+                        skippedFileEntries++;
+                    }
+                    else
+                    {
+                        Size(files.Count + 1L, c.Limits.MaxEntryCount);
+                        files.Add(parsed);
+                    }
                 }
-                else if (id == "hnfn")
+                else if (id is "hnfn" or "smil" or "eliF" or "Yuzu")
                 {
-                    Size(aliases.Count + 1L, c.Limits.MaxEntryCount);
-                    aliases[chunk.ReadUInt32LE(0)] = FileName(chunk, 4);
+                    if (chunk.Length >= 6)
+                    {
+                        uint aliasHash = chunk.ReadUInt32LE(0);
+                        if (TryFileName(chunk, 4, out string? aliasName))
+                        {
+                            Size(aliases.Count + 1L, c.Limits.MaxEntryCount);
+                            aliases[aliasHash] = aliasName!;
+                        }
+                    }
+                }
+                else if (id.Length == 4 && id[3] == ':')
+                {
+                    // Yuzusoft / Kirikiri Z encrypted name table markers such as yuz:, sen:, dls:.
+                    sawCustomProtectionChunk = true;
                 }
             }
             if ((flags & 128) == 0) break;
             pointer = checked(start + size);
         }
 
-        IXp3Transform? selected = transform;
+        var resolvedFiles = new List<(FileInfo File, string Path)>(files.Count);
         foreach (var file in files)
         {
             string path = file.Hash is uint h && aliases.TryGetValue(h, out var alias) ? alias : file.Name;
+            if (IsInvalidOrDecoyPath(path))
+            {
+                skippedFileEntries++;
+                continue;
+            }
+            resolvedFiles.Add((file, path));
+        }
+
+        if (resolvedFiles.Count == 0 && (sawCustomProtectionChunk || skippedFileEntries > 0))
+        {
+            throw Protected(true, "xp3_xor_key", "xp3_cxdec_scheme");
+        }
+
+        IXp3Transform? selected = transform;
+        foreach (var (file, path) in resolvedFiles)
+        {
             if (file.Protected) selected ??= FromKeys(c);
             var first = file.Parts[0];
             bool direct = !file.Protected && file.Parts.Count == 1 && !first.Compressed;
@@ -69,73 +107,121 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         }
     }
 
-    private static IEnumerable<(string Id, long Position, long Length)> Chunks(IBinarySource s)
+    private static bool IsInvalidOrDecoyPath(string path)
     {
-        for (long p = 0; p < s.Length;)
+        if (string.IsNullOrWhiteSpace(path) || path.Length > 0x200 || path.Any(char.IsControl))
+            return true;
+        string normalized = path.Replace('\\', '/');
+        return normalized.Split('/').Any(segment => segment == "..");
+    }
+
+    private static IEnumerable<(string Id, long Position, long Length)> Chunks(IBinarySource s, bool allowOversizedInfo = false)
+    {
+        for (long p = 0; s.Length - p >= 12;)
         {
             string id = Encoding.ASCII.GetString(s.ReadBytesAt(p, 4));
             long length = s.ReadInt64LE(p + 4);
             p += 12;
-            Bounds(p, length, s.Length);
+            if (length < 0)
+            {
+                if (allowOversizedInfo) yield break;
+                Require(false, "Invalid chunk length.");
+            }
+            if (length > s.Length - p)
+            {
+                if (allowOversizedInfo && id == "info")
+                    length = s.Length - p;
+                else if (allowOversizedInfo)
+                    yield break;
+                else
+                    Require(false, "Invalid chunk length.");
+            }
             yield return (id, p, length);
             p += length;
         }
     }
 
-    private static string FileName(IBinarySource info, long offset)
+    private static bool TryFileName(IBinarySource info, long offset, out string? result)
     {
+        result = null;
+        if (offset < 0 || info.Length - offset < 2) return false;
         int n = info.ReadUInt16LE(offset);
         long remaining = info.Length - offset - 2;
-        if (remaining >= n * 2L) return Wide.GetString(info.ReadBytesAt(offset + 2, n * 2)).TrimEnd('\0');
-        Require(remaining == n);
-        return Name(info.ReadBytesAt(offset + 2, n));
+        try
+        {
+            if (remaining >= n * 2L)
+            {
+                result = Wide.GetString(info.ReadBytesAt(offset + 2, n * 2)).TrimEnd('\0');
+                return true;
+            }
+            if (remaining == n)
+            {
+                result = Name(info.ReadBytesAt(offset + 2, n));
+                return true;
+            }
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+        return false;
     }
 
-    private static FileInfo ParseFile(IBinarySource chunk, long end, ResourceLimits limits)
+    private static FileInfo? TryParseFile(IBinarySource chunk, long end, ResourceLimits limits)
     {
         var parts = new List<Segment>();
         var attributes = new Dictionary<string, string>();
         string? path = null;
         uint? hash = null;
         bool encrypted = false;
-        long raw = -1, packed = -1, rawSum = 0, packedSum = 0;
-        foreach (var (id, pos, length) in Chunks(chunk))
+        long rawSum = 0, packedSum = 0;
+        foreach (var (id, pos, length) in Chunks(chunk, allowOversizedInfo: true))
         {
             using var field = chunk.Slice(pos, length);
             switch (id)
             {
                 case "info":
-                    Require(path is null);
+                    if (path is not null || field.Length < 22) return null;
                     encrypted = (field.ReadUInt32LE(0) & 0x80000000) != 0;
-                    raw = field.ReadInt64LE(4);
-                    packed = field.ReadInt64LE(12);
-                    path = FileName(field, 20);
+                    _ = field.ReadInt64LE(4);
+                    _ = field.ReadInt64LE(12);
+                    if (!TryFileName(field, 20, out path)) return null;
                     break;
                 case "segm":
-                    Require(length % 28 == 0);
+                    if (length % 28 != 0) return null;
                     Size(parts.Count + length / 28, limits.MaxEntryCount);
                     for (long p = 0; p < length; p += 28)
                     {
                         uint method = field.ReadUInt32LE(p);
+                        bool compressed = (method & 7u) != 0;
                         long offset = field.ReadInt64LE(p + 4);
                         long unpacked = field.ReadInt64LE(p + 12), size = field.ReadInt64LE(p + 20);
-                        Require(method <= 1 && unpacked >= 0 && (method != 0 || size == unpacked));
-                        Bounds(offset, size, end);
-                        rawSum = checked(rawSum + unpacked);
-                        packedSum = checked(packedSum + size);
-                        parts.Add(new(offset, size, unpacked, method == 1));
+                        if (unpacked < 0 || size < 0 || offset < 0 || size > end - offset) return null;
+                        if (!compressed && size != unpacked) return null;
+                        if (long.MaxValue - rawSum < unpacked || long.MaxValue - packedSum < size) return null;
+                        rawSum += unpacked;
+                        packedSum += size;
+                        parts.Add(new(offset, size, unpacked, compressed));
                     }
                     break;
-                case "time": attributes["time"] = field.ReadUInt64LE(0).ToString(); break;
-                case "hnfn": attributes["hnfn"] = FileName(field, 4); break;
+                case "time":
+                    if (field.Length >= 8) attributes["time"] = field.ReadUInt64LE(0).ToString();
+                    break;
+                case "hnfn" or "smil" or "eliF" or "Yuzu":
+                    if (field.Length >= 6 && TryFileName(field, 4, out string? localAlias))
+                        attributes["hnfn"] = localAlias!;
+                    break;
                 case "adlr":
-                    hash = field.ReadUInt32LE(0);
-                    attributes["adlr"] = hash.Value.ToString("X8");
+                    if (field.Length == 4)
+                    {
+                        hash = field.ReadUInt32LE(0);
+                        attributes["adlr"] = hash.Value.ToString("X8");
+                    }
                     break;
             }
         }
-        Require(path != null && parts.Count > 0 && raw == rawSum && packed == packedSum);
-        return new(attributes.GetValueOrDefault("hnfn", path!), encrypted, hash, parts, packed, raw, attributes);
+        if (path is null || parts.Count == 0) return null;
+        return new(attributes.GetValueOrDefault("hnfn", path), encrypted, hash, parts, packedSum, rawSum, attributes);
     }
 
     private byte[] Extract(IBinarySource s, FileInfo file, IXp3Transform? selected, OperationContext ctx)
@@ -147,7 +233,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         {
             ctx.CancellationToken.ThrowIfCancellationRequested();
             if (segment.Compressed)
-                Inflate(Bytes(s, segment.Offset, segment.Size, max), segment.Raw, max).CopyTo(result, p);
+                Inflate(Bytes(s, segment.Offset, segment.Size, max), segment.Raw, max, allowTrailingPadding: true).CopyTo(result, p);
             else s.ReadExactlyAt(segment.Offset, result.AsSpan(p, (int)segment.Size));
             p += (int)segment.Raw;
         }

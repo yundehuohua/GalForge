@@ -14,6 +14,7 @@ public static class ClassicEngineRegistration
         addArchive(new BgiArcArchiveFormat());
         addArchive(new AdvHdArcArchiveFormat());
         addArchive(new CatSystem2IntArchiveFormat());
+        addArchive(new LucifenLpkArchiveFormat());
 
         addImage(new TlgImageDecoder());
         addImage(new G00ImageDecoder());
@@ -21,6 +22,7 @@ public static class ClassicEngineRegistration
         addImage(new WipImageDecoder());
         addImage(new PnaImageDecoder());
         addImage(new Hg3ImageDecoder());
+        addImage(new ElgImageDecoder());
 
         addSpriteMetadata(new KrkrFgimageMetadataReader());
         addSpriteMetadata(new G00SpriteMetadataReader());
