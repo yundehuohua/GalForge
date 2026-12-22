@@ -539,7 +539,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         {
             ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".tlg" or ".g00" or ".hg3" or ".wip" or ".pna" or ".rpgmvp" or ".png_" or ".ctex"
                 => ArchiveEntryCapabilities.PreviewImage,
-            ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
+            ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".owp" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
                 => ArchiveEntryCapabilities.PreviewAudio,
             ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua"
                 => ArchiveEntryCapabilities.PreviewText,

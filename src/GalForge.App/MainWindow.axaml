@@ -330,7 +330,7 @@
                       <StackPanel Spacing="6">
                         <Grid ColumnDefinitions="*,Auto">
                           <TextBlock Classes="muted" Text="{Binding EntryCountText}" VerticalAlignment="Center" />
-                          <CheckBox Grid.Column="1" Content="解包时将私有图像转为 PNG" IsChecked="{Binding DecodeImagesOnExtract}" FontSize="12" />
+                          <CheckBox Grid.Column="1" Content="解包时自动转换私有图像(PNG)与音频(OGG)" IsChecked="{Binding DecodeImagesOnExtract}" FontSize="12" />
                         </Grid>
                         <WrapPanel HorizontalAlignment="Right">
                           <Button Classes="subtle small" Margin="0,0,6,0" Command="{Binding OpenSelectedEntryCommand}"
@@ -725,10 +725,24 @@
                                 <TextBlock Text="停止" />
                               </StackPanel>
                             </Button>
+                            <Button Click="OnExportDecodedAudioClick" Margin="0,0,6,6">
+                              <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.Extract}" />
+                                <TextBlock Text="保存解码音频…" />
+                              </StackPanel>
+                            </Button>
+                            <Button Click="OnExportAudioAsWavClick" Margin="0,0,6,6">
+                              <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.Save}" />
+                                <TextBlock Text="转为 WAV…" />
+                              </StackPanel>
+                            </Button>
                             <Button Classes="subtle" Command="{Binding ConvertSelectedAudioWithToolCommand}" Margin="0,0,0,6">
                               <TextBlock Text="外部工具转换" />
                             </Button>
                           </WrapPanel>
+                          <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center"
+                                     Text="提示：双击列表中的任意音频文件即可直接播放；解包时也会自动将 .owp 等私有音频转为标准 .ogg。" />
                         </StackPanel>
                       </ScrollViewer>
 

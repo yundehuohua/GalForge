@@ -8,7 +8,8 @@ namespace GalForge.Application;
 public sealed record ExtractionOptions(
     bool DecodeImagesToPng = true,
     bool Overwrite = true,
-    bool PreserveDirectoryStructure = true);
+    bool PreserveDirectoryStructure = true,
+    bool DecodeAudioToStandard = true);
 
 public sealed record ExtractionSummary(
     int Succeeded,
@@ -110,6 +111,38 @@ public sealed class ExtractionOrchestrator(
                             }
 
                             if (allOk) succeeded++; else failed++;
+                            handled = true;
+                        }
+                    }
+                    else
+                    {
+                        diagnostics.Add(decoded.Error!);
+                    }
+                }
+            }
+
+            if (!handled && options.DecodeAudioToStandard)
+            {
+                var audioMatch = registry.MatchAudio(node.Name, source, context.Limits);
+                if (audioMatch is not null)
+                {
+                    var decoded = await audioMatch.Value.Decoder.DecodeAsync(node.Name, source, nodeCtx).ConfigureAwait(false);
+                    if (decoded.IsSuccess)
+                    {
+                        string rawExt = decoded.Value.SuggestedExtension ?? "." + decoded.Value.ContainerFormat;
+                        string normExt = rawExt.StartsWith('.') ? rawExt : "." + rawExt;
+                        string audioPath = Path.ChangeExtension(relPath, normExt);
+                        if (!TryReserve(outputRoot, audioPath, reservedDestinations, diagnostics, out _))
+                        {
+                            failed++;
+                            handled = true;
+                        }
+                        else
+                        {
+                            var wr = await extractionService.WriteBytesAtomicAsync(outputRoot, audioPath, decoded.Value.Data, context, options.Overwrite)
+                                .ConfigureAwait(false);
+                            if (wr.IsSuccess) succeeded++;
+                            else { failed++; diagnostics.Add(wr.Error!); }
                             handled = true;
                         }
                     }

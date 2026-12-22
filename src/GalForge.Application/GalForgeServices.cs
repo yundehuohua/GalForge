@@ -36,7 +36,8 @@ public static class GalForgeServices
             ClassicEngineRegistration.Register(
                 f => registry.AddArchiveFormat(f),
                 d => registry.AddImageDecoder(d),
-                m => registry.AddSpriteMetadataReader(m));
+                m => registry.AddSpriteMetadataReader(m),
+                a => registry.AddAudioDecoder(a));
             ModernEngineRegistration.Register(
                 f => registry.AddArchiveFormat(f),
                 d => registry.AddImageDecoder(d),

@@ -35,6 +35,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private CancellationTokenSource? _activeCts;
     private CancellationTokenSource? _previewCts;
     private long _previewSeq;
+    private long _autoPlayPreviewSeq;
     private string? _lastOpenedRoot;
     private readonly StudioSessionManager _studio = new();
     private readonly SemaphoreSlim _studioSaveGate = new(1, 1);
@@ -43,6 +44,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly AudioPreviewService _audioPlayer = new();
     private byte[]? _currentAudioBytes;
     private string? _currentAudioExt;
+    public string CurrentAudioSuggestedExtension => _currentAudioExt ?? ".ogg";
+    public string CurrentAudioBaseName => Path.GetFileNameWithoutExtension(SelectedFileNode?.Name ?? "audio");
 
     [ObservableProperty] private int _selectedTabIndex;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ThemeLabel))] private bool _isDarkTheme = true;
@@ -209,6 +212,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     partial void OnSelectedFileNodeChanged(VfsNode? value)
     {
         Interlocked.Increment(ref _previewSeq);
+        Volatile.Write(ref _autoPlayPreviewSeq, 0);
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
@@ -354,7 +358,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (_vfs is null || SelectedTreeNode is not { } current) return;
         if (!UiFormat.IsContainer(node))
         {
-            if (HasAudioPreview) PlayAudioPreview();
+            if (Equals(SelectedFileNode, node) && HasAudioPreview)
+            {
+                PlayAudioPreview();
+            }
+            else if (!Equals(SelectedFileNode, node))
+            {
+                SelectedFileNode = node;
+                Volatile.Write(ref _autoPlayPreviewSeq, Volatile.Read(ref _previewSeq));
+            }
+            else if ((node.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0)
+            {
+                Volatile.Write(ref _autoPlayPreviewSeq, Volatile.Read(ref _previewSeq));
+            }
             return;
         }
         if (!current.IsLoaded) await EnsureTreeChildrenGuardedAsync(current);
@@ -735,6 +751,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 AudioStatus = $"已解码音频 ({adec.Value.ContainerFormat}) · {FormatSize(_currentAudioBytes.Length)}";
                 PreviewInfo = $"{node.Name} · {AudioStatus}";
                 InspectorState = InspectorState.Audio;
+                if (Volatile.Read(ref _autoPlayPreviewSeq) == seq)
+                {
+                    Volatile.Write(ref _autoPlayPreviewSeq, 0);
+                    PlayAudioPreview();
+                }
                 return;
             }
             AddDiagnostic(adec.Error!);
@@ -751,6 +772,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             AudioStatus = $"音频 ({ext}) · {FormatSize(_currentAudioBytes.Length)}";
             PreviewInfo = $"{node.Name} · {AudioStatus}";
             InspectorState = InspectorState.Audio;
+            if (Volatile.Read(ref _autoPlayPreviewSeq) == seq)
+            {
+                Volatile.Write(ref _autoPlayPreviewSeq, 0);
+                PlayAudioPreview();
+            }
             return;
         }
 
@@ -1030,7 +1056,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 return;
             }
             var summary = await _extractor.ExtractNodesAsync(
-                _vfs, files, outputDir, new ExtractionOptions(DecodeImagesToPng: DecodeImagesOnExtract), ctx);
+                _vfs, files, outputDir,
+                new ExtractionOptions(DecodeImagesToPng: DecodeImagesOnExtract, DecodeAudioToStandard: DecodeImagesOnExtract),
+                ctx);
             foreach (var d in summary.Diagnostics) AddDiagnostic(d);
             StatusText = $"解包完成: 成功 {summary.Succeeded}, 失败 {summary.Failed}";
             ProgressValue = 100;
@@ -1117,7 +1145,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             });
             var ctx = BuildContext(_lastOpenedRoot, _activeCts.Token, progress);
             var summary = await _extractor.ExtractNodesAsync(
-                _vfs, files, outputDir, new ExtractionOptions(DecodeImagesToPng: DecodeImagesOnExtract), ctx);
+                _vfs, files, outputDir,
+                new ExtractionOptions(DecodeImagesToPng: DecodeImagesOnExtract, DecodeAudioToStandard: DecodeImagesOnExtract),
+                ctx);
             foreach (var d in summary.Diagnostics) AddDiagnostic(d);
             StatusText = $"解包完成: 成功 {summary.Succeeded}, 失败 {summary.Failed}";
             ProgressValue = 100;
@@ -1833,6 +1863,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         await _catalog.RemoveUserOverrideAsync(item.Id);
         RefreshCatalogCollections();
         StatusText = $"已移除密钥覆盖: {item.Label}";
+    }
+
+    public async Task ExportCurrentAudioAsync(string outputPath, bool convertToWav)
+    {
+        if (_currentAudioBytes is null || string.IsNullOrEmpty(_currentAudioExt)) return;
+        byte[] bytes = _currentAudioBytes;
+        string ext = _currentAudioExt;
+        IsBusy = true;
+        try
+        {
+            if (convertToWav)
+            {
+                AudioStatus = "正在转换为 WAV…";
+                byte[] wav = await Task.Run(() => AudioPreviewService.ConvertToWavBytes(bytes, ext));
+                await File.WriteAllBytesAsync(outputPath, wav);
+                AudioStatus = $"已导出 WAV ({FormatSize(wav.Length)})";
+                StatusText = $"音频已转为 WAV：{outputPath}";
+            }
+            else
+            {
+                await File.WriteAllBytesAsync(outputPath, bytes);
+                AudioStatus = $"已保存音频 ({ext}, {FormatSize(bytes.Length)})";
+                StatusText = $"音频已保存：{outputPath}";
+            }
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     [RelayCommand]

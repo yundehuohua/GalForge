@@ -18,6 +18,7 @@ This file tracks third-party managed and native dependencies resolved by `dotnet
 | StbImageWriteSharp | 1.16.7 | Public Domain | Image encoding helper | Transitive via `AssetsTools.NET.Texture` |
 | NAudio.Wasapi | 3.4.0 | MIT | Windows WASAPI / MediaFoundation audio playback | `GalForge.App` only |
 | NAudio.Core | 3.4.0 | MIT | Core audio abstractions (`NAudio.Core.dll`) | Transitive via `NAudio.Wasapi` |
+| NVorbis | 0.10.5 | MIT | Pure-C# Ogg Vorbis decoding for playback and WAV export (`https://github.com/NVorbis/NVorbis`) | `GalForge.App` only |
 | Microsoft.Extensions.DependencyInjection | 10.0.0 | MIT | Application DI container | `GalForge.Application` |
 | xunit / xunit.runner.visualstudio / Microsoft.NET.Test.Sdk | 2.9.3 / 3.0.2 / 17.13.0 | Apache-2.0 / MIT | Test framework | Dev/test projects only |
 

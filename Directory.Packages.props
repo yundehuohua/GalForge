@@ -19,6 +19,7 @@
 
     <!-- Windows Audio Playback (App only) -->
     <PackageVersion Include="NAudio.Wasapi" Version="3.4.0" />
+    <PackageVersion Include="NVorbis" Version="0.10.5" />
 
     <!-- Infrastructure -->
     <PackageVersion Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />

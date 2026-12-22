@@ -279,6 +279,39 @@ public sealed partial class MainWindow : Window
             }
         }, "导出 WebP");
 
+    private async void OnExportDecodedAudioClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            string ext = Vm.CurrentAudioSuggestedExtension.TrimStart('.');
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "保存解码后的音频",
+                DefaultExtension = ext,
+                SuggestedFileName = $"{Vm.CurrentAudioBaseName}.{ext}"
+            });
+            if (file?.TryGetLocalPath() is { } local)
+            {
+                await Vm.ExportCurrentAudioAsync(local, convertToWav: false);
+            }
+        }, "保存音频");
+
+    private async void OnExportAudioAsWavClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "将音频转换为 WAV 保存",
+                DefaultExtension = "wav",
+                SuggestedFileName = $"{Vm.CurrentAudioBaseName}.wav"
+            });
+            if (file?.TryGetLocalPath() is { } local)
+            {
+                await Vm.ExportCurrentAudioAsync(local, convertToWav: true);
+            }
+        }, "转换 WAV");
+
     private async void OnBrowseVgmstreamClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {

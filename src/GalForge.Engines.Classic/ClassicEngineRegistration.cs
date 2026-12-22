@@ -5,7 +5,8 @@ public static class ClassicEngineRegistration
     public static void Register(
         Action<IArchiveFormat> addArchive,
         Action<IImageDecoder> addImage,
-        Action<ISpriteMetadataReader> addSpriteMetadata)
+        Action<ISpriteMetadataReader> addSpriteMetadata,
+        Action<IAudioDecoder>? addAudio = null)
     {
         addArchive(new Xp3ArchiveFormat());
         addArchive(new SiglusPckArchiveFormat());
@@ -27,5 +28,7 @@ public static class ClassicEngineRegistration
         addSpriteMetadata(new PnaSpriteMetadataReader());
         addSpriteMetadata(new Hg3SpriteMetadataReader());
         addSpriteMetadata(new PimgSpriteMetadataReader());
+
+        addAudio?.Invoke(new SiglusOwpAudioDecoder());
     }
 }

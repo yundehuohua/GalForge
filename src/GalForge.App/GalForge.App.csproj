@@ -16,5 +16,6 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="NAudio.Wasapi" />
+    <PackageReference Include="NVorbis" />
   </ItemGroup>
 </Project>
