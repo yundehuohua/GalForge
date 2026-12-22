@@ -467,6 +467,18 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             if ((long)dirCountRaw * 21 > blocksInfo.Length - (24L + (long)blockCountRaw * 10))
                 return Result.Fail(DiagnosticCode.MalformedData, "UnityFS directory table exceeds blocks info length.");
 
+            cursor += 4;
+            for (int i = 0; i < dirCountRaw; i++)
+            {
+                if (blocksInfo.Length - cursor < 21)
+                    return Result.Fail(DiagnosticCode.MalformedData, "UnityFS directory entry is truncated.");
+                cursor += 20; // Offset(8) + DecompressedSize(8) + Flags(4)
+                int zeroPos = Array.IndexOf(blocksInfo, (byte)0, cursor);
+                if (zeroPos < 0)
+                    return Result.Fail(DiagnosticCode.MalformedData, "UnityFS directory entry name is not null-terminated within blocks info.");
+                cursor = zeroPos + 1;
+            }
+
             return Result.Ok();
         }
         catch (Exception ex) when (ex is EndOfStreamException or OverflowException or ArgumentOutOfRangeException)
@@ -577,6 +589,11 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         byte[] buf = source.ReadBytesAt(pos, avail);
         int zero = Array.IndexOf(buf, (byte)0);
         if (zero < 0) return false;
+        // Reject non-ASCII bytes so byte offset calculation always matches UTF-8 string lengths in AssetsTools.NET.
+        for (int i = 0; i < zero; i++)
+        {
+            if (buf[i] >= 0x80) return false;
+        }
         text = Encoding.ASCII.GetString(buf, 0, zero);
         pos += zero + 1;
         return true;

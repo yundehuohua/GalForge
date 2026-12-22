@@ -167,9 +167,7 @@ public sealed class ReleaseGateRegressionTests
                 Assert.Equal(DiagnosticCode.ResourceLimitExceeded, bombRes.Error!.Code);
             }
 
-            // (b) Uncompressed (compType=0) bundle larger than MaxMemoryCacheBytes forces temp file + FileStream creation,
-            // passes preflight (45-byte blocksInfo, blockCount=0, dirCount=1), then fails in LoadBundleFile(tempFileStream)
-            // because ReadNullTerminated hits EOF across non-zero bytes.
+            // (b1) Unterminated directory name in compType=0 blocksInfo must be rejected at preflight (no EOF scan in library).
             byte[] badNoneBlocksInfo = new byte[45];
             BinaryPrimitives.WriteInt32BigEndian(badNoneBlocksInfo.AsSpan(16, 4), 0); // blockCount = 0
             BinaryPrimitives.WriteInt32BigEndian(badNoneBlocksInfo.AsSpan(20, 4), 1); // dirCount = 1
@@ -184,6 +182,33 @@ public sealed class ReleaseGateRegressionTests
                     Limits = new ResourceLimits { MaxMemoryCacheBytes = 128, MaxIndexBytes = 128, MaxTempDiskBytes = 10 * 1024 * 1024 }
                 };
                 var res = await new UnityBundleArchiveFormat().OpenAsync("corrupt-none.bundle", corruptSrc, ctx);
+                if (res.IsSuccess) await res.Value.DisposeAsync();
+                Assert.False(res.IsSuccess);
+                Assert.Equal(DiagnosticCode.MalformedData, res.Error!.Code);
+            }
+
+            // (b2) Non-ASCII UTF-8 bytes in UnityFS EngineVersion must be rejected at preflight before offset calculation.
+            byte[] nonAsciiVer = [.. "2022."u8, 0xC3, 0xA9, 0x00];
+            byte[] nonAsciiBundle = BuildRawUnityFsBundle(flags: 0u, compBlocksInfo: new byte[24], uncompSize: 24, payload: [], engineVersionBytes: nonAsciiVer);
+            using (var nonAsciiSrc = new MemoryBinarySource(nonAsciiBundle))
+            {
+                var res = await new UnityBundleArchiveFormat().OpenAsync("non-ascii-ver.bundle", nonAsciiSrc, new OperationContext { TempDirectory = tmpDir });
+                if (res.IsSuccess) await res.Value.DisposeAsync();
+                Assert.False(res.IsSuccess);
+                Assert.Equal(DiagnosticCode.MalformedData, res.Error!.Code);
+            }
+
+            // (b3) UnityRaw bundle larger than MaxMemoryCacheBytes creates tempFile + FileStream, fails inside LoadBundleFile, and leaves 0 temp files.
+            byte[] rawBundle = new byte[512];
+            "UnityRaw\0"u8.CopyTo(rawBundle);
+            using (var rawSrc = new MemoryBinarySource(rawBundle))
+            {
+                var ctx = new OperationContext
+                {
+                    TempDirectory = tmpDir,
+                    Limits = new ResourceLimits { MaxMemoryCacheBytes = 128, MaxTempDiskBytes = 10 * 1024 * 1024 }
+                };
+                var res = await new UnityBundleArchiveFormat().OpenAsync("raw.bundle", rawSrc, ctx);
                 if (res.IsSuccess) await res.Value.DisposeAsync();
                 Assert.False(res.IsSuccess);
             }
@@ -604,7 +629,7 @@ public sealed class ReleaseGateRegressionTests
         return outMs.ToArray();
     }
 
-    private static byte[] BuildRawUnityFsBundle(uint flags, byte[] compBlocksInfo, uint uncompSize, byte[] payload)
+    private static byte[] BuildRawUnityFsBundle(uint flags, byte[] compBlocksInfo, uint uncompSize, byte[] payload, byte[]? engineVersionBytes = null)
     {
         using var ms = new MemoryStream();
         ms.Write("UnityFS\0"u8);
@@ -613,7 +638,7 @@ public sealed class ReleaseGateRegressionTests
         BinaryPrimitives.WriteUInt32BigEndian(b4, 7u);
         ms.Write(b4);
         ms.Write("5.x.x\0"u8);
-        ms.Write("2022.3.0f1\0"u8);
+        ms.Write(engineVersionBytes ?? "2022.3.0f1\0"u8);
         long sizeOffset = ms.Position;
         ms.Write(new byte[8]);
         BinaryPrimitives.WriteUInt32BigEndian(b4, (uint)compBlocksInfo.Length);
