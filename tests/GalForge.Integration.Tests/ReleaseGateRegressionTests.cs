@@ -4,6 +4,8 @@ using System.IO.Compression;
 using System.Text;
 using AssetsTools.NET;
 using AssetsTools.NET.Texture;
+using SevenZip;
+using SevenZip.Compression.LZMA;
 using GalForge.Application;
 using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
@@ -165,17 +167,24 @@ public sealed class ReleaseGateRegressionTests
                 Assert.Equal(DiagnosticCode.ResourceLimitExceeded, bombRes.Error!.Code);
             }
 
-            // (b) Corrupt LZMA bundle larger than MaxMemoryCacheBytes forces temp file + FileStream creation, then fails inside LoadBundleFile.
-            byte[] corruptLzmaPayload = Enumerable.Repeat((byte)0xA5, 64).ToArray();
-            byte[] corruptBundle = BuildRawUnityFsBundle(flags: 1u, compBlocksInfo: corruptLzmaPayload, uncompSize: 64, payload: new byte[400]);
-            using (var corruptSrc = new MemoryBinarySource(corruptBundle))
+            // (b) Uncompressed (compType=0) bundle larger than MaxMemoryCacheBytes forces temp file + FileStream creation,
+            // passes preflight (45-byte blocksInfo, blockCount=0, dirCount=1), then fails in LoadBundleFile(tempFileStream)
+            // because ReadNullTerminated hits EOF across non-zero bytes.
+            byte[] badNoneBlocksInfo = new byte[45];
+            BinaryPrimitives.WriteInt32BigEndian(badNoneBlocksInfo.AsSpan(16, 4), 0); // blockCount = 0
+            BinaryPrimitives.WriteInt32BigEndian(badNoneBlocksInfo.AsSpan(20, 4), 1); // dirCount = 1
+            badNoneBlocksInfo[44] = (byte)'A';
+            byte[] nonZeroTail = Enumerable.Repeat((byte)'A', 400).ToArray();
+            byte[] corruptNoneBundle = BuildRawUnityFsBundle(flags: 0u, compBlocksInfo: badNoneBlocksInfo, uncompSize: (uint)badNoneBlocksInfo.Length, payload: nonZeroTail);
+            using (var corruptSrc = new MemoryBinarySource(corruptNoneBundle))
             {
                 var ctx = new OperationContext
                 {
                     TempDirectory = tmpDir,
                     Limits = new ResourceLimits { MaxMemoryCacheBytes = 128, MaxIndexBytes = 128, MaxTempDiskBytes = 10 * 1024 * 1024 }
                 };
-                var res = await new UnityBundleArchiveFormat().OpenAsync("corrupt-lzma.bundle", corruptSrc, ctx);
+                var res = await new UnityBundleArchiveFormat().OpenAsync("corrupt-none.bundle", corruptSrc, ctx);
+                if (res.IsSuccess) await res.Value.DisposeAsync();
                 Assert.False(res.IsSuccess);
             }
             Assert.Empty(Directory.GetFiles(tmpDir, "galforge-unity-*.bundle"));
@@ -199,6 +208,28 @@ public sealed class ReleaseGateRegressionTests
                 var res = await new UnityBundleArchiveFormat().OpenAsync("overhead.bundle", overheadSrc, ctx);
                 if (res.IsSuccess) await res.Value.DisposeAsync();
                 Assert.False(res.IsSuccess, "Overhead-only budget boundary should reject unpacked bundle.");
+                Assert.Equal(DiagnosticCode.ResourceLimitExceeded, res.Error!.Code);
+            }
+
+            // (d) LZMA dictionary-size bomb (512 MiB dict in valid 5-byte props header) must be rejected at preflight before allocation.
+            byte[] dictBombLzma = new byte[16];
+            dictBombLzma[0] = 0x5D; // lc=3, lp=0, pb=2
+            BinaryPrimitives.WriteUInt32LittleEndian(dictBombLzma.AsSpan(1, 4), 512u * 1024u * 1024u);
+            byte[] dictBombBundle = BuildRawUnityFsBundle(flags: 1u, compBlocksInfo: dictBombLzma, uncompSize: 24, payload: []);
+            using (var dictBombSrc = new MemoryBinarySource(dictBombBundle))
+            {
+                var res = await new UnityBundleArchiveFormat().OpenAsync("lzma-dict-bomb.bundle", dictBombSrc, new OperationContext { TempDirectory = tmpDir });
+                Assert.False(res.IsSuccess);
+                Assert.Equal(DiagnosticCode.ResourceLimitExceeded, res.Error!.Code);
+            }
+
+            // (e) Valid LZMA-compressed blocksInfo declaring blockCount = 10,000,000 must be rejected at preflight before library parsing.
+            byte[] lzmaBlocksInfo = LzmaCompressWithSmallDict(bombBlocksInfo, dictSize: 4096);
+            byte[] lzmaCountBombBundle = BuildRawUnityFsBundle(flags: 1u, compBlocksInfo: lzmaBlocksInfo, uncompSize: (uint)bombBlocksInfo.Length, payload: []);
+            using (var lzmaBombSrc = new MemoryBinarySource(lzmaCountBombBundle))
+            {
+                var res = await new UnityBundleArchiveFormat().OpenAsync("lzma-count-bomb.bundle", lzmaBombSrc, new OperationContext { TempDirectory = tmpDir });
+                Assert.False(res.IsSuccess);
                 Assert.Equal(DiagnosticCode.ResourceLimitExceeded, res.Error!.Code);
             }
 
@@ -455,6 +486,122 @@ public sealed class ReleaseGateRegressionTests
         {
             Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task Gate8_ConcurrentEditDuringSaveAsPreservesOriginalBaseDirAndLayers()
+    {
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-s8-{Guid.NewGuid():N}");
+        string dir1 = Path.Combine(tmpDir, "dir1");
+        string dir2 = Path.Combine(tmpDir, "dir2");
+        string dir3 = Path.Combine(tmpDir, "dir3");
+        Directory.CreateDirectory(dir1);
+        Directory.CreateDirectory(dir2);
+        Directory.CreateDirectory(dir3);
+        try
+        {
+            using var sp = GalForgeServices.BuildServiceProvider();
+            var extSvc = sp.GetRequiredService<IExtractionService>();
+            var studio = new StudioSessionManager();
+
+            byte[] redPng = MakeSolidPng(2, 2, 255, 0, 0, 255);
+            byte[] bluePng = MakeSolidPng(2, 2, 0, 0, 255, 255);
+
+            string keyRed = StudioSessionManager.MakeLocalKey("red.png");
+            studio.ImageCache[keyRed] = redPng;
+            var comp1 = new SpriteCompositionDefinition("c1", "Hero", 2, 2, [], [new SpriteLayerDefinition("a", "red", keyRed, ZIndex: 0)]);
+            string proj1 = Path.Combine(dir1, "hero.galproj.json");
+            Assert.True((await studio.SaveProjectPortableAsync(proj1, comp1, extSvc, OperationContext.Default)).IsSuccess);
+
+            studio.Clear();
+            var loaded1 = (await SpriteProjectSerializer.LoadFromFileAsync(proj1)).Value;
+            studio.AuthorizedBaseDir = dir1;
+
+            // Simulate a concurrent edit firing while Save As writes layer assets to dir2.
+            bool editFired = false;
+            var intercepting = new InterceptingExtractionService(extSvc, () =>
+            {
+                if (!editFired)
+                {
+                    editFired = true;
+                    studio.BumpRevision();
+                }
+            });
+
+            string proj2 = Path.Combine(dir2, "hero_copy.galproj.json");
+            var savedAs = await studio.SaveProjectPortableAsync(proj2, loaded1, intercepting, OperationContext.Default);
+            Assert.True(savedAs.IsSuccess, savedAs.Error?.Message);
+            Assert.True(editFired);
+
+            // dir2 project must be complete and readable on its own.
+            var loaded2 = (await SpriteProjectSerializer.LoadFromFileAsync(proj2)).Value;
+            using (var copyImg = (await StudioSessionManager.ResolveLayerFromSnapshotAsync(loaded2.Layers[0], new Dictionary<string, byte[]>(), dir2, ResourceLimits.Default, CancellationToken.None)).Value)
+            {
+                Assert.Equal([255, 0, 0, 255], copyImg.Pixels[..4]);
+            }
+
+            // Because a concurrent edit happened during Save As, AuthorizedBaseDir must remain dir1!
+            Assert.Equal(Path.GetFullPath(dir1), Path.GetFullPath(studio.AuthorizedBaseDir!));
+            using (var origImg = (await StudioSessionManager.ResolveLayerFromSnapshotAsync(loaded1.Layers[0], studio.CreateSnapshot(), studio.AuthorizedBaseDir, ResourceLimits.Default, CancellationToken.None)).Value)
+            {
+                Assert.Equal([255, 0, 0, 255], origImg.Pixels[..4]);
+            }
+
+            // Subsequent in-place save in dir1 with a new blue layer must succeed and preserve both layers.
+            string keyBlue = StudioSessionManager.MakeLocalKey("blue.png");
+            studio.ImageCache[keyBlue] = bluePng;
+            var compWithBlue = loaded1 with
+            {
+                Layers = [.. loaded1.Layers, new SpriteLayerDefinition("b", "blue", keyBlue, ZIndex: 1)]
+            };
+            var savedInPlace = await studio.SaveProjectPortableAsync(proj1, compWithBlue, extSvc, OperationContext.Default);
+            Assert.True(savedInPlace.IsSuccess, savedInPlace.Error?.Message);
+            var reloaded1 = (await SpriteProjectSerializer.LoadFromFileAsync(proj1)).Value;
+            Assert.Equal(2, reloaded1.Layers.Count);
+            using (var rImg = (await StudioSessionManager.ResolveLayerFromSnapshotAsync(reloaded1.Layers[0], new Dictionary<string, byte[]>(), dir1, ResourceLimits.Default, CancellationToken.None)).Value)
+                Assert.Equal([255, 0, 0, 255], rImg.Pixels[..4]);
+            using (var bImg = (await StudioSessionManager.ResolveLayerFromSnapshotAsync(reloaded1.Layers[1], new Dictionary<string, byte[]>(), dir1, ResourceLimits.Default, CancellationToken.None)).Value)
+                Assert.Equal([0, 0, 255, 255], bImg.Pixels[..4]);
+
+            // Non-concurrent Save As to dir3 (no revision bump) must commit AuthorizedBaseDir to dir3.
+            string proj3 = Path.Combine(dir3, "hero_clean.galproj.json");
+            var cleanSaveAs = await studio.SaveProjectPortableAsync(proj3, reloaded1, extSvc, OperationContext.Default);
+            Assert.True(cleanSaveAs.IsSuccess, cleanSaveAs.Error?.Message);
+            Assert.Equal(Path.GetFullPath(dir3), Path.GetFullPath(studio.AuthorizedBaseDir!));
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private sealed class InterceptingExtractionService(IExtractionService inner, Action onWriteBytes) : IExtractionService
+    {
+        public Result<string> ValidateDestinationPath(string outputRoot, string relativePath)
+            => inner.ValidateDestinationPath(outputRoot, relativePath);
+
+        public IReadOnlyList<string> DetectCollisions(string outputRoot, IEnumerable<string> relativePaths)
+            => inner.DetectCollisions(outputRoot, relativePaths);
+
+        public ValueTask<Result<string>> WriteStreamAtomicAsync(string outputRoot, string relativePath, Stream source, OperationContext context, bool overwrite = true)
+            => inner.WriteStreamAtomicAsync(outputRoot, relativePath, source, context, overwrite);
+
+        public ValueTask<Result<string>> WriteBytesAtomicAsync(string outputRoot, string relativePath, ReadOnlyMemory<byte> data, OperationContext context, bool overwrite = true)
+        {
+            onWriteBytes();
+            return inner.WriteBytesAtomicAsync(outputRoot, relativePath, data, context, overwrite);
+        }
+    }
+
+    private static byte[] LzmaCompressWithSmallDict(byte[] input, int dictSize)
+    {
+        var encoder = new SevenZip.Compression.LZMA.Encoder();
+        encoder.SetCoderProperties([CoderPropID.DictionarySize], [dictSize]);
+        using var outMs = new MemoryStream();
+        encoder.WriteCoderProperties(outMs);
+        using var inMs = new MemoryStream(input, writable: false);
+        encoder.Code(inMs, outMs, input.Length, -1, null);
+        return outMs.ToArray();
     }
 
     private static byte[] BuildRawUnityFsBundle(uint flags, byte[] compBlocksInfo, uint uncompSize, byte[] payload)

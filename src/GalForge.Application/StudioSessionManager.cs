@@ -12,10 +12,17 @@ namespace GalForge.Application;
 /// Manages Studio layer asset caching with session-unique keys (preventing cross-VFS collisions),
 /// bounded file reading, and non-overwriting portable project Save / Save As persistence.
 /// </summary>
+public sealed record StudioSaveSnapshot(SpriteCompositionDefinition Composition, string SavedBaseDir);
+
 public sealed class StudioSessionManager
 {
+    private long _revision;
+
     public ConcurrentDictionary<string, byte[]> ImageCache { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string? AuthorizedBaseDir { get; set; }
+    public long Revision => Volatile.Read(ref _revision);
+
+    public long BumpRevision() => Interlocked.Increment(ref _revision);
 
     public static string MakeVfsKey(string vfsSessionId, string nodeId, int? subImageIndex = null)
         => subImageIndex.HasValue
@@ -30,6 +37,7 @@ public sealed class StudioSessionManager
 
     public void Clear()
     {
+        BumpRevision();
         ImageCache.Clear();
         AuthorizedBaseDir = null;
     }
@@ -41,22 +49,59 @@ public sealed class StudioSessionManager
         string projectOutputPath,
         SpriteCompositionDefinition composition,
         IExtractionService extractionService,
-        OperationContext context)
+        OperationContext context,
+        long? expectedRevision = null)
     {
+        long expectedRev = expectedRevision ?? Revision;
+        var cacheSnapshot = CreateSnapshot();
+        string? sourceBaseDirSnapshot = AuthorizedBaseDir;
+
+        var saved = await SaveProjectSnapshotAsync(
+            projectOutputPath,
+            composition,
+            extractionService,
+            context,
+            cacheSnapshot,
+            sourceBaseDirSnapshot).ConfigureAwait(false);
+        if (!saved.IsSuccess)
+        {
+            return saved.MapFailure<SpriteCompositionDefinition>();
+        }
+
+        // Only update AuthorizedBaseDir if no concurrent edit invalidated the saved snapshot.
+        if (Revision == expectedRev)
+        {
+            AuthorizedBaseDir = saved.Value.SavedBaseDir;
+        }
+
+        return Result<SpriteCompositionDefinition>.Ok(saved.Value.Composition);
+    }
+
+    public async ValueTask<Result<StudioSaveSnapshot>> SaveProjectSnapshotAsync(
+        string projectOutputPath,
+        SpriteCompositionDefinition composition,
+        IExtractionService extractionService,
+        OperationContext context,
+        IReadOnlyDictionary<string, byte[]>? cacheSnapshot = null,
+        string? sourceBaseDirOverride = null)
+    {
+        IReadOnlyDictionary<string, byte[]> activeCache = cacheSnapshot ?? ImageCache;
+        string? activeSourceBaseDir = sourceBaseDirOverride ?? AuthorizedBaseDir;
+
         string fullOut = Path.GetFullPath(projectOutputPath);
         string outDir = Path.GetDirectoryName(fullOut) ?? Path.GetPathRoot(fullOut)!;
         var outRootCheck = SafePathValidator.ValidateRootPath(outDir);
         if (!outRootCheck.IsSuccess)
         {
-            return outRootCheck.MapFailure<SpriteCompositionDefinition>();
+            return outRootCheck.MapFailure<StudioSaveSnapshot>();
         }
 
         string safeOutDir = outRootCheck.Value;
         string assetsFolderName = Path.GetFileNameWithoutExtension(fullOut) + "_layers";
         string assetsDir = Path.Combine(safeOutDir, assetsFolderName);
 
-        bool sameBaseDir = !string.IsNullOrEmpty(AuthorizedBaseDir) &&
-                           string.Equals(Path.GetFullPath(AuthorizedBaseDir), safeOutDir, StringComparison.OrdinalIgnoreCase);
+        bool sameBaseDir = !string.IsNullOrEmpty(activeSourceBaseDir) &&
+                           string.Equals(Path.GetFullPath(activeSourceBaseDir), safeOutDir, StringComparison.OrdinalIgnoreCase);
 
         // Reserve ALL existing files inside <stem>_layers/ AND all kept layer references so nothing is ever overwritten!
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -94,11 +139,11 @@ public sealed class StudioSessionManager
                 var safeExisting = SafePathValidator.ResolveSafeFullPath(safeOutDir, layer.SourceRef);
                 if (!safeExisting.IsSuccess)
                 {
-                    return safeExisting.MapFailure<SpriteCompositionDefinition>();
+                    return safeExisting.MapFailure<StudioSaveSnapshot>();
                 }
                 if (!File.Exists(safeExisting.Value))
                 {
-                    return Result<SpriteCompositionDefinition>.Fail(
+                    return Result<StudioSaveSnapshot>.Fail(
                         DiagnosticCode.MissingCompanion,
                         $"Layer asset not found during save: {layer.SourceRef}",
                         layer.LayerId);
@@ -107,11 +152,11 @@ public sealed class StudioSessionManager
                 continue;
             }
 
-            // Otherwise materialize cached bytes or copy from AuthorizedBaseDir (Save As) to a fresh non-colliding file.
-            var bytesRes = await ReadLayerBytesBoundedAsync(layer.SourceRef, context.Limits, context.CancellationToken).ConfigureAwait(false);
+            // Otherwise materialize cached bytes or copy from activeSourceBaseDir (Save As) to a fresh non-colliding file.
+            var bytesRes = await ReadLayerBytesBoundedCoreAsync(layer.SourceRef, activeCache, activeSourceBaseDir, context.Limits, context.CancellationToken).ConfigureAwait(false);
             if (!bytesRes.IsSuccess)
             {
-                return bytesRes.MapFailure<SpriteCompositionDefinition>();
+                return bytesRes.MapFailure<StudioSaveSnapshot>();
             }
 
             string relAsset;
@@ -121,7 +166,7 @@ public sealed class StudioSessionManager
                 var destCheck = SafePathValidator.ResolveSafeFullPath(safeOutDir, relAsset);
                 if (!destCheck.IsSuccess)
                 {
-                    return destCheck.MapFailure<SpriteCompositionDefinition>();
+                    return destCheck.MapFailure<StudioSaveSnapshot>();
                 }
 
                 if (reserved.Add(destCheck.Value) && !File.Exists(destCheck.Value))
@@ -141,24 +186,31 @@ public sealed class StudioSessionManager
                 .ConfigureAwait(false);
             if (!wr.IsSuccess)
             {
-                return wr.MapFailure<SpriteCompositionDefinition>();
+                return wr.MapFailure<StudioSaveSnapshot>();
             }
         }
 
         var updatedComp = composition with { Layers = updatedLayers };
         await SpriteProjectSerializer.SaveToFileAsync(fullOut, updatedComp, context.CancellationToken).ConfigureAwait(false);
-        AuthorizedBaseDir = safeOutDir;
-        return Result<SpriteCompositionDefinition>.Ok(updatedComp);
+        return Result<StudioSaveSnapshot>.Ok(new StudioSaveSnapshot(updatedComp, safeOutDir));
     }
 
-    public async ValueTask<Result<byte[]>> ReadLayerBytesBoundedAsync(
+    public ValueTask<Result<byte[]>> ReadLayerBytesBoundedAsync(
         string sourceRef,
         ResourceLimits limits,
         CancellationToken cancellationToken = default)
+        => ReadLayerBytesBoundedCoreAsync(sourceRef, ImageCache, AuthorizedBaseDir, limits, cancellationToken);
+
+    private static async ValueTask<Result<byte[]>> ReadLayerBytesBoundedCoreAsync(
+        string sourceRef,
+        IReadOnlyDictionary<string, byte[]> cache,
+        string? authorizedBaseDir,
+        ResourceLimits limits,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (ImageCache.TryGetValue(sourceRef, out var cached))
+        if (cache.TryGetValue(sourceRef, out var cached))
         {
             if (cached.LongLength > limits.MaxDecodedImageBytes)
             {
@@ -167,12 +219,12 @@ public sealed class StudioSessionManager
             return Result<byte[]>.Ok(cached);
         }
 
-        if (string.IsNullOrEmpty(AuthorizedBaseDir))
+        if (string.IsNullOrEmpty(authorizedBaseDir))
         {
             return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer asset not found in cache and no project directory is active: {sourceRef}", sourceRef);
         }
 
-        var safe = SafePathValidator.ResolveSafeFullPath(AuthorizedBaseDir, sourceRef);
+        var safe = SafePathValidator.ResolveSafeFullPath(authorizedBaseDir, sourceRef);
         if (!safe.IsSuccess)
         {
             return safe.MapFailure<byte[]>();

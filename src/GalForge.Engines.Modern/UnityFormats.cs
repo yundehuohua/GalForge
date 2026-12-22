@@ -120,13 +120,56 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
 
             long totalDecompressed = 0;
             bool anyCompressed = false;
+            bool isUnityFs = probe.VariantHint == "UnityFS";
+            long blockOffset = isUnityFs ? bunInst.file.Header.GetFileDataOffset() : 0;
+            if (isUnityFs && (blockOffset < 0 || blockOffset > source.Length))
+            {
+                return Result<IArchiveSession>.Fail(
+                    DiagnosticCode.MalformedData,
+                    "UnityFS data block offset exceeds source length.",
+                    virtualName);
+            }
+
+            long maxDataDictBytes = Math.Min(Math.Min(context.Limits.MaxExtractionBytes, context.Limits.MaxMemoryCacheBytes), 32L * 1024 * 1024);
             var blocks = bunInst.file.BlockAndDirInfo?.BlockInfos;
             if (blocks is not null)
             {
                 foreach (var blk in blocks)
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
-                    if ((blk.Flags & 0x3F) != 0) anyCompressed = true;
+                    uint blkCompType = (uint)(blk.Flags & 0x3F);
+                    if (blkCompType != 0) anyCompressed = true;
+                    if (isUnityFs)
+                    {
+                        if (blk.CompressedSize > source.Length - blockOffset)
+                        {
+                            return Result<IArchiveSession>.Fail(
+                                DiagnosticCode.MalformedData,
+                                "UnityFS data block extends beyond source length.",
+                                virtualName);
+                        }
+
+                        if (blkCompType == 1)
+                        {
+                            if (blk.CompressedSize < 5)
+                            {
+                                return Result<IArchiveSession>.Fail(
+                                    DiagnosticCode.MalformedData,
+                                    "UnityFS LZMA data block is truncated.",
+                                    virtualName);
+                            }
+
+                            byte[] props5 = source.ReadBytesAt(blockOffset, 5);
+                            var lzmaCheck = ValidateLzmaProperties(props5, maxDataDictBytes, "UnityFS LZMA data block");
+                            if (!lzmaCheck.IsSuccess)
+                            {
+                                return lzmaCheck.MapFailure<IArchiveSession>();
+                            }
+                        }
+
+                        blockOffset = checked(blockOffset + blk.CompressedSize);
+                    }
+
                     totalDecompressed = checked(totalDecompressed + blk.DecompressedSize);
                     if (totalDecompressed > context.Limits.MaxExtractionBytes)
                     {
@@ -347,11 +390,6 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             if (uncompBlocksInfo < 24)
                 return Result.Fail(DiagnosticCode.MalformedData, "UnityFS blocks info is truncated.");
 
-            if (compType == 1)
-            {
-                return Result.Ok();
-            }
-
             byte[] compBytes = source.ReadBytesAt(blocksInfoOffset, (int)compBlocksInfo);
             byte[] blocksInfo;
             if (compType == 0)
@@ -359,6 +397,39 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                 if (compBlocksInfo != uncompBlocksInfo)
                     return Result.Fail(DiagnosticCode.MalformedData, "Uncompressed UnityFS blocks info size mismatch.");
                 blocksInfo = compBytes;
+            }
+            else if (compType == 1)
+            {
+                if (compBytes.Length < 5)
+                    return Result.Fail(DiagnosticCode.MalformedData, "UnityFS LZMA blocks info is truncated.");
+
+                var lzmaCheck = ValidateLzmaProperties(compBytes.AsSpan(0, 5), Math.Min(metaCap, 16L * 1024 * 1024), "UnityFS LZMA blocks info");
+                if (!lzmaCheck.IsSuccess) return lzmaCheck;
+
+                try
+                {
+                    using var inMs = new MemoryStream(compBytes, 5, compBytes.Length - 5, writable: false);
+                    using var outMs = new MemoryStream((int)uncompBlocksInfo);
+                    using (var bounded = new BoundedWriteStream(outMs, uncompBlocksInfo))
+                    {
+                        var decoder = new SevenZip.Compression.LZMA.Decoder();
+                        decoder.SetDecoderProperties(compBytes[..5]);
+                        decoder.Code(inMs, bounded, compBytes.Length - 5, uncompBlocksInfo, progress: null);
+                    }
+
+                    if (outMs.Length != uncompBlocksInfo)
+                        return Result.Fail(DiagnosticCode.MalformedData, $"UnityFS blocks info LZMA output length mismatch ({outMs.Length} != {uncompBlocksInfo}).");
+
+                    blocksInfo = outMs.ToArray();
+                }
+                catch (ResourceLimitExceededException ex)
+                {
+                    return Result.Fail(DiagnosticCode.ResourceLimitExceeded, ex.Message);
+                }
+                catch (Exception ex)
+                {
+                    return Result.Fail(DiagnosticCode.MalformedData, $"Malformed UnityFS LZMA blocks info: {ex.Message}");
+                }
             }
             else
             {
@@ -402,6 +473,31 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         {
             return Result.Fail(DiagnosticCode.MalformedData, $"Malformed UnityFS header: {ex.Message}");
         }
+    }
+
+    private static Result ValidateLzmaProperties(ReadOnlySpan<byte> props5, long maxDictBytes, string contextLabel)
+    {
+        if (props5.Length < 5)
+            return Result.Fail(DiagnosticCode.MalformedData, $"{contextLabel} properties header is truncated.");
+
+        byte d = props5[0];
+        if (d >= 225)
+            return Result.Fail(DiagnosticCode.MalformedData, $"{contextLabel} has invalid LZMA properties byte ({d}).");
+
+        int lc = d % 9;
+        int rem = d / 9;
+        int lp = rem % 5;
+        if (lc + lp > 6)
+            return Result.Fail(DiagnosticCode.ResourceLimitExceeded, $"{contextLabel} LZMA literal context (lc={lc}, lp={lp}) exceeds safe limit (lc+lp<=6).");
+
+        uint dictSize = BinaryPrimitives.ReadUInt32LittleEndian(props5.Slice(1, 4));
+        long effectiveMaxDict = Math.Min(Math.Max(0L, maxDictBytes), int.MaxValue);
+        if (dictSize > (ulong)effectiveMaxDict)
+            return Result.Fail(
+                DiagnosticCode.ResourceLimitExceeded,
+                $"{contextLabel} LZMA dictionary size ({dictSize} bytes) exceeds limit ({effectiveMaxDict}).");
+
+        return Result.Ok();
     }
 
     private static Result DecompressLz4Block(ReadOnlySpan<byte> src, byte[] dst)

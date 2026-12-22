@@ -37,7 +37,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private string? _lastOpenedRoot;
     private readonly StudioSessionManager _studio = new();
     private readonly SemaphoreSlim _studioSaveGate = new(1, 1);
-    private long _studioRevision;
     private bool _suppressLayerRefresh;
     private bool _suppressTreeSelectionLoad;
     private readonly AudioPreviewService _audioPlayer = new();
@@ -142,7 +141,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     partial void OnStudioCanvasWidthChanged(int value) => BumpStudioRevision();
     partial void OnStudioCanvasHeightChanged(int value) => BumpStudioRevision();
 
-    private void BumpStudioRevision() => Interlocked.Increment(ref _studioRevision);
+    private void BumpStudioRevision() => _studio.BumpRevision();
 
     partial void OnSelectedTreeNodeChanged(VfsTreeNodeViewModel? value)
     {
@@ -859,13 +858,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         try
         {
             if (StudioLayers.Count == 0) return;
-            long rev = Volatile.Read(ref _studioRevision);
+            long rev = _studio.Revision;
             var snapshotComp = BuildCurrentComposition();
-            var saved = await _studio.SaveProjectPortableAsync(
+            var cacheSnapshot = _studio.CreateSnapshot();
+            string? baseDirSnapshot = _studio.AuthorizedBaseDir;
+            var saved = await _studio.SaveProjectSnapshotAsync(
                 outputPath,
                 snapshotComp,
                 _extractionService,
-                BuildContext(null, CancellationToken.None));
+                BuildContext(null, CancellationToken.None),
+                cacheSnapshot,
+                baseDirSnapshot);
             if (!saved.IsSuccess)
             {
                 AddDiagnostic(saved.Error!);
@@ -873,14 +876,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 return;
             }
 
-            if (Volatile.Read(ref _studioRevision) == rev)
+            if (_studio.Revision == rev)
             {
-                LoadComposition(saved.Value, _studio.AuthorizedBaseDir);
+                LoadComposition(saved.Value.Composition, saved.Value.SavedBaseDir);
                 StatusText = $"项目已安全保存（含可移植图层路径）: {outputPath}";
             }
             else
             {
-                StatusText = $"项目快照已保存至 {outputPath}（保存期间检测到新的编辑，已保留当前画布状态）";
+                StatusText = $"项目快照已保存至 {outputPath}（保存期间检测到新的编辑，已保留当前画布状态与原目录绑定）";
             }
         }
         finally
