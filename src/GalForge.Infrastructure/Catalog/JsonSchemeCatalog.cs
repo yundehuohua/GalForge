@@ -16,11 +16,12 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
 
     private readonly string _builtInPath;
     private readonly string _userOverridesPath;
-    private readonly List<UserKeyOverride> _userOverrides = new();
-    private SchemeCatalogDocument _builtIn = new(1, string.Empty, Array.Empty<SchemeCatalogEntry>());
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private volatile SchemeCatalogDocument _builtIn = new(1, string.Empty, Array.Empty<SchemeCatalogEntry>());
+    private volatile UserKeyOverride[] _userOverrides = [];
 
     public SchemeCatalogDocument BuiltIn => _builtIn;
-    public IReadOnlyList<UserKeyOverride> UserOverrides => _userOverrides.ToArray();
+    public IReadOnlyList<UserKeyOverride> UserOverrides => _userOverrides;
 
     public JsonSchemeCatalog(string? builtInPath = null, string? userOverridesPath = null)
     {
@@ -33,68 +34,98 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
 
     public async ValueTask ReloadAsync(CancellationToken cancellationToken = default)
     {
-        if (File.Exists(_builtInPath))
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            await using var stream = File.OpenRead(_builtInPath);
-            var doc = await JsonSerializer.DeserializeAsync<SchemeCatalogDocument>(stream, JsonOptions, cancellationToken)
-                .ConfigureAwait(false);
-            if (doc is not null && doc.SchemaVersion == 1)
+            SchemeCatalogDocument newBuiltIn = _builtIn;
+            if (File.Exists(_builtInPath))
             {
-                _builtIn = doc;
+                await using var stream = File.OpenRead(_builtInPath);
+                var doc = await JsonSerializer.DeserializeAsync<SchemeCatalogDocument>(stream, JsonOptions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (doc is null || doc.SchemaVersion != 1 || doc.Schemes is null)
+                {
+                    throw new InvalidDataException($"Invalid built-in scheme catalog in '{_builtInPath}'.");
+                }
+                newBuiltIn = doc;
             }
-        }
 
-        _userOverrides.Clear();
-        if (File.Exists(_userOverridesPath))
-        {
-            await using var stream = File.OpenRead(_userOverridesPath);
-            var list = await JsonSerializer.DeserializeAsync<List<UserKeyOverride>>(stream, JsonOptions, cancellationToken)
-                .ConfigureAwait(false);
-            if (list is not null)
+            UserKeyOverride[] newOverrides = [];
+            if (File.Exists(_userOverridesPath))
             {
-                _userOverrides.AddRange(list);
+                await using var stream = File.OpenRead(_userOverridesPath);
+                var list = await JsonSerializer.DeserializeAsync<List<UserKeyOverride>>(stream, JsonOptions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (list is null)
+                {
+                    throw new InvalidDataException($"Invalid user overrides file in '{_userOverridesPath}'.");
+                }
+                newOverrides = list.Where(static x => x is not null && !string.IsNullOrWhiteSpace(x.Id)).ToArray();
             }
+
+            // Swap validated snapshots atomically so failed reloads never wipe live state.
+            _builtIn = newBuiltIn;
+            _userOverrides = newOverrides;
+        }
+        finally
+        {
+            _gate.Release();
         }
     }
 
     public async ValueTask SaveUserOverrideAsync(UserKeyOverride keyOverride, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(keyOverride);
-        int idx = _userOverrides.FindIndex(x => string.Equals(x.Id, keyOverride.Id, StringComparison.OrdinalIgnoreCase));
-        if (idx >= 0)
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            _userOverrides[idx] = keyOverride;
-        }
-        else
-        {
-            _userOverrides.Add(keyOverride);
-        }
+            var next = _userOverrides.ToList();
+            int idx = next.FindIndex(x => string.Equals(x.Id, keyOverride.Id, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) next[idx] = keyOverride;
+            else next.Add(keyOverride);
 
-        await PersistUserOverridesAsync(cancellationToken).ConfigureAwait(false);
+            await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
+            _userOverrides = next.ToArray();
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public async ValueTask RemoveUserOverrideAsync(string overrideId, CancellationToken cancellationToken = default)
     {
-        _userOverrides.RemoveAll(x => string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase));
-        await PersistUserOverridesAsync(cancellationToken).ConfigureAwait(false);
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var next = _userOverrides
+                .Where(x => !string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
+            _userOverrides = next.ToArray();
+        }
+        finally
+        {
+            _gate.Release();
+        }
     }
 
     public IKeyMaterialProvider BuildKeyProvider(string? gameFolderPath = null, IKeyMaterialProvider? extraKeys = null)
     {
+        var snapshot = _userOverrides;
         var dict = new DictionaryKeyMaterialProvider();
         string? folderName = string.IsNullOrWhiteSpace(gameFolderPath)
             ? null
             : Path.GetFileName(gameFolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
 
-        // Apply global overrides first, then folder-specific overrides so specific wins.
-        foreach (var item in _userOverrides.Where(x => string.IsNullOrWhiteSpace(x.MatchGameFolder)))
+        foreach (var item in snapshot.Where(x => string.IsNullOrWhiteSpace(x.MatchGameFolder)))
         {
             ApplyOverride(dict, item);
         }
 
         if (!string.IsNullOrWhiteSpace(folderName))
         {
-            foreach (var item in _userOverrides.Where(x =>
+            foreach (var item in snapshot.Where(x =>
                          !string.IsNullOrWhiteSpace(x.MatchGameFolder) &&
                          folderName.Contains(x.MatchGameFolder, StringComparison.OrdinalIgnoreCase)))
             {
@@ -122,7 +153,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         }
     }
 
-    private async ValueTask PersistUserOverridesAsync(CancellationToken cancellationToken)
+    private async ValueTask PersistUserOverridesAsync(List<UserKeyOverride> list, CancellationToken cancellationToken)
     {
         string? dir = Path.GetDirectoryName(_userOverridesPath);
         if (!string.IsNullOrEmpty(dir))
@@ -135,7 +166,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         {
             await using (var fs = File.Create(tempPath))
             {
-                await JsonSerializer.SerializeAsync(fs, _userOverrides, JsonOptions, cancellationToken).ConfigureAwait(false);
+                await JsonSerializer.SerializeAsync(fs, list, JsonOptions, cancellationToken).ConfigureAwait(false);
                 await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 

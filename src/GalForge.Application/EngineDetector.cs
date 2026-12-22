@@ -1,6 +1,7 @@
 using GalForge.Core.Catalog;
 using GalForge.Core.Operations;
 using GalForge.Infrastructure.IO;
+using GalForge.Infrastructure.Security;
 
 namespace GalForge.Application;
 
@@ -18,6 +19,14 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
         }
 
         string fullPath = Path.GetFullPath(directoryPath);
+        if (SafePathValidator.IsReparsePoint(fullPath))
+        {
+            return ValueTask.FromResult(Result<GameInspectionReport>.Fail(
+                DiagnosticCode.PathValidationFailed,
+                $"Selected path is a reparse point or symlink: {fullPath}",
+                fullPath));
+        }
+
         bool isSingleFile = File.Exists(fullPath);
         if (!isSingleFile && !Directory.Exists(fullPath))
         {
@@ -27,6 +36,7 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
                 fullPath));
         }
 
+        var candidateExtensions = BuildCandidateExtensions(registry);
         var diagnostics = new List<DiagnosticMessage>();
         var items = new Dictionary<string, Accumulator>(StringComparer.OrdinalIgnoreCase);
         var spriteMetadataPaths = new List<string>();
@@ -53,6 +63,8 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
                 break;
             }
 
+            if (SafePathValidator.IsReparsePoint(file)) continue;
+
             string rel = isSingleFile ? Path.GetFileName(file) : Path.GetRelativePath(fullPath, file).Replace('\\', '/');
             string ext = Path.GetExtension(file).ToLowerInvariant();
             if (ext is ".pimg" or ".pbd" or ".ipt" or ".ast" or ".sinfo" or ".g00" or ".hg3" or ".pna")
@@ -60,8 +72,7 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
                 spriteMetadataPaths.Add(rel);
             }
 
-            // Avoid opening every random tiny asset when scanning huge folders.
-            if (!LooksInteresting(file, ext)) continue;
+            if (!LooksInteresting(file, ext, candidateExtensions)) continue;
 
             try
             {
@@ -120,21 +131,46 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
             diagnostics)));
     }
 
-    private static bool LooksInteresting(string filePath, string ext)
+    private static HashSet<string> BuildCandidateExtensions(FormatRegistry registry)
     {
-        if (ext is ".xp3" or ".tlg" or ".pimg" or ".pbd" or ".g00" or ".pck" or ".ovk" or
-            ".pfs" or ".ipt" or ".ast" or ".arc" or ".wip" or ".msk" or ".pna" or
-            ".int" or ".hg3" or ".psb" or ".mdf" or ".assets" or ".bundle" or ".unity3d" or
-            ".asar" or ".rpa" or ".rpgmvp" or ".rpgmvo" or ".rpgmvm" or ".png_" or ".ogg_" or ".m4a_" or
-            ".ctex" or ".stex")
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ".bgi", ".bg", ".cbg", ".sinfo", ".json", ".ctex", ".stex"
+        };
+
+        void AddAll<T>(IReadOnlyList<T> probes) where T : GalForge.Core.Archives.IFormatProbe
+        {
+            foreach (var p in probes)
+                foreach (var ext in p.KnownExtensions)
+                    if (!string.IsNullOrEmpty(ext)) set.Add(ext);
+        }
+
+        AddAll(registry.ArchiveFormats);
+        AddAll(registry.ImageDecoders);
+        AddAll(registry.AudioDecoders);
+        AddAll(registry.SpriteMetadataReaders);
+        return set;
+    }
+
+    private static bool LooksInteresting(string filePath, string ext, HashSet<string> candidateExtensions)
+    {
+        if (!string.IsNullOrEmpty(ext) && candidateExtensions.Contains(ext))
         {
             return true;
         }
 
         string name = Path.GetFileName(filePath);
-        return name.Equals("globalgamemanagers", StringComparison.OrdinalIgnoreCase) ||
-               name.Equals("resources.assets", StringComparison.OrdinalIgnoreCase) ||
-               name.Equals("data.unity3d", StringComparison.OrdinalIgnoreCase);
+        if (name.Equals("globalgamemanagers", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("resources.assets", StringComparison.OrdinalIgnoreCase) ||
+            name.Equals("data.unity3d", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("sharedassets", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("level", StringComparison.OrdinalIgnoreCase) ||
+            name.StartsWith("CAB-", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return string.IsNullOrEmpty(ext);
     }
 
     private sealed class Accumulator(string engineFamily, string formatId)

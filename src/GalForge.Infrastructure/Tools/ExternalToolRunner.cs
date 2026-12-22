@@ -6,8 +6,9 @@ using GalForge.Core.Operations;
 namespace GalForge.Infrastructure.Tools;
 
 /// <summary>
-/// Disabled-by-default external CLI converter runner with explicit opt-in, timeout bounds,
-/// and strict output capture limits. Never executes tools unless the user explicitly enables them.
+/// Disabled-by-default external CLI converter runner with explicit opt-in, tokenized ArgumentList
+/// substitution (no shell/command-line splitting injection), timeout bounds, and continuously drained
+/// bounded stdout/stderr capture.
 /// </summary>
 public sealed class ExternalToolRunner : IExternalToolRunner
 {
@@ -47,30 +48,27 @@ public sealed class ExternalToolRunner : IExternalToolRunner
         Directory.CreateDirectory(fullOutputDir);
 
         string inputFull = Path.GetFullPath(inputPath);
-        string template = string.IsNullOrWhiteSpace(config.ArgumentsTemplate)
-            ? "\"{input}\" -o \"{output_dir}\""
-            : config.ArgumentsTemplate;
-
-        // Parse simple token placeholders safely into ArgumentList when possible? Use direct ProcessStartInfo.Arguments
-        // with strictly quoted paths (rejecting embedded quotes/control chars in input/output paths).
-        if (inputFull.Contains('"') || fullOutputDir.Contains('"') ||
-            inputFull.Any(char.IsControl) || fullOutputDir.Any(char.IsControl))
+        if (inputFull.Any(char.IsControl) || fullOutputDir.Any(char.IsControl))
         {
             return Result<ExternalToolExecutionResult>.Fail(
                 DiagnosticCode.PathValidationFailed,
-                "Input or output path contains characters unsafe for external process execution.");
+                "Input or output path contains control characters unsafe for external process execution.");
         }
 
         string outputFile = Path.Combine(fullOutputDir, Path.GetFileNameWithoutExtension(inputFull) + ".wav");
-        string args = template
-            .Replace("{input}", inputFull, StringComparison.Ordinal)
-            .Replace("{output_dir}", fullOutputDir, StringComparison.Ordinal)
-            .Replace("{output_file}", outputFile, StringComparison.Ordinal);
+        string template = string.IsNullOrWhiteSpace(config.ArgumentsTemplate)
+            ? "{input} -o {output_dir}"
+            : config.ArgumentsTemplate;
+
+        var tokens = TokenizeArguments(template);
+        if (tokens.Count == 0)
+        {
+            return Result<ExternalToolExecutionResult>.Fail(DiagnosticCode.ExternalToolFailed, "Arguments template produced no arguments.", config.ToolId);
+        }
 
         var psi = new ProcessStartInfo
         {
             FileName = Path.GetFullPath(config.ExecutablePath),
-            Arguments = args,
             WorkingDirectory = fullOutputDir,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -78,18 +76,24 @@ public sealed class ExternalToolRunner : IExternalToolRunner
             RedirectStandardError = true
         };
 
-        var stdout = new StringBuilder();
-        var stderr = new StringBuilder();
-        var beforeFiles = new HashSet<string>(Directory.EnumerateFiles(fullOutputDir), StringComparer.OrdinalIgnoreCase);
+        foreach (string token in tokens)
+        {
+            string substituted = token
+                .Replace("{input}", inputFull, StringComparison.Ordinal)
+                .Replace("{output_dir}", fullOutputDir, StringComparison.Ordinal)
+                .Replace("{output_file}", outputFile, StringComparison.Ordinal);
+            psi.ArgumentList.Add(substituted);
+        }
 
+        var beforeFiles = new HashSet<string>(Directory.EnumerateFiles(fullOutputDir), StringComparer.OrdinalIgnoreCase);
         using var process = new Process { StartInfo = psi };
-        process.OutputDataReceived += (_, e) => AppendBounded(stdout, e.Data);
-        process.ErrorDataReceived += (_, e) => AppendBounded(stderr, e.Data);
 
         int timeoutSec = Math.Clamp(config.TimeoutSeconds, 1, 600);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
 
+        string stdoutText;
+        string stderrText;
         try
         {
             if (!process.Start())
@@ -97,9 +101,12 @@ public sealed class ExternalToolRunner : IExternalToolRunner
                 return Result<ExternalToolExecutionResult>.Fail(DiagnosticCode.ExternalToolFailed, "Failed to start external tool.", config.ToolId);
             }
 
-            process.BeginOutputReadLine();
-            process.BeginErrorReadLine();
+            Task<string> outTask = ReadBoundedDrainAsync(process.StandardOutput, MaxCapturedChars, timeoutCts.Token);
+            Task<string> errTask = ReadBoundedDrainAsync(process.StandardError, MaxCapturedChars, timeoutCts.Token);
+
             await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+            stdoutText = await outTask.ConfigureAwait(false);
+            stderrText = await errTask.ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!context.CancellationToken.IsCancellationRequested)
         {
@@ -116,6 +123,7 @@ public sealed class ExternalToolRunner : IExternalToolRunner
         }
         catch (Exception ex)
         {
+            TryKill(process);
             return Result<ExternalToolExecutionResult>.Fail(DiagnosticCode.ExternalToolFailed, ex.Message, config.ToolId);
         }
 
@@ -130,23 +138,81 @@ public sealed class ExternalToolRunner : IExternalToolRunner
                 DiagnosticCode.ExternalToolFailed,
                 $"External tool exited with code {process.ExitCode}.",
                 config.ToolId,
-                stderr.ToString());
+                stderrText);
         }
 
         return Result<ExternalToolExecutionResult>.Ok(
-            new ExternalToolExecutionResult(process.ExitCode, stdout.ToString(), stderr.ToString(), createdFiles));
+            new ExternalToolExecutionResult(process.ExitCode, stdoutText, stderrText, createdFiles));
     }
 
-    private static void AppendBounded(StringBuilder sb, string? line)
+    internal static List<string> TokenizeArguments(string template)
     {
-        if (line is null) return;
-        lock (sb)
+        var result = new List<string>();
+        var current = new StringBuilder();
+        bool inQuotes = false;
+        bool tokenStarted = false;
+
+        for (int i = 0; i < template.Length; i++)
         {
-            if (sb.Length < MaxCapturedChars)
+            char c = template[i];
+            if (c == '"')
             {
-                sb.AppendLine(line);
+                inQuotes = !inQuotes;
+                tokenStarted = true;
+                continue;
+            }
+
+            if (!inQuotes && char.IsWhiteSpace(c))
+            {
+                if (tokenStarted)
+                {
+                    result.Add(current.ToString());
+                    current.Clear();
+                    tokenStarted = false;
+                }
+                continue;
+            }
+
+            current.Append(c);
+            tokenStarted = true;
+        }
+
+        if (tokenStarted)
+        {
+            result.Add(current.ToString());
+        }
+
+        return result;
+    }
+
+    private static async Task<string> ReadBoundedDrainAsync(StreamReader reader, int maxChars, CancellationToken ct)
+    {
+        var captured = new StringBuilder(Math.Min(maxChars, 4096));
+        char[] buffer = new char[4096];
+        bool truncated = false;
+
+        while (true)
+        {
+            int read = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
+            if (read == 0) break;
+
+            int remaining = maxChars - captured.Length;
+            if (remaining > 0)
+            {
+                captured.Append(buffer, 0, Math.Min(read, remaining));
+            }
+            if (read > remaining)
+            {
+                truncated = true;
             }
         }
+
+        if (truncated)
+        {
+            captured.Append("...[truncated]");
+        }
+
+        return captured.ToString();
     }
 
     private static void TryKill(Process process)

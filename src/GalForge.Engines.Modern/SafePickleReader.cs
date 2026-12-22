@@ -8,24 +8,49 @@ namespace GalForge.Engines.Modern;
 /// Clean-room, non-executing restricted Python pickle bytecode reader supporting ONLY primitive data types
 /// required by Ren'Py RPA v2.0 / v3.0 archive indexes (dict, list, tuple, int/long, bytes, str, bool, None).
 /// All callable, global, class instantiation, attribute, and extension opcodes are strictly rejected.
+/// Enforces stack, memo, opcode, token-length, container-item, and aggregate materialization byte budgets.
 /// </summary>
 public static class SafePickleReader
 {
     private const int MaxStackDepth = 1024;
     private const int MaxMemoEntries = 500_000;
     private const int MaxOps = 5_000_000;
+    private const int MaxTextIntChars = 64;
     private static readonly object MarkObject = new();
 
-    public static object? Load(ReadOnlySpan<byte> data, int maxContainerItems = 500_000)
+    public static object? Load(
+        ReadOnlySpan<byte> data,
+        int maxContainerItems = 500_000,
+        long maxTotalMaterializedBytes = 64L * 1024 * 1024,
+        CancellationToken cancellationToken = default)
     {
         var stack = new List<object?>(64);
         var memo = new Dictionary<int, object?>();
         int pos = 0;
         int ops = 0;
+        long totalContainerItems = 0;
+        long totalBytes = 0;
+
+        void AccountItems(int count)
+        {
+            if (count > maxContainerItems)
+                throw new InvalidDataException($"Pickle container item count {count} exceeds limit {maxContainerItems}.");
+            totalContainerItems = checked(totalContainerItems + count);
+            if (totalContainerItems > checked((long)maxContainerItems * 4))
+                throw new InvalidDataException("Pickle aggregate container item budget exceeded.");
+        }
+
+        void AccountBytes(long bytes)
+        {
+            if (bytes < 0 || bytes > maxTotalMaterializedBytes - totalBytes)
+                throw new InvalidDataException("Pickle aggregate byte budget exceeded.");
+            totalBytes += bytes;
+        }
 
         while (pos < data.Length)
         {
-            if (++ops > MaxOps) throw new InvalidDataException("Pickle opcode limit exceeded.");
+            if ((++ops & 0x3FFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if (ops > MaxOps) throw new InvalidDataException("Pickle opcode limit exceeded.");
             if (stack.Count > MaxStackDepth) throw new InvalidDataException("Pickle stack depth limit exceeded.");
 
             byte op = data[pos++];
@@ -39,7 +64,7 @@ public static class SafePickleReader
 
                 case 0x95: // FRAME (protocol 4+)
                     RequireBytes(data, pos, 8);
-                    pos += 8; // Framing is advisory for reading from an in-memory span.
+                    pos += 8;
                     break;
 
                 case (byte)'.': // STOP
@@ -92,7 +117,7 @@ public static class SafePickleReader
 
                 case (byte)'I': // INT (protocol 0 text)
                 {
-                    string line = ReadLineAscii(data, ref pos);
+                    string line = ReadLineAsciiBounded(data, ref pos, MaxTextIntChars);
                     if (line == "01") stack.Add(true);
                     else if (line == "00") stack.Add(false);
                     else if (long.TryParse(line, out long lv)) stack.Add(lv);
@@ -103,7 +128,7 @@ public static class SafePickleReader
 
                 case (byte)'L': // LONG (protocol 0 text)
                 {
-                    string line = ReadLineAscii(data, ref pos).TrimEnd('L');
+                    string line = ReadLineAsciiBounded(data, ref pos, MaxTextIntChars).TrimEnd('L');
                     if (long.TryParse(line, out long lv)) stack.Add(lv);
                     else if (BigInteger.TryParse(line, out var bi)) stack.Add(bi);
                     else throw new InvalidDataException($"Invalid pickle LONG token '{line}'.");
@@ -114,6 +139,7 @@ public static class SafePickleReader
                 {
                     RequireBytes(data, pos, 1);
                     int len = data[pos++];
+                    if (len > 32) throw new InvalidDataException($"LONG1 byte length {len} exceeds limit.");
                     RequireBytes(data, pos, len);
                     stack.Add(DecodeTwosComplementLong(data.Slice(pos, len)));
                     pos += len;
@@ -124,7 +150,7 @@ public static class SafePickleReader
                 {
                     RequireBytes(data, pos, 4);
                     int len = BinaryPrimitives.ReadInt32LittleEndian(data.Slice(pos, 4));
-                    if (len < 0 || len > 1024) throw new InvalidDataException($"Invalid LONG4 length {len}.");
+                    if (len < 0 || len > 32) throw new InvalidDataException($"Invalid LONG4 length {len}.");
                     RequireBytes(data, pos + 4, len);
                     pos += 4;
                     stack.Add(DecodeTwosComplementLong(data.Slice(pos, len)));
@@ -137,6 +163,7 @@ public static class SafePickleReader
                     RequireBytes(data, pos, 1);
                     int len = data[pos++];
                     RequireBytes(data, pos, len);
+                    AccountBytes(len);
                     stack.Add(data.Slice(pos, len).ToArray());
                     pos += len;
                     break;
@@ -146,9 +173,10 @@ public static class SafePickleReader
                 {
                     RequireBytes(data, pos, 4);
                     uint len = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(pos, 4));
-                    if (len > int.MaxValue || len > 16 * 1024 * 1024) throw new InvalidDataException($"BINBYTES length {len} exceeds limit.");
+                    if (len > 16 * 1024 * 1024) throw new InvalidDataException($"BINBYTES length {len} exceeds limit.");
                     pos += 4;
                     RequireBytes(data, pos, (int)len);
+                    AccountBytes(len);
                     stack.Add(data.Slice(pos, (int)len).ToArray());
                     pos += (int)len;
                     break;
@@ -161,6 +189,7 @@ public static class SafePickleReader
                     if (len > 16 * 1024 * 1024) throw new InvalidDataException($"BINBYTES8 length {len} exceeds limit.");
                     pos += 8;
                     RequireBytes(data, pos, (int)len);
+                    AccountBytes((long)len);
                     stack.Add(data.Slice(pos, (int)len).ToArray());
                     pos += (int)len;
                     break;
@@ -171,6 +200,7 @@ public static class SafePickleReader
                     RequireBytes(data, pos, 1);
                     int len = data[pos++];
                     RequireBytes(data, pos, len);
+                    AccountBytes(len * 2L);
                     stack.Add(Encoding.Latin1.GetString(data.Slice(pos, len)));
                     pos += len;
                     break;
@@ -183,6 +213,7 @@ public static class SafePickleReader
                     if (len < 0 || len > 16 * 1024 * 1024) throw new InvalidDataException($"Invalid BINSTRING length {len}.");
                     pos += 4;
                     RequireBytes(data, pos, len);
+                    AccountBytes(len * 2L);
                     stack.Add(Encoding.Latin1.GetString(data.Slice(pos, len)));
                     pos += len;
                     break;
@@ -193,6 +224,7 @@ public static class SafePickleReader
                     RequireBytes(data, pos, 1);
                     int len = data[pos++];
                     RequireBytes(data, pos, len);
+                    AccountBytes(len * 2L);
                     stack.Add(Encoding.UTF8.GetString(data.Slice(pos, len)));
                     pos += len;
                     break;
@@ -205,6 +237,7 @@ public static class SafePickleReader
                     if (len > 16 * 1024 * 1024) throw new InvalidDataException($"BINUNICODE length {len} exceeds limit.");
                     pos += 4;
                     RequireBytes(data, pos, (int)len);
+                    AccountBytes((long)len * 2L);
                     stack.Add(Encoding.UTF8.GetString(data.Slice(pos, (int)len)));
                     pos += (int)len;
                     break;
@@ -217,17 +250,20 @@ public static class SafePickleReader
                     if (len > 16 * 1024 * 1024) throw new InvalidDataException($"BINUNICODE8 length {len} exceeds limit.");
                     pos += 8;
                     RequireBytes(data, pos, (int)len);
+                    AccountBytes((long)len * 2L);
                     stack.Add(Encoding.UTF8.GetString(data.Slice(pos, (int)len)));
                     pos += (int)len;
                     break;
                 }
 
                 case 0x85: // TUPLE1
+                    AccountItems(1);
                     stack.Add(new[] { Pop(stack) });
                     break;
 
                 case 0x86: // TUPLE2
                 {
+                    AccountItems(2);
                     var b = Pop(stack);
                     var a = Pop(stack);
                     stack.Add(new[] { a, b });
@@ -236,6 +272,7 @@ public static class SafePickleReader
 
                 case 0x87: // TUPLE3
                 {
+                    AccountItems(3);
                     var c = Pop(stack);
                     var b = Pop(stack);
                     var a = Pop(stack);
@@ -244,12 +281,20 @@ public static class SafePickleReader
                 }
 
                 case (byte)'t': // TUPLE
-                    stack.Add(PopMark(stack));
+                {
+                    var items = PopMark(stack);
+                    AccountItems(items.Length);
+                    stack.Add(items);
                     break;
+                }
 
                 case (byte)'l': // LIST
-                    stack.Add(new List<object?>(PopMark(stack)));
+                {
+                    var items = PopMark(stack);
+                    AccountItems(items.Length);
+                    stack.Add(new List<object?>(items));
                     break;
+                }
 
                 case (byte)'a': // APPEND
                 {
@@ -257,6 +302,7 @@ public static class SafePickleReader
                     if (stack.Count == 0 || stack[^1] is not List<object?> list)
                         throw new InvalidDataException("Pickle APPEND target is not a list.");
                     if (list.Count >= maxContainerItems) throw new InvalidDataException("Pickle list item limit exceeded.");
+                    AccountItems(1);
                     list.Add(val);
                     break;
                 }
@@ -267,6 +313,7 @@ public static class SafePickleReader
                     if (stack.Count == 0 || stack[^1] is not List<object?> list)
                         throw new InvalidDataException("Pickle APPENDS target is not a list.");
                     if (list.Count + items.Length > maxContainerItems) throw new InvalidDataException("Pickle list item limit exceeded.");
+                    AccountItems(items.Length);
                     list.AddRange(items);
                     break;
                 }
@@ -275,6 +322,7 @@ public static class SafePickleReader
                 {
                     var items = PopMark(stack);
                     if (items.Length % 2 != 0) throw new InvalidDataException("Pickle DICT has odd number of items.");
+                    AccountItems(items.Length / 2);
                     var dict = new Dictionary<object, object?>(items.Length / 2);
                     for (int i = 0; i < items.Length; i += 2)
                     {
@@ -293,6 +341,7 @@ public static class SafePickleReader
                     if (stack.Count == 0 || stack[^1] is not Dictionary<object, object?> dict || key is null)
                         throw new InvalidDataException("Pickle SETITEM target is invalid.");
                     if (dict.Count >= maxContainerItems && !dict.ContainsKey(key)) throw new InvalidDataException("Pickle dict item limit exceeded.");
+                    if (!dict.ContainsKey(key)) AccountItems(1);
                     dict[key] = val;
                     break;
                 }
@@ -306,8 +355,10 @@ public static class SafePickleReader
                     for (int i = 0; i < items.Length; i += 2)
                     {
                         if (items[i] is null) throw new InvalidDataException("Pickle SETITEMS key is null.");
-                        if (dict.Count >= maxContainerItems && !dict.ContainsKey(items[i]!))
+                        bool isNew = !dict.ContainsKey(items[i]!);
+                        if (isNew && dict.Count >= maxContainerItems)
                             throw new InvalidDataException("Pickle dict item limit exceeded.");
+                        if (isNew) AccountItems(1);
                         dict[items[i]!] = items[i + 1];
                     }
                     break;
@@ -352,8 +403,6 @@ public static class SafePickleReader
                     break;
 
                 default:
-                    // Explicitly reject GLOBAL('c'), STACK_GLOBAL(0x93), REDUCE('R'), BUILD('b'),
-                    // NEWOBJ(0x81), NEWOBJ_EX(0x92), INST('i'), OBJ('o'), EXT*(0x82-0x84), PERSID, etc.
                     throw new InvalidDataException($"Rejected disallowed or unsupported pickle opcode 0x{op:X2} at offset {pos - 1}.");
             }
         }
@@ -370,17 +419,19 @@ public static class SafePickleReader
 
     private static void RequireBytes(ReadOnlySpan<byte> data, int pos, int count)
     {
-        if (pos < 0 || count < 0 || checked(pos + count) > data.Length)
+        if (pos < 0 || count < 0 || pos > data.Length - count)
         {
             throw new InvalidDataException("Unexpected end of pickle data.");
         }
     }
 
-    private static string ReadLineAscii(ReadOnlySpan<byte> data, ref int pos)
+    private static string ReadLineAsciiBounded(ReadOnlySpan<byte> data, ref int pos, int maxChars)
     {
         int start = pos;
-        while (pos < data.Length && data[pos] != (byte)'\n') pos++;
+        int limit = Math.Min(data.Length, start + maxChars + 1);
+        while (pos < limit && data[pos] != (byte)'\n') pos++;
         if (pos >= data.Length) throw new InvalidDataException("Unterminated pickle text line.");
+        if (data[pos] != (byte)'\n') throw new InvalidDataException($"Pickle text token exceeds max length {maxChars}.");
         string line = Encoding.ASCII.GetString(data.Slice(start, pos - start));
         pos++;
         return line;

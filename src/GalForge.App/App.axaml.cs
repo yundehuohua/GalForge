@@ -26,6 +26,7 @@ public sealed partial class App : global::Avalonia.Application
             _serviceProvider.GetRequiredService<EngineDetector>(),
             _serviceProvider.GetRequiredService<ExtractionOrchestrator>(),
             _serviceProvider.GetRequiredService<IExtractionService>(),
+            _serviceProvider.GetRequiredService<IExternalToolRunner>(),
             _serviceProvider.GetRequiredService<ISchemeCatalog>(),
             _serviceProvider.GetRequiredService<ISpriteCompositor>());
 

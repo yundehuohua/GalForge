@@ -13,6 +13,19 @@ public static class SafePathValidator
 
     private static readonly char[] InvalidSegmentChars = ['<', '>', ':', '"', '|', '?', '*'];
 
+    public static bool IsReparsePoint(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) && !Directory.Exists(path)) return false;
+            return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return true;
+        }
+    }
+
     public static Result<string> NormalizeRelativePath(string relativePath)
     {
         if (string.IsNullOrWhiteSpace(relativePath))
@@ -25,7 +38,7 @@ public static class SafePathValidator
             return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Path contains null byte.", relativePath);
         }
 
-        // Reject drive prefixes, UNC paths, rooted paths, and alternate data streams.
+        // Reject drive prefixes, UNC paths, device paths, rooted paths, and alternate data streams.
         if (Path.IsPathRooted(relativePath) ||
             relativePath.StartsWith('/') ||
             relativePath.StartsWith('\\') ||
@@ -94,9 +107,31 @@ public static class SafePathValidator
 
     public static Result<string> ResolveSafeFullPath(string rootDirectory, string relativePath)
     {
-        if (string.IsNullOrWhiteSpace(rootDirectory))
+        if (string.IsNullOrWhiteSpace(rootDirectory) || rootDirectory.Contains('\0'))
         {
-            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Root directory is empty.");
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Root directory is empty or invalid.");
+        }
+
+        if (rootDirectory.StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            rootDirectory.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Device namespace root paths are not supported.");
+        }
+
+        string fullRootRaw;
+        try
+        {
+            fullRootRaw = Path.GetFullPath(rootDirectory);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, $"Root directory is invalid: {ex.Message}");
+        }
+
+        var rootReparseCheck = CheckRootNoReparsePoint(fullRootRaw);
+        if (!rootReparseCheck.IsSuccess)
+        {
+            return rootReparseCheck.MapFailure<string>();
         }
 
         var relResult = NormalizeRelativePath(relativePath);
@@ -105,10 +140,10 @@ public static class SafePathValidator
             return relResult;
         }
 
-        string fullRoot = EnsureTrailingSeparator(Path.GetFullPath(rootDirectory));
-        string combined = Path.GetFullPath(Path.Combine(fullRoot, relResult.Value.Replace('/', Path.DirectorySeparatorChar)));
+        string fullRootWithSep = EnsureTrailingSeparator(fullRootRaw);
+        string combined = Path.GetFullPath(Path.Combine(fullRootWithSep, relResult.Value.Replace('/', Path.DirectorySeparatorChar)));
 
-        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+        if (!combined.StartsWith(fullRootWithSep, StringComparison.OrdinalIgnoreCase))
         {
             return Result<string>.Fail(
                 DiagnosticCode.PathValidationFailed,
@@ -116,8 +151,7 @@ public static class SafePathValidator
                 relativePath);
         }
 
-        // Verify no existing ancestor directory or target file is a symlink/reparse point escaping root.
-        var reparseCheck = CheckNoEscapingReparsePoint(fullRoot, combined);
+        var reparseCheck = CheckNoEscapingReparsePoint(fullRootWithSep, combined);
         if (!reparseCheck.IsSuccess)
         {
             return reparseCheck.MapFailure<string>();
@@ -144,9 +178,35 @@ public static class SafePathValidator
         return collisions.OrderBy(static p => p, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    private static Result CheckRootNoReparsePoint(string fullRoot)
+    {
+        string? root = Path.GetPathRoot(fullRoot);
+        if (string.IsNullOrEmpty(root))
+        {
+            return Result.Fail(DiagnosticCode.PathValidationFailed, "Root directory has no valid filesystem root.");
+        }
+
+        string rest = fullRoot.Length > root.Length ? fullRoot[root.Length..] : string.Empty;
+        string current = root;
+        foreach (string part in rest.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
+        {
+            current = Path.Combine(current, part);
+            if (!Directory.Exists(current) && !File.Exists(current)) break;
+            if (IsReparsePoint(current))
+            {
+                return Result.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Root path crosses a reparse point or symlink: {current}",
+                    fullRoot);
+            }
+        }
+
+        return Result.Ok();
+    }
+
     private static Result CheckNoEscapingReparsePoint(string fullRootWithSep, string combinedFullPath)
     {
-        string? current = fullRootWithSep.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string current = fullRootWithSep;
         string relative = combinedFullPath[fullRootWithSep.Length..];
         if (string.IsNullOrEmpty(relative)) return Result.Ok();
 
@@ -156,12 +216,10 @@ public static class SafePathValidator
             current = Path.Combine(current, part);
             if (!File.Exists(current) && !Directory.Exists(current))
             {
-                // Remaining path components do not exist yet.
                 return Result.Ok();
             }
 
-            FileAttributes attrs = File.GetAttributes(current);
-            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            if (IsReparsePoint(current))
             {
                 return Result.Fail(
                     DiagnosticCode.PathValidationFailed,

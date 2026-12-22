@@ -26,8 +26,26 @@ jobs:
       - name: Test (Release)
         run: dotnet test GalForge.sln -c Release --no-build --verbosity normal
 
-      - name: Vulnerability Audit
-        run: dotnet list GalForge.sln package --vulnerable --include-transitive
+      - name: Vulnerability Audit (fail on any finding)
+        shell: pwsh
+        run: |
+          $raw = dotnet list GalForge.sln package --vulnerable --include-transitive --format json
+          $report = $raw | ConvertFrom-Json
+          $found = @()
+          foreach ($proj in $report.projects) {
+            foreach ($fw in $proj.frameworks) {
+              foreach ($pkg in ($fw.topLevelPackages + $fw.transitivePackages)) {
+                if ($pkg -and $pkg.vulnerabilities -and $pkg.vulnerabilities.Count -gt 0) {
+                  $found += "$($proj.path): $($pkg.id) $($pkg.resolvedVersion)"
+                }
+              }
+            }
+          }
+          if ($found.Count -gt 0) {
+            Write-Error ("Vulnerable packages detected:`n" + ($found -join "`n"))
+            exit 1
+          }
+          Write-Host "Zero vulnerable packages detected."
 
       - name: Publish App (win-x64 self-contained)
         run: dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish-win-x64

@@ -250,6 +250,214 @@ public sealed class ModernEnginesTests
         Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([(byte)'}', (byte)'}', (byte)'b', (byte)'.']));
         // REDUCE ('R')
         Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([0x29, 0x29, (byte)'R', (byte)'.']));
+        // Oversized text INT token (>64 chars)
+        byte[] hugeInt = [(byte)'I', .. Enumerable.Repeat((byte)'9', 80), (byte)'\n', (byte)'.'];
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load(hugeInt));
+        // Oversized LIST exceeding maxContainerItems
+        byte[] bigList = [(byte)'(', (byte)'K', 1, (byte)'K', 2, (byte)'K', 3, (byte)'l', (byte)'.'];
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load(bigList, maxContainerItems: 2));
+    }
+
+    [Fact]
+    public async Task AsarRejectsMissingOffsetAndSymbolicLinks()
+    {
+        byte[] MakeAsar(string json)
+        {
+            byte[] jsonBytes = Encoding.UTF8.GetBytes(json);
+            int padded = (jsonBytes.Length + 3) & ~3;
+            byte[] header = new byte[16 + padded];
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0, 4), 4);
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4, 4), (uint)(8 + padded));
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(8, 4), (uint)(4 + padded));
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(12, 4), (uint)jsonBytes.Length);
+            Buffer.BlockCopy(jsonBytes, 0, header, 16, jsonBytes.Length);
+            return [.. header, .. "payload"u8.ToArray()];
+        }
+
+        var fmt = new AsarArchiveFormat();
+        using (var src = new MemoryBinarySource(MakeAsar("""{"files":{"a.txt":{"size":4,"offset":"not-a-number"}}}""")))
+        {
+            var r = await fmt.OpenAsync("bad.asar", src, OperationContext.Default);
+            Assert.False(r.IsSuccess);
+            Assert.Equal(DiagnosticCode.MalformedData, r.Error!.Code);
+        }
+
+        using (var src = new MemoryBinarySource(MakeAsar("""{"files":{"ln":{"link":"../etc/passwd"}}}""")))
+        {
+            var r = await fmt.OpenAsync("link.asar", src, OperationContext.Default);
+            Assert.False(r.IsSuccess);
+            Assert.Equal(DiagnosticCode.UnsupportedVariant, r.Error!.Code);
+        }
+    }
+
+    [Fact]
+    public async Task GodotPckV2ClearRelFlagStillAppliesFileBaseAndV3Works()
+    {
+        byte[] payload = "data"u8.ToArray();
+        byte[] pathBytes = Encoding.UTF8.GetBytes("a.txt\0\0\0");
+
+        // v2 with flags=0 (PACK_REL_FILEBASE cleared) and nonzero fileBase
+        using var ms2 = new MemoryStream();
+        using (var bw = new BinaryWriter(ms2, Encoding.UTF8, leaveOpen: true))
+        {
+            bw.Write(0x43504447u);
+            bw.Write(2u);
+            bw.Write(4u); bw.Write(3u); bw.Write(0u);
+            bw.Write(0u); // flags = 0
+            long fbPos = ms2.Position;
+            bw.Write(0UL);
+            bw.Write(new byte[64]);
+            bw.Write(1u);
+            bw.Write((uint)pathBytes.Length);
+            bw.Write(pathBytes);
+            bw.Write(0UL); // entry offset relative to file_base
+            bw.Write((ulong)payload.Length);
+            bw.Write(new byte[16]);
+            bw.Write(0u);
+            long fb = ms2.Position;
+            bw.Write(payload);
+            ms2.Position = fbPos;
+            bw.Write((ulong)fb);
+        }
+
+        using (var src = new MemoryBinarySource(ms2.ToArray()))
+        {
+            var opened = await new GodotPckArchiveFormat().OpenAsync("v2.pck", src, OperationContext.Default);
+            Assert.True(opened.IsSuccess, opened.Error?.Message);
+            await using var s = opened.Value;
+            var e = await FirstEntryAsync(s);
+            using var es = (await s.OpenEntrySourceAsync(e.Id, OperationContext.Default)).Value;
+            byte[] got = new byte[payload.Length];
+            es.ReadAt(0, got);
+            Assert.Equal(payload, got);
+        }
+
+        // v3 with explicit directoryOffset
+        using var ms3 = new MemoryStream();
+        using (var bw = new BinaryWriter(ms3, Encoding.UTF8, leaveOpen: true))
+        {
+            bw.Write(0x43504447u);
+            bw.Write(3u);
+            bw.Write(4u); bw.Write(5u); bw.Write(0u);
+            bw.Write(0u);
+            bw.Write(128UL); // fileBaseOffset
+            bw.Write(132UL); // directoryOffset right after 4-byte payload
+            ms3.Write(new byte[128 - ms3.Position]);
+            bw.Write(payload);
+            bw.Write(1u);
+            bw.Write((uint)pathBytes.Length);
+            bw.Write(pathBytes);
+            bw.Write(0UL);
+            bw.Write((ulong)payload.Length);
+            bw.Write(new byte[16]);
+            bw.Write(0u);
+        }
+
+        using (var src3 = new MemoryBinarySource(ms3.ToArray()))
+        {
+            var opened = await new GodotPckArchiveFormat().OpenAsync("v3.pck", src3, OperationContext.Default);
+            Assert.True(opened.IsSuccess, opened.Error?.Message);
+            await using var s = opened.Value;
+            var e = await FirstEntryAsync(s);
+            using var es = (await s.OpenEntrySourceAsync(e.Id, OperationContext.Default)).Value;
+            byte[] got = new byte[payload.Length];
+            es.ReadAt(0, got);
+            Assert.Equal(payload, got);
+        }
+    }
+
+    [Fact]
+    public async Task RenPyRpaMultiSegmentReconstructsInOrder()
+    {
+        byte[] seg1 = "World"u8.ToArray();
+        byte[] seg2 = "!!"u8.ToArray();
+        byte[] hdrPad = Encoding.ASCII.GetBytes($"RPA-2.0 {0:x16}\n");
+        long off1 = hdrPad.Length;
+        long off2 = off1 + seg1.Length;
+
+        // Pickle protocol 2: { "msg.txt": [ (off1, len1, b"Hello "), (off2, len2) ] }
+        using var pk = new MemoryStream();
+        pk.WriteByte(0x80); pk.WriteByte(2);
+        pk.WriteByte((byte)'}');
+        byte[] keyB = Encoding.UTF8.GetBytes("msg.txt");
+        pk.WriteByte(0x8C); pk.WriteByte((byte)keyB.Length); pk.Write(keyB);
+        pk.WriteByte((byte)']');
+        Span<byte> b4 = stackalloc byte[4];
+        pk.WriteByte((byte)'J'); BinaryPrimitives.WriteInt32LittleEndian(b4, (int)off1); pk.Write(b4);
+        pk.WriteByte((byte)'J'); BinaryPrimitives.WriteInt32LittleEndian(b4, seg1.Length); pk.Write(b4);
+        byte[] pre = "Hello "u8.ToArray();
+        pk.WriteByte((byte)'C'); pk.WriteByte((byte)pre.Length); pk.Write(pre);
+        pk.WriteByte(0x87); // TUPLE3
+        pk.WriteByte((byte)'a');
+        pk.WriteByte((byte)'J'); BinaryPrimitives.WriteInt32LittleEndian(b4, (int)off2); pk.Write(b4);
+        pk.WriteByte((byte)'J'); BinaryPrimitives.WriteInt32LittleEndian(b4, seg2.Length); pk.Write(b4);
+        pk.WriteByte(0x86); // TUPLE2
+        pk.WriteByte((byte)'a');
+        pk.WriteByte((byte)'s');
+        pk.WriteByte((byte)'.');
+
+        byte[] z = ZlibCompress(pk.ToArray());
+        long idxOff = off2 + seg2.Length;
+        byte[] hdr = Encoding.ASCII.GetBytes($"RPA-2.0 {idxOff:x16}\n");
+        byte[] archive = [.. hdr, .. seg1, .. seg2, .. z];
+
+        using var src = new MemoryBinarySource(archive);
+        var opened = await new RenPyRpaArchiveFormat().OpenAsync("multi.rpa", src, OperationContext.Default);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var s = opened.Value;
+        var e = await FirstEntryAsync(s);
+        using var es = (await s.OpenEntrySourceAsync(e.Id, OperationContext.Default)).Value;
+        byte[] got = new byte[(int)e.UnpackedSize!.Value];
+        es.ReadAt(0, got);
+        Assert.Equal("Hello World!!"u8.ToArray(), got);
+    }
+
+    [Fact]
+    public async Task UnityAssetsProbesExtensionlessCabAndValidatesStreamCompanion()
+    {
+        // Extensionless Unity v22 header (48+ bytes)
+        byte[] cab = new byte[64];
+        BinaryPrimitives.WriteUInt32BigEndian(cab.AsSpan(0, 4), 16); // metadataSize
+        BinaryPrimitives.WriteUInt32BigEndian(cab.AsSpan(8, 4), 22); // format v22
+        BinaryPrimitives.WriteUInt64BigEndian(cab.AsSpan(24, 8), 64); // fileSize64
+        BinaryPrimitives.WriteUInt64BigEndian(cab.AsSpan(32, 8), 48); // dataOffset64
+        using (var src = new MemoryBinarySource(cab))
+        {
+            var probe = new UnityAssetsArchiveFormat().Probe("CAB-abcdef012345", src, ResourceLimits.Default);
+            Assert.True(probe.IsMatch);
+        }
+
+        // Stream companion path normalization
+        Assert.Equal("sharedassets0.assets.resS", UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath("archive:/CAB-123/sharedassets0.assets.resS"));
+        Assert.Null(UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath("../secret.bin"));
+        Assert.Null(UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath(@"C:\Windows\win.ini"));
+        Assert.Null(UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath(@"\\server\share\x.resS"));
+
+        // ReadTexturePictureDataAsync reads strictly from ICompanionResolver
+        var tex = new AssetsTools.NET.Texture.TextureFile
+        {
+            m_StreamData = new AssetsTools.NET.Texture.TextureFile.StreamingInfo
+            {
+                path = "archive:/CAB-123/tex.resS",
+                offset = 2,
+                size = 4
+            }
+        };
+        var ctx = new OperationContext { CompanionResolver = new MemoryCompanionResolver("tex.resS", [9, 9, 10, 20, 30, 40, 9]) };
+        var res = await UnityAssetsArchiveFormat.ReadTexturePictureDataAsync(tex, ctx);
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        Assert.Equal([10, 20, 30, 40], res.Value);
+    }
+
+    private sealed class MemoryCompanionResolver(string expectedName, byte[] data) : ICompanionResolver
+    {
+        public ValueTask<Result<IBinarySource>> TryOpenCompanionAsync(string referencePath, OperationContext context)
+            => ValueTask.FromResult(string.Equals(referencePath, expectedName, StringComparison.OrdinalIgnoreCase)
+                ? Result<IBinarySource>.Ok(new MemoryBinarySource(data))
+                : Result<IBinarySource>.Fail(DiagnosticCode.MissingCompanion, referencePath));
+
+        public ValueTask<IReadOnlyList<string>> ListSiblingsAsync(string directoryOrEmpty, CancellationToken cancellationToken = default)
+            => ValueTask.FromResult<IReadOnlyList<string>>([expectedName]);
     }
 
     private static async Task<ArchiveEntry> FirstEntryAsync(IArchiveSession session)

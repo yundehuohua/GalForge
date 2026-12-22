@@ -126,6 +126,117 @@ public sealed class FoundationSpineTests
         }
     }
 
+    [Fact]
+    public async Task ExtractionOrchestratorRejectsDuplicateDecodedDestinations()
+    {
+        using var sp = GalForgeServices.BuildServiceProvider();
+        var registry = sp.GetRequiredService<FormatRegistry>();
+        registry.AddArchiveFormat(new DuplicateImageArchiveFormat());
+        registry.AddImageDecoder(new TinyRawImageDecoder());
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"galforge-dup-{Guid.NewGuid():N}");
+        string outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string arcPath = Path.Combine(tempDir, "dup.dpar");
+            await File.WriteAllBytesAsync(arcPath, "DPAR"u8.ToArray());
+
+            await using var vfs = (await VirtualFileSystem.OpenPathAsync(arcPath, registry, OperationContext.Default)).Value;
+            var children = (await vfs.ListChildrenAsync(vfs.Root.Id, OperationContext.Default)).Value;
+            Assert.Equal(2, children.Count);
+
+            var orchestrator = sp.GetRequiredService<ExtractionOrchestrator>();
+            var summary = await orchestrator.ExtractNodesAsync(vfs, children, outDir, new ExtractionOptions(DecodeImagesToPng: true), OperationContext.Default);
+            Assert.Equal(1, summary.Succeeded);
+            Assert.Equal(1, summary.Failed);
+            Assert.Contains(summary.Diagnostics, d => d.Code == DiagnosticCode.CollisionDetected);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task SchemeCatalogFailedReloadPreservesPriorSnapshot()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"galforge-cat2-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string builtIn = Path.Combine(tempDir, "builtin.json");
+            string valid = """{"schemaVersion":1,"updatedAt":"2026-12-23","schemes":[{"schemeId":"s1","engineFamily":"T","formatId":"f1","displayName":"D","defaultStatus":"supported","extensions":[".x"],"parameters":[]}]}""";
+            await File.WriteAllTextAsync(builtIn, valid);
+
+            var catalog = new JsonSchemeCatalog(builtIn, Path.Combine(tempDir, "user.json"));
+            await catalog.ReloadAsync();
+            Assert.Single(catalog.BuiltIn.Schemes);
+
+            await File.WriteAllTextAsync(builtIn, "{bad json");
+            await Assert.ThrowsAnyAsync<Exception>(async () => await catalog.ReloadAsync());
+            Assert.Single(catalog.BuiltIn.Schemes);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task ExternalToolRunnerDisablesByDefault()
+    {
+        var runner = new GalForge.Infrastructure.Tools.ExternalToolRunner();
+        var cfg = new ExternalToolConfig("vgm", "vgmstream", Enabled: false, "C:\\missing.exe", "-o {output_file} {input}");
+        var res = await runner.RunAsync(cfg, "C:\\missing.wav", Path.GetTempPath(), OperationContext.Default);
+        Assert.False(res.IsSuccess);
+        Assert.Equal(DiagnosticCode.ExternalToolDisabled, res.Error!.Code);
+    }
+
+    private sealed class DuplicateImageArchiveFormat : IArchiveFormat
+    {
+        public string FormatId => "test.dpar";
+        public string DisplayName => "Dup Archive";
+        public string EngineFamily => "Test";
+        public IReadOnlyList<string> KnownExtensions => [".dpar"];
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
+            => source.Length >= 4 && source.ReadBytesAt(0, 4).SequenceEqual("DPAR"u8.ToArray())
+                ? new FormatProbeResult(FormatId, 0.99, ["DPAR"])
+                : FormatProbeResult.NoMatch(FormatId);
+
+        public ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
+            => ValueTask.FromResult(Result<IArchiveSession>.Ok(new Session(virtualName, source)));
+
+        private sealed class Session(string name, IBinarySource src) : IArchiveSession
+        {
+            private static readonly byte[] Img =
+            [
+                (byte)'G', (byte)'F', (byte)'I', (byte)'M',
+                1, 0, 1, 0, 10, 20, 30, 255
+            ];
+            public string FormatId => "test.dpar";
+            public string EngineFamily => "Test";
+            public string SourceName => name;
+            public IReadOnlyDictionary<string, string> Metadata { get; } = new Dictionary<string, string>();
+
+            public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
+            {
+                await Task.CompletedTask;
+                yield return new ArchiveEntry(new ArchiveEntryId(1), "a.gfi", "a.gfi", Img.Length, Img.Length, ArchiveEntryCapabilities.Extract);
+                yield return new ArchiveEntry(new ArchiveEntryId(2), "a.tlg", "a.tlg", Img.Length, Img.Length, ArchiveEntryCapabilities.Extract);
+            }
+
+            public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
+                => ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(Img)));
+
+            public ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
+                => ValueTask.FromResult(Result<Stream>.Ok(new MemoryStream(Img, writable: false)));
+
+            public ValueTask DisposeAsync() => src.DisposeAsync();
+        }
+    }
+
     private sealed class TinySyntheticArchiveFormat : IArchiveFormat
     {
         public string FormatId => "test.gfar";

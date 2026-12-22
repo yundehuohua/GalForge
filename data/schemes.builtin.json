@@ -192,7 +192,7 @@
       "defaultStatus": "supported",
       "extensions": [ ".pck" ],
       "parameters": [],
-      "notes": "Supports standard GDPC containers and embedded PNG/WebP texture extraction.",
+      "notes": "Supports standard GDPC v1/v2/v3 containers. Encrypted directories and entries are reported as ProtectedResource.",
       "provenance": "GalForge clean-room MIT specification"
     }
   ]

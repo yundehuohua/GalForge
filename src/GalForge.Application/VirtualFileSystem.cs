@@ -4,6 +4,7 @@ using GalForge.Core.IO;
 using GalForge.Core.Operations;
 using GalForge.Core.Vfs;
 using GalForge.Infrastructure.IO;
+using GalForge.Infrastructure.Security;
 using GalForge.Infrastructure.Vfs;
 
 namespace GalForge.Application;
@@ -15,6 +16,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     private readonly ConcurrentDictionary<string, NodeRecord> _nodes = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IArchiveSession> _sessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<VfsNodeId>> _childrenCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _nodeLocks = new(StringComparer.Ordinal);
     private long _nextId;
 
     public string RootLabel { get; }
@@ -43,6 +45,14 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         }
 
         string fullPath = Path.GetFullPath(path);
+        if (SafePathValidator.IsReparsePoint(fullPath))
+        {
+            return ValueTask.FromResult(Result<VirtualFileSystem>.Fail(
+                DiagnosticCode.PathValidationFailed,
+                $"Selected root path is a reparse point or symlink: {fullPath}",
+                fullPath));
+        }
+
         if (Directory.Exists(fullPath))
         {
             var id = new VfsNodeId("root");
@@ -106,131 +116,160 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
 
         if (_childrenCache.TryGetValue(nodeId.Value, out var cachedIds))
         {
-            var cached = cachedIds.Select(id => _nodes[id.Value].Node).ToArray();
-            return Result<IReadOnlyList<VfsNode>>.Ok(cached);
+            return Result<IReadOnlyList<VfsNode>>.Ok(cachedIds.Select(id => _nodes[id.Value].Node).ToArray());
         }
 
-        if (rec.Node.Kind == VfsNodeKind.Directory && rec.HostPath is not null)
+        var gate = _nodeLocks.GetOrAdd(nodeId.Value, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+        try
         {
-            var children = new List<VfsNode>();
-            var childIds = new List<VfsNodeId>();
-
-            foreach (var dir in Directory.EnumerateDirectories(rec.HostPath).OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+            if (_childrenCache.TryGetValue(nodeId.Value, out cachedIds))
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                string name = Path.GetFileName(dir);
-                var childId = NewNodeId();
-                string rel = CombineDisplay(rec.Node.DisplayPath, name);
-                var childNode = new VfsNode(childId, nodeId, name, rel, VfsNodeKind.Directory, null, ArchiveEntryCapabilities.Directory);
-                _nodes[childId.Value] = new NodeRecord(childNode, dir, rec.HostRoot, null, null, rec.Depth);
-                children.Add(childNode);
-                childIds.Add(childId);
+                return Result<IReadOnlyList<VfsNode>>.Ok(cachedIds.Select(id => _nodes[id.Value].Node).ToArray());
             }
 
-            foreach (var file in Directory.EnumerateFiles(rec.HostPath).OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+            if (rec.Node.Kind == VfsNodeKind.Directory && rec.HostPath is not null)
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                var fi = new FileInfo(file);
-                var childId = NewNodeId();
-                string rel = CombineDisplay(rec.Node.DisplayPath, fi.Name);
-                var caps = ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess;
-                var kind = VfsNodeKind.File;
-                string? formatId = null;
-                string? family = null;
-
-                try
+                if (!ValidateHostNodePath(rec.HostRoot, rec.HostPath, out var pathErr))
                 {
-                    using var src = new FileBinarySource(file);
-                    var arch = _registry.MatchArchive(fi.Name, src, context.Limits);
-                    if (arch is not null)
-                    {
-                        kind = VfsNodeKind.Archive;
-                        caps |= ArchiveEntryCapabilities.NestedArchive;
-                        if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
-                        formatId = arch.Value.Format.FormatId;
-                        family = arch.Value.Format.EngineFamily;
-                    }
-                    else
-                    {
-                        caps |= ClassifyMediaCapabilities(_registry, fi.Name, src, context.Limits);
-                    }
-                }
-                catch
-                {
-                    // Skip unreadable files during directory listing; surface later on open.
+                    return Result<IReadOnlyList<VfsNode>>.Fail(pathErr!);
                 }
 
-                var childNode = new VfsNode(childId, nodeId, fi.Name, rel, kind, fi.Length, caps, formatId, family);
-                _nodes[childId.Value] = new NodeRecord(childNode, file, rec.HostRoot, null, null, rec.Depth);
-                children.Add(childNode);
-                childIds.Add(childId);
+                var enumOpts = new EnumerationOptions
+                {
+                    RecurseSubdirectories = false,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
+
+                var children = new List<VfsNode>();
+                var childIds = new List<VfsNodeId>();
+
+                foreach (var dir in Directory.EnumerateDirectories(rec.HostPath, "*", enumOpts).OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    if (SafePathValidator.IsReparsePoint(dir)) continue;
+
+                    string name = Path.GetFileName(dir);
+                    var childId = NewNodeId();
+                    string rel = CombineDisplay(rec.Node.DisplayPath, name);
+                    var childNode = new VfsNode(childId, nodeId, name, rel, VfsNodeKind.Directory, null, ArchiveEntryCapabilities.Directory);
+                    _nodes[childId.Value] = new NodeRecord(childNode, dir, rec.HostRoot, null, null, rec.Depth);
+                    children.Add(childNode);
+                    childIds.Add(childId);
+                }
+
+                foreach (var file in Directory.EnumerateFiles(rec.HostPath, "*", enumOpts).OrderBy(static p => p, StringComparer.OrdinalIgnoreCase))
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    if (SafePathValidator.IsReparsePoint(file)) continue;
+
+                    var fi = new FileInfo(file);
+                    var childId = NewNodeId();
+                    string rel = CombineDisplay(rec.Node.DisplayPath, fi.Name);
+                    var caps = ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess;
+                    var kind = VfsNodeKind.File;
+                    string? formatId = null;
+                    string? family = null;
+
+                    try
+                    {
+                        using var src = new FileBinarySource(file);
+                        var arch = _registry.MatchArchive(fi.Name, src, context.Limits);
+                        if (arch is not null)
+                        {
+                            kind = VfsNodeKind.Archive;
+                            caps |= ArchiveEntryCapabilities.NestedArchive;
+                            if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
+                            formatId = arch.Value.Format.FormatId;
+                            family = arch.Value.Format.EngineFamily;
+                        }
+                        else
+                        {
+                            caps |= ClassifyMediaCapabilities(_registry, fi.Name, src, context.Limits);
+                        }
+                    }
+                    catch
+                    {
+                        // Surface unreadable files later when opened.
+                    }
+
+                    var childNode = new VfsNode(childId, nodeId, fi.Name, rel, kind, fi.Length, caps, formatId, family);
+                    _nodes[childId.Value] = new NodeRecord(childNode, file, rec.HostRoot, null, null, rec.Depth);
+                    children.Add(childNode);
+                    childIds.Add(childId);
+                }
+
+                _childrenCache[nodeId.Value] = childIds;
+                return Result<IReadOnlyList<VfsNode>>.Ok(children);
             }
 
-            _childrenCache[nodeId.Value] = childIds;
-            return Result<IReadOnlyList<VfsNode>>.Ok(children);
-        }
-
-        if (rec.Node.Kind == VfsNodeKind.Archive || (rec.Node.Capabilities & ArchiveEntryCapabilities.NestedArchive) != 0)
-        {
-            if (rec.Depth >= context.Limits.MaxNestingDepth)
+            if (rec.Node.Kind == VfsNodeKind.Archive || (rec.Node.Capabilities & ArchiveEntryCapabilities.NestedArchive) != 0)
             {
-                return Result<IReadOnlyList<VfsNode>>.Fail(
-                    DiagnosticCode.ResourceLimitExceeded,
-                    $"Archive nesting depth exceeds limit ({context.Limits.MaxNestingDepth}).",
-                    rec.Node.DisplayPath);
-            }
-
-            var sessionResult = await EnsureArchiveSessionAsync(nodeId, rec, context).ConfigureAwait(false);
-            if (!sessionResult.IsSuccess)
-            {
-                return sessionResult.MapFailure<IReadOnlyList<VfsNode>>();
-            }
-
-            var (sessionKey, session) = sessionResult.Value;
-            var children = new List<VfsNode>();
-            var childIds = new List<VfsNodeId>();
-            int count = 0;
-
-            await foreach (var entry in session.EnumerateEntriesAsync(context).ConfigureAwait(false))
-            {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                count++;
-                if (count > context.Limits.MaxEntryCount)
+                if (rec.Depth >= context.Limits.MaxNestingDepth)
                 {
                     return Result<IReadOnlyList<VfsNode>>.Fail(
                         DiagnosticCode.ResourceLimitExceeded,
-                        $"Archive entry count exceeds limit ({context.Limits.MaxEntryCount}).",
+                        $"Archive nesting depth exceeds limit ({context.Limits.MaxNestingDepth}).",
                         rec.Node.DisplayPath);
                 }
 
-                var childId = NewNodeId();
-                var caps = entry.Capabilities | ClassifyByExtension(entry.NormalizedPath);
-                var kind = (caps & ArchiveEntryCapabilities.NestedArchive) != 0
-                    ? VfsNodeKind.Archive
-                    : VfsNodeKind.ArchiveEntry;
+                var sessionResult = await EnsureArchiveSessionLockedAsync(nodeId, rec, context).ConfigureAwait(false);
+                if (!sessionResult.IsSuccess)
+                {
+                    return sessionResult.MapFailure<IReadOnlyList<VfsNode>>();
+                }
 
-                var childNode = new VfsNode(
-                    childId,
-                    nodeId,
-                    Path.GetFileName(entry.NormalizedPath.Replace('\\', '/')),
-                    entry.NormalizedPath,
-                    kind,
-                    entry.UnpackedSize ?? entry.PackedSize,
-                    caps,
-                    session.FormatId,
-                    session.EngineFamily,
-                    entry.Metadata);
+                var (sessionKey, session) = sessionResult.Value;
+                var children = new List<VfsNode>();
+                var childIds = new List<VfsNodeId>();
+                int count = 0;
 
-                _nodes[childId.Value] = new NodeRecord(childNode, null, rec.HostRoot, sessionKey, entry, rec.Depth + 1);
-                children.Add(childNode);
-                childIds.Add(childId);
+                await foreach (var entry in session.EnumerateEntriesAsync(context).ConfigureAwait(false))
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    count++;
+                    if (count > context.Limits.MaxEntryCount)
+                    {
+                        return Result<IReadOnlyList<VfsNode>>.Fail(
+                            DiagnosticCode.ResourceLimitExceeded,
+                            $"Archive entry count exceeds limit ({context.Limits.MaxEntryCount}).",
+                            rec.Node.DisplayPath);
+                    }
+
+                    var childId = NewNodeId();
+                    var caps = entry.Capabilities | ClassifyByExtension(entry.NormalizedPath);
+                    var kind = (caps & ArchiveEntryCapabilities.NestedArchive) != 0
+                        ? VfsNodeKind.Archive
+                        : VfsNodeKind.ArchiveEntry;
+
+                    var childNode = new VfsNode(
+                        childId,
+                        nodeId,
+                        Path.GetFileName(entry.NormalizedPath.Replace('\\', '/')),
+                        entry.NormalizedPath,
+                        kind,
+                        entry.UnpackedSize ?? entry.PackedSize,
+                        caps,
+                        session.FormatId,
+                        session.EngineFamily,
+                        entry.Metadata);
+
+                    _nodes[childId.Value] = new NodeRecord(childNode, null, rec.HostRoot, sessionKey, entry, rec.Depth + 1);
+                    children.Add(childNode);
+                    childIds.Add(childId);
+                }
+
+                _childrenCache[nodeId.Value] = childIds;
+                return Result<IReadOnlyList<VfsNode>>.Ok(children);
             }
 
-            _childrenCache[nodeId.Value] = childIds;
-            return Result<IReadOnlyList<VfsNode>>.Ok(children);
+            return Result<IReadOnlyList<VfsNode>>.Ok(Array.Empty<VfsNode>());
         }
-
-        return Result<IReadOnlyList<VfsNode>>.Ok(Array.Empty<VfsNode>());
+        finally
+        {
+            gate.Release();
+        }
     }
 
     public async ValueTask<Result<IBinarySource>> OpenSourceAsync(VfsNodeId nodeId, OperationContext context)
@@ -241,8 +280,18 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             return Result<IBinarySource>.Fail(DiagnosticCode.IoError, $"VFS node not found: {nodeId}");
         }
 
-        if (rec.HostPath is not null && File.Exists(rec.HostPath))
+        if (rec.HostPath is not null)
         {
+            if (!ValidateHostNodePath(rec.HostRoot, rec.HostPath, out var pathErr))
+            {
+                return Result<IBinarySource>.Fail(pathErr!);
+            }
+
+            if (!File.Exists(rec.HostPath))
+            {
+                return Result<IBinarySource>.Fail(DiagnosticCode.IoError, $"Host file no longer exists: {rec.Node.DisplayPath}", rec.HostPath);
+            }
+
             try
             {
                 return Result<IBinarySource>.Ok(new FileBinarySource(rec.HostPath));
@@ -293,9 +342,14 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         }
 
         _sessions.Clear();
+        foreach (var (_, gate) in _nodeLocks)
+        {
+            gate.Dispose();
+        }
+        _nodeLocks.Clear();
     }
 
-    private async ValueTask<Result<(string SessionKey, IArchiveSession Session)>> EnsureArchiveSessionAsync(
+    private async ValueTask<Result<(string SessionKey, IArchiveSession Session)>> EnsureArchiveSessionLockedAsync(
         VfsNodeId nodeId,
         NodeRecord rec,
         OperationContext context)
@@ -311,28 +365,71 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             return sourceResult.MapFailure<(string, IArchiveSession)>();
         }
 
-        var source = sourceResult.Value;
-        var match = _registry.MatchArchive(rec.Node.Name, source, context.Limits);
-        if (match is null)
+        IBinarySource? sourceToDispose = sourceResult.Value;
+        try
         {
-            await source.DisposeAsync().ConfigureAwait(false);
-            return Result<(string, IArchiveSession)>.Fail(
-                DiagnosticCode.UnsupportedFormat,
-                $"No registered archive format matched '{rec.Node.Name}'.",
-                rec.Node.DisplayPath);
+            var match = _registry.MatchArchive(rec.Node.Name, sourceToDispose, context.Limits);
+            if (match is null)
+            {
+                return Result<(string, IArchiveSession)>.Fail(
+                    DiagnosticCode.UnsupportedFormat,
+                    $"No registered archive format matched '{rec.Node.Name}'.",
+                    rec.Node.DisplayPath);
+            }
+
+            var openCtx = context.WithCompanionResolver(CreateCompanionResolver(nodeId));
+            var opened = await match.Value.Format.OpenAsync(rec.Node.Name, sourceToDispose, openCtx).ConfigureAwait(false);
+            if (!opened.IsSuccess)
+            {
+                return opened.MapFailure<(string, IArchiveSession)>();
+            }
+
+            // Ownership transferred to the opened session.
+            var session = opened.Value;
+            sourceToDispose = null;
+            _sessions[nodeId.Value] = session;
+            return Result<(string, IArchiveSession)>.Ok((nodeId.Value, session));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return Result<(string, IArchiveSession)>.Fail(DiagnosticCode.MalformedData, ex.Message, rec.Node.DisplayPath);
+        }
+        finally
+        {
+            if (sourceToDispose is not null)
+            {
+                await sourceToDispose.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static bool ValidateHostNodePath(string hostRoot, string hostPath, out DiagnosticMessage? error)
+    {
+        if (string.Equals(Path.GetFullPath(hostRoot), Path.GetFullPath(hostPath), StringComparison.OrdinalIgnoreCase))
+        {
+            if (SafePathValidator.IsReparsePoint(hostRoot))
+            {
+                error = DiagnosticMessage.Error(DiagnosticCode.PathValidationFailed, $"Host root is a reparse point: {hostRoot}", hostRoot);
+                return false;
+            }
+            error = null;
+            return true;
         }
 
-        var openCtx = context.WithCompanionResolver(CreateCompanionResolver(nodeId));
-        var opened = await match.Value.Format.OpenAsync(rec.Node.Name, source, openCtx).ConfigureAwait(false);
-        if (!opened.IsSuccess)
+        string rel = Path.GetRelativePath(hostRoot, hostPath);
+        var check = SafePathValidator.ResolveSafeFullPath(hostRoot, rel);
+        if (!check.IsSuccess)
         {
-            await source.DisposeAsync().ConfigureAwait(false);
-            return opened.MapFailure<(string, IArchiveSession)>();
+            error = check.Error;
+            return false;
         }
 
-        // Session owns the opened binary source or keeps its own reference.
-        _sessions[nodeId.Value] = opened.Value;
-        return Result<(string, IArchiveSession)>.Ok((nodeId.Value, opened.Value));
+        error = null;
+        return true;
     }
 
     private VfsNodeId NewNodeId() => new($"n{Interlocked.Increment(ref _nextId)}");
@@ -397,13 +494,25 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         HostCompanionResolver fallback) : ICompanionResolver
     {
         private List<ArchiveEntry>? _cachedEntries;
+        private readonly SemaphoreSlim _cacheLock = new(1, 1);
 
         public async ValueTask<Result<IBinarySource>> TryOpenCompanionAsync(string referencePath, OperationContext context)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(referencePath))
+            {
+                return Result<IBinarySource>.Fail(DiagnosticCode.MissingCompanion, "Companion reference path is empty.");
+            }
+
+            var norm = SafePathValidator.NormalizeRelativePath(referencePath);
+            if (!norm.IsSuccess)
+            {
+                return norm.MapFailure<IBinarySource>();
+            }
+
             await EnsureEntriesAsync(context).ConfigureAwait(false);
 
-            string targetName = referencePath.Replace('\\', '/').TrimStart('/');
+            string targetName = norm.Value;
             string relativeCandidate = string.IsNullOrEmpty(entryDir) ? targetName : $"{entryDir}/{targetName}";
 
             var match = _cachedEntries!.FirstOrDefault(e =>
@@ -418,7 +527,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 return await session.OpenEntrySourceAsync(match.Id, context).ConfigureAwait(false);
             }
 
-            return await fallback.TryOpenCompanionAsync(referencePath, context).ConfigureAwait(false);
+            return await fallback.TryOpenCompanionAsync(targetName, context).ConfigureAwait(false);
         }
 
         public async ValueTask<IReadOnlyList<string>> ListSiblingsAsync(string directoryOrEmpty, CancellationToken cancellationToken = default)
@@ -440,14 +549,22 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         private async ValueTask EnsureEntriesAsync(OperationContext context)
         {
             if (_cachedEntries is not null) return;
-            var list = new List<ArchiveEntry>();
-            await foreach (var entry in session.EnumerateEntriesAsync(context).ConfigureAwait(false))
+            await _cacheLock.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+            try
             {
-                list.Add(entry);
-                if (list.Count >= context.Limits.MaxEntryCount) break;
+                if (_cachedEntries is not null) return;
+                var list = new List<ArchiveEntry>();
+                await foreach (var entry in session.EnumerateEntriesAsync(context).ConfigureAwait(false))
+                {
+                    list.Add(entry);
+                    if (list.Count >= context.Limits.MaxEntryCount) break;
+                }
+                _cachedEntries = list;
             }
-
-            _cachedEntries = list;
+            finally
+            {
+                _cacheLock.Release();
+            }
         }
     }
 }

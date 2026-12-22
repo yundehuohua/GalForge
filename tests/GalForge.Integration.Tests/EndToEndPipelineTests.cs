@@ -193,6 +193,28 @@ public sealed class EndToEndPipelineTests
             var (rcBatch, outBatch, errBatch) = await RunCliAsync(cliDll, "compose", spriteDir, "--output", batchDir, "--batch", "--json");
             Assert.True(rcBatch == 0, $"{errBatch}\n{outBatch}");
             Assert.True(Directory.GetFiles(batchDir, "*.png").Length >= 2);
+
+            // Regression: host directory traversal deeper than 2 levels must succeed without truncation.
+            string deepDir = Path.Combine(gameDir, "a", "b", "c");
+            Directory.CreateDirectory(deepDir);
+            await File.WriteAllBytesAsync(Path.Combine(deepDir, "deep.txt"), "hello"u8.ToArray());
+            string deepOut = Path.Combine(tempDir, "deep_out");
+            var (rcDeep, _, errDeep) = await RunCliAsync(cliDll, "extract", gameDir, "--output", deepOut, "--json");
+            Assert.True(rcDeep == 0, errDeep);
+            Assert.True(File.Exists(Path.Combine(deepOut, "a", "b", "c", "deep.txt")));
+
+            // Regression: corrupt nested archive inside game folder must yield non-zero exit code.
+            await File.WriteAllBytesAsync(Path.Combine(gameDir, "bad.rpa"), "RPA-3.0 zzzzzzzz badkey00\n012345"u8.ToArray());
+            var (rcBad, outBad, _) = await RunCliAsync(cliDll, "extract", gameDir, "--output", Path.Combine(tempDir, "bad_out"), "--json");
+            Assert.NotEqual(0, rcBad);
+            Assert.Contains("MalformedData", outBad, StringComparison.OrdinalIgnoreCase);
+
+            // Regression: CLI compose rejects traversal SourceRef in project JSON.
+            string badProj = Path.Combine(tempDir, "bad.galproj.json");
+            await File.WriteAllTextAsync(badProj, """{"schemaVersion":1,"id":"p","name":"p","canvasWidth":4,"canvasHeight":4,"groups":[],"layers":[{"layerId":"l1","displayName":"l1","sourceRef":"../escape.png"}]}""");
+            var (rcTrav, outTrav, _) = await RunCliAsync(cliDll, "compose", badProj, "--output", Path.Combine(tempDir, "trav.png"), "--json");
+            Assert.NotEqual(0, rcTrav);
+            Assert.Contains("pathValidationFailed", outTrav, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {

@@ -52,4 +52,15 @@ public sealed class SafePathValidatorTests
         var res = SafePathValidator.ResolveSafeFullPath(root, @"..\..\escape.txt");
         Assert.False(res.IsSuccess);
     }
+
+    [Fact]
+    public void HandlesDriveRootAndRejectsDeviceNamespaceRoot()
+    {
+        var ok = SafePathValidator.ResolveSafeFullPath(@"C:\", "sub/file.png");
+        Assert.True(ok.IsSuccess);
+        Assert.Equal(@"C:\sub\file.png", ok.Value);
+
+        var dev = SafePathValidator.ResolveSafeFullPath(@"\\?\C:\temp", "file.png");
+        Assert.False(dev.IsSuccess);
+    }
 }

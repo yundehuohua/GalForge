@@ -8,7 +8,8 @@ namespace GalForge.Engines.Modern;
 
 /// <summary>
 /// Read-only archive parser for Electron / TyranoScript Chromium ASAR archives.
-/// Uses lazy IBinarySource slices for zero-copy entry access.
+/// Validates required size/offset fields strictly, rejects symbolic links, uses overflow-safe subtraction,
+/// and disposes intermediate entry leases on stream creation.
 /// </summary>
 public sealed class AsarArchiveFormat : IArchiveFormat
 {
@@ -30,16 +31,12 @@ public sealed class AsarArchiveFormat : IArchiveFormat
         uint jsonLength = BinaryPrimitives.ReadUInt32LittleEndian(hdr[12..16]);
 
         if (picklePayloadSize != 4 || jsonLength == 0 || jsonLength > limits.MaxIndexBytes)
-        {
             return FormatProbeResult.NoMatch(FormatId);
-        }
 
         if (headerSize < 8 || headerObjectSize < 4) return FormatProbeResult.NoMatch(FormatId);
-        long baseOffset = checked(8L + headerSize);
-        if (baseOffset > source.Length || checked(16L + jsonLength) > baseOffset)
-        {
+        long baseOffset = 8L + headerSize;
+        if (baseOffset > source.Length || 16L + jsonLength > baseOffset)
             return FormatProbeResult.NoMatch(FormatId);
-        }
 
         byte first = source.ReadUInt8(16);
         if (first != (byte)'{') return FormatProbeResult.NoMatch(FormatId);
@@ -54,63 +51,49 @@ public sealed class AsarArchiveFormat : IArchiveFormat
         OperationContext context)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
-        if (source.Length < 16)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR archive is truncated.", virtualName);
-        }
-
-        uint pickleSize = source.ReadUInt32LE(0);
-        uint headerSize = source.ReadUInt32LE(4);
-        uint jsonLength = source.ReadUInt32LE(12);
-        if (pickleSize != 4 || jsonLength == 0 || jsonLength > context.Limits.MaxIndexBytes)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid ASAR header sizes.", virtualName);
-        }
-
-        long baseOffset;
-        long jsonEnd;
         try
         {
-            baseOffset = checked(8L + headerSize);
-            jsonEnd = checked(16L + jsonLength);
-        }
-        catch (OverflowException)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR header offset overflow.", virtualName);
-        }
+            if (source.Length < 16)
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR archive is truncated.", virtualName);
 
-        if (jsonEnd > baseOffset || baseOffset > source.Length)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR header exceeds archive length.", virtualName);
-        }
+            uint pickleSize = source.ReadUInt32LE(0);
+            uint headerSize = source.ReadUInt32LE(4);
+            uint jsonLength = source.ReadUInt32LE(12);
+            if (pickleSize != 4 || headerSize < 8 || jsonLength == 0 || jsonLength > context.Limits.MaxIndexBytes)
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid ASAR header sizes.", virtualName);
 
-        byte[] jsonBytes = new byte[jsonLength];
-        await source.ReadExactlyAtAsync(16, jsonBytes, context.CancellationToken).ConfigureAwait(false);
+            long baseOffset = 8L + headerSize;
+            long jsonEnd = 16L + jsonLength;
+            if (jsonEnd > baseOffset || baseOffset > source.Length)
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR header exceeds archive length.", virtualName);
 
-        var entries = new List<AsarEntry>();
-        try
-        {
-            using var doc = JsonDocument.Parse(jsonBytes);
-            if (!doc.RootElement.TryGetProperty("files", out var filesObj) || filesObj.ValueKind != JsonValueKind.Object)
+            byte[] jsonBytes = new byte[jsonLength];
+            await source.ReadExactlyAtAsync(16, jsonBytes, context.CancellationToken).ConfigureAwait(false);
+
+            var entries = new List<AsarEntry>();
+            using (var doc = JsonDocument.Parse(jsonBytes))
             {
-                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR header missing root 'files' object.", virtualName);
+                if (!doc.RootElement.TryGetProperty("files", out var filesObj) || filesObj.ValueKind != JsonValueKind.Object)
+                    return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "ASAR header missing root 'files' object.", virtualName);
+
+                var walkErr = WalkDirectory(filesObj, "", baseOffset, source.Length, context.Limits.MaxEntryCount, entries);
+                if (walkErr is not null)
+                    return Result<IArchiveSession>.Fail(walkErr);
             }
 
-            WalkDirectory(filesObj, "", baseOffset, source.Length, context.Limits.MaxEntryCount, entries);
+            return Result<IArchiveSession>.Ok(new AsarSession(virtualName, source, entries));
         }
-        catch (JsonException ex)
+        catch (OperationCanceledException)
         {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"Invalid ASAR JSON index: {ex.Message}", virtualName);
+            throw;
         }
-        catch (InvalidOperationException ex)
+        catch (Exception ex) when (ex is JsonException or OverflowException or FormatException or EndOfStreamException or InvalidDataException)
         {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, ex.Message, virtualName);
+            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"Invalid ASAR archive '{virtualName}': {ex.Message}", virtualName);
         }
-
-        return Result<IArchiveSession>.Ok(new AsarSession(virtualName, source, entries));
     }
 
-    private static void WalkDirectory(
+    private static DiagnosticMessage? WalkDirectory(
         JsonElement dirFiles,
         string prefix,
         long baseOffset,
@@ -118,47 +101,68 @@ public sealed class AsarArchiveFormat : IArchiveFormat
         int maxEntries,
         List<AsarEntry> output)
     {
+        long payloadSpace = totalLength - baseOffset;
         foreach (var prop in dirFiles.EnumerateObject())
         {
             string relPath = string.IsNullOrEmpty(prefix) ? prop.Name : $"{prefix}/{prop.Name}";
             var val = prop.Value;
-            if (val.ValueKind != JsonValueKind.Object) continue;
+            if (val.ValueKind != JsonValueKind.Object)
+                return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' is not an object.", relPath);
+
+            if (val.TryGetProperty("link", out _))
+            {
+                return DiagnosticMessage.Error(DiagnosticCode.UnsupportedVariant, $"ASAR symbolic link entry '{relPath}' is not supported.", relPath);
+            }
 
             if (val.TryGetProperty("files", out var subFiles) && subFiles.ValueKind == JsonValueKind.Object)
             {
-                WalkDirectory(subFiles, relPath, baseOffset, totalLength, maxEntries, output);
+                var err = WalkDirectory(subFiles, relPath, baseOffset, totalLength, maxEntries, output);
+                if (err is not null) return err;
                 continue;
             }
 
             if (output.Count >= maxEntries)
             {
-                throw new InvalidOperationException($"ASAR entry count exceeds limit ({maxEntries}).");
+                return DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"ASAR entry count exceeds limit ({maxEntries}).", relPath);
+            }
+
+            if (!val.TryGetProperty("size", out var sz) || !sz.TryGetInt64(out long size) || size < 0)
+            {
+                return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' is missing a valid non-negative 'size'.", relPath);
             }
 
             bool unpacked = val.TryGetProperty("unpacked", out var up) && up.ValueKind == JsonValueKind.True;
-            long size = val.TryGetProperty("size", out var sz) && sz.TryGetInt64(out var sVal) ? sVal : 0;
             long offset = 0;
 
-            if (!unpacked && val.TryGetProperty("offset", out var offProp))
+            if (!unpacked)
             {
-                if (offProp.ValueKind == JsonValueKind.String && long.TryParse(offProp.GetString(), out long parsed))
+                if (!val.TryGetProperty("offset", out var offProp))
                 {
-                    offset = parsed;
+                    return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' is missing required 'offset'.", relPath);
                 }
-                else if (offProp.ValueKind == JsonValueKind.Number && offProp.TryGetInt64(out long num))
+
+                bool validOffset = offProp.ValueKind switch
                 {
-                    offset = num;
+                    JsonValueKind.String => long.TryParse(offProp.GetString(), out offset),
+                    JsonValueKind.Number => offProp.TryGetInt64(out offset),
+                    _ => false
+                };
+
+                if (!validOffset || offset < 0)
+                {
+                    return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' has invalid 'offset'.", relPath);
+                }
+
+                if (offset > payloadSpace || size > payloadSpace - offset)
+                {
+                    return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' exceeds archive bounds.", relPath);
                 }
             }
 
-            long absOffset = checked(baseOffset + offset);
-            bool validRange = !unpacked && offset >= 0 && size >= 0 && absOffset <= totalLength && checked(absOffset + size) <= totalLength;
-
+            long absOffset = unpacked ? 0 : baseOffset + offset;
             var caps = unpacked
                 ? ArchiveEntryCapabilities.None
-                : validRange
-                    ? ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess
-                    : ArchiveEntryCapabilities.None;
+                : ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess;
 
             var meta = unpacked
                 ? new Dictionary<string, string> { ["asar.unpacked"] = "true" }
@@ -175,12 +179,13 @@ public sealed class AsarArchiveFormat : IArchiveFormat
                     Metadata: meta),
                 absOffset,
                 size,
-                unpacked,
-                validRange));
+                unpacked));
         }
+
+        return null;
     }
 
-    private sealed record AsarEntry(ArchiveEntry Entry, long AbsoluteOffset, long Size, bool Unpacked, bool ValidRange);
+    private sealed record AsarEntry(ArchiveEntry Entry, long AbsoluteOffset, long Size, bool Unpacked);
 
     private sealed class AsarSession(string sourceName, IBinarySource source, List<AsarEntry> entries) : IArchiveSession
     {
@@ -199,7 +204,6 @@ public sealed class AsarArchiveFormat : IArchiveFormat
                 context.CancellationToken.ThrowIfCancellationRequested();
                 yield return e.Entry;
             }
-
             await Task.CompletedTask;
         }
 
@@ -207,9 +211,7 @@ public sealed class AsarArchiveFormat : IArchiveFormat
         {
             int idx = (int)entryId.Value - 1;
             if (idx < 0 || idx >= entries.Count)
-            {
                 return ValueTask.FromResult(Result<IBinarySource>.Fail(DiagnosticCode.IoError, $"Entry {entryId} not found."));
-            }
 
             var item = entries[idx];
             if (item.Unpacked)
@@ -220,23 +222,15 @@ public sealed class AsarArchiveFormat : IArchiveFormat
                     item.Entry.NormalizedPath));
             }
 
-            if (!item.ValidRange)
-            {
-                return ValueTask.FromResult(Result<IBinarySource>.Fail(
-                    DiagnosticCode.MalformedData,
-                    $"ASAR entry '{item.Entry.NormalizedPath}' has out-of-bounds offset/size.",
-                    item.Entry.NormalizedPath));
-            }
-
             return ValueTask.FromResult(Result<IBinarySource>.Ok(source.Slice(item.AbsoluteOffset, item.Size)));
         }
 
         public async ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
         {
             var res = await OpenEntrySourceAsync(entryId, context).ConfigureAwait(false);
-            return res.IsSuccess
-                ? Result<Stream>.Ok(res.Value.OpenRead())
-                : res.MapFailure<Stream>();
+            if (!res.IsSuccess) return res.MapFailure<Stream>();
+            using var entry = res.Value;
+            return Result<Stream>.Ok(entry.OpenRead());
         }
 
         public ValueTask DisposeAsync() => source.DisposeAsync();

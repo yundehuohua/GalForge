@@ -144,6 +144,7 @@
                     <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasAudioPreview}">
                       <Button Content="播放音频" Command="{Binding PlayAudioPreviewCommand}" />
                       <Button Content="停止" Command="{Binding StopAudioPreviewCommand}" />
+                      <Button Content="外部工具转换" Command="{Binding ConvertSelectedAudioWithToolCommand}" />
                       <TextBlock Text="{Binding AudioStatus}" FontSize="11" VerticalAlignment="Center" Opacity="0.75" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                     <Button Content="送入立绘合成 (Send to Studio)" Click="OnSendToStudioClick" HorizontalAlignment="Stretch" />

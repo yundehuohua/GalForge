@@ -30,20 +30,8 @@ public sealed class ExtractionOrchestrator(
         ArgumentNullException.ThrowIfNull(vfs);
         ArgumentNullException.ThrowIfNull(nodes);
 
-        var plannedPaths = nodes.Select(n => ComputeRelativeOutputPath(n, options)).ToArray();
-        var collisions = extractionService.DetectCollisions(outputRoot, plannedPaths);
         var diagnostics = new List<DiagnosticMessage>();
-
-        if (collisions.Count > 0)
-        {
-            foreach (var c in collisions)
-            {
-                diagnostics.Add(DiagnosticMessage.Warn(
-                    DiagnosticCode.CollisionDetected,
-                    $"Case-insensitive output path collision detected: {c}",
-                    c));
-            }
-        }
+        var reservedDestinations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         int succeeded = 0;
         int failed = 0;
@@ -52,7 +40,7 @@ public sealed class ExtractionOrchestrator(
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             var node = nodes[i];
-            string relPath = plannedPaths[i];
+            string relPath = ComputeRelativeOutputPath(node, options);
             context.Progress?.Report(new OperationProgress("Extracting", i, nodes.Count, node.DisplayPath));
 
             var srcResult = await vfs.OpenSourceAsync(node.Id, context).ConfigureAwait(false);
@@ -66,7 +54,7 @@ public sealed class ExtractionOrchestrator(
             await using var source = srcResult.Value;
             var nodeCtx = context.WithCompanionResolver(vfs.CreateCompanionResolver(node.Id));
 
-            bool wroteDecoded = false;
+            bool handled = false;
             if (options.DecodeImagesToPng)
             {
                 var imgMatch = registry.MatchImage(node.Name, source, context.Limits);
@@ -78,18 +66,27 @@ public sealed class ExtractionOrchestrator(
                         using var set = decoded.Value;
                         if (set.Images.Count == 1)
                         {
-                            var encoded = compositor.EncodePng(set.Images[0]);
-                            if (encoded.IsSuccess)
+                            string pngPath = Path.ChangeExtension(relPath, ".png");
+                            if (!TryReserve(outputRoot, pngPath, reservedDestinations, diagnostics, out _))
                             {
-                                string pngPath = Path.ChangeExtension(relPath, ".png");
-                                var wr = await extractionService.WriteBytesAtomicAsync(outputRoot, pngPath, encoded.Value, context, options.Overwrite)
-                                    .ConfigureAwait(false);
-                                if (wr.IsSuccess) { succeeded++; wroteDecoded = true; }
-                                else { failed++; diagnostics.Add(wr.Error!); wroteDecoded = true; }
+                                failed++;
+                                handled = true;
                             }
                             else
                             {
-                                diagnostics.Add(encoded.Error!);
+                                var encoded = compositor.EncodePng(set.Images[0]);
+                                if (encoded.IsSuccess)
+                                {
+                                    var wr = await extractionService.WriteBytesAtomicAsync(outputRoot, pngPath, encoded.Value, context, options.Overwrite)
+                                        .ConfigureAwait(false);
+                                    if (wr.IsSuccess) succeeded++;
+                                    else { failed++; diagnostics.Add(wr.Error!); }
+                                    handled = true;
+                                }
+                                else
+                                {
+                                    diagnostics.Add(encoded.Error!);
+                                }
                             }
                         }
                         else if (set.Images.Count > 1)
@@ -98,16 +95,22 @@ public sealed class ExtractionOrchestrator(
                             bool allOk = true;
                             for (int idx = 0; idx < set.Images.Count; idx++)
                             {
+                                string partPath = $"{baseNoExt}_{idx:D3}.png";
+                                if (!TryReserve(outputRoot, partPath, reservedDestinations, diagnostics, out _))
+                                {
+                                    allOk = false;
+                                    continue;
+                                }
+
                                 var encoded = compositor.EncodePng(set.Images[idx]);
                                 if (!encoded.IsSuccess) { allOk = false; diagnostics.Add(encoded.Error!); continue; }
-                                string partPath = $"{baseNoExt}_{idx:D3}.png";
                                 var wr = await extractionService.WriteBytesAtomicAsync(outputRoot, partPath, encoded.Value, context, options.Overwrite)
                                     .ConfigureAwait(false);
                                 if (!wr.IsSuccess) { allOk = false; diagnostics.Add(wr.Error!); }
                             }
 
                             if (allOk) succeeded++; else failed++;
-                            wroteDecoded = true;
+                            handled = true;
                         }
                     }
                     else
@@ -117,8 +120,14 @@ public sealed class ExtractionOrchestrator(
                 }
             }
 
-            if (!wroteDecoded)
+            if (!handled)
             {
+                if (!TryReserve(outputRoot, relPath, reservedDestinations, diagnostics, out _))
+                {
+                    failed++;
+                    continue;
+                }
+
                 await using var stream = source.OpenRead();
                 var wr = await extractionService.WriteStreamAtomicAsync(outputRoot, relPath, stream, context, options.Overwrite)
                     .ConfigureAwait(false);
@@ -129,6 +138,34 @@ public sealed class ExtractionOrchestrator(
 
         context.Progress?.Report(new OperationProgress("Completed", nodes.Count, nodes.Count));
         return new ExtractionSummary(succeeded, failed, diagnostics);
+    }
+
+    private bool TryReserve(
+        string outputRoot,
+        string relativePath,
+        HashSet<string> reserved,
+        List<DiagnosticMessage> diagnostics,
+        out string fullPath)
+    {
+        var validated = extractionService.ValidateDestinationPath(outputRoot, relativePath);
+        if (!validated.IsSuccess)
+        {
+            fullPath = string.Empty;
+            diagnostics.Add(validated.Error!);
+            return false;
+        }
+
+        fullPath = validated.Value;
+        if (!reserved.Add(fullPath))
+        {
+            diagnostics.Add(DiagnosticMessage.Error(
+                DiagnosticCode.CollisionDetected,
+                $"Skipped duplicate destination within extraction batch (prevented silent overwrite): {relativePath}",
+                relativePath));
+            return false;
+        }
+
+        return true;
     }
 
     private static string ComputeRelativeOutputPath(VfsNode node, ExtractionOptions options)

@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Application;
@@ -7,6 +6,7 @@ using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
 using GalForge.Core.Vfs;
+using GalForge.Infrastructure.Security;
 using GalForge.Studio;
 using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
@@ -59,9 +59,9 @@ try
     {
         "schemes" => RunSchemes(catalog, parsed.Json, jsonOptions),
         "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
-        "list" => await RunListAsync(parsed, registry, ctx, jsonOptions),
-        "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, jsonOptions),
-        "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, jsonOptions),
+        "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
+        "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
+        "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
         _ => UnknownCommand(command)
     };
 }
@@ -136,7 +136,7 @@ static async Task<int> RunDetectAsync(CliArgs cli, EngineDetector detector, Oper
     return 0;
 }
 
-static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, OperationContext ctx, JsonSerializerOptions jsonOptions)
+static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, OperationContext ctx, ListDiagnosticSink diagSink, JsonSerializerOptions jsonOptions)
 {
     if (cli.Positionals.Count < 1)
     {
@@ -153,17 +153,18 @@ static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, Operat
 
     await using var vfs = open.Value;
     var nodes = new List<VfsNode>();
-    var res = await CollectNodesAsync(vfs, vfs.Root.Id, recursive: true, maxDepth: 2, ctx, nodes);
+    var res = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes);
     if (!res.IsSuccess)
     {
         OutputError(res.Error!, cli.Json, jsonOptions);
         return 1;
     }
 
+    var errors = diagSink.Snapshot().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(nodes, jsonOptions));
-        return 0;
+        Console.WriteLine(JsonSerializer.Serialize(errors.Length == 0 ? (object)nodes : new { ok = false, items = nodes, diagnostics = diagSink.Snapshot() }, jsonOptions));
+        return errors.Length == 0 ? 0 : 1;
     }
 
     foreach (var n in nodes)
@@ -171,7 +172,8 @@ static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, Operat
         string sz = n.Size.HasValue ? $"{n.Size.Value,12}" : "           -";
         Console.WriteLine($"{sz}  {n.Kind,-12}  {n.DisplayPath}");
     }
-    return 0;
+    foreach (var d in diagSink.Snapshot()) Console.Error.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+    return errors.Length == 0 ? 0 : 1;
 }
 
 static async Task<int> RunExtractAsync(
@@ -179,6 +181,7 @@ static async Task<int> RunExtractAsync(
     FormatRegistry registry,
     ExtractionOrchestrator orchestrator,
     OperationContext ctx,
+    ListDiagnosticSink diagSink,
     JsonSerializerOptions jsonOptions)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
@@ -196,7 +199,7 @@ static async Task<int> RunExtractAsync(
 
     await using var vfs = open.Value;
     var nodes = new List<VfsNode>();
-    var collected = await CollectNodesAsync(vfs, vfs.Root.Id, recursive: true, maxDepth: 2, ctx, nodes);
+    var collected = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes);
     if (!collected.IsSuccess)
     {
         OutputError(collected.Error!, cli.Json, jsonOptions);
@@ -210,17 +213,23 @@ static async Task<int> RunExtractAsync(
         PreserveDirectoryStructure: !cli.Flat);
 
     var summary = await orchestrator.ExtractNodesAsync(vfs, files, cli.Output!, opts, ctx);
+    var traversalDiags = diagSink.Snapshot();
+    var allDiags = traversalDiags.Concat(summary.Diagnostics).ToArray();
+    int traversalFailures = traversalDiags.Count(d => d.Severity == DiagnosticSeverity.Error);
+    int totalFailed = summary.Failed + traversalFailures;
+    var combinedSummary = new ExtractionSummary(summary.Succeeded, totalFailed, allDiags);
+
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(summary, jsonOptions));
+        Console.WriteLine(JsonSerializer.Serialize(combinedSummary, jsonOptions));
     }
     else
     {
-        Console.WriteLine($"Extracted {summary.Succeeded} item(s), {summary.Failed} failed -> {cli.Output}");
-        foreach (var d in summary.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+        Console.WriteLine($"Extracted {combinedSummary.Succeeded} item(s), {combinedSummary.Failed} failed -> {cli.Output}");
+        foreach (var d in combinedSummary.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
     }
 
-    return summary.Failed == 0 ? 0 : 1;
+    return totalFailed == 0 ? 0 : 1;
 }
 
 static async Task<int> RunComposeAsync(
@@ -228,6 +237,7 @@ static async Task<int> RunComposeAsync(
     ISpriteCompositor compositor,
     IExtractionService extractionService,
     OperationContext ctx,
+    ListDiagnosticSink diagSink,
     JsonSerializerOptions jsonOptions)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
@@ -243,8 +253,9 @@ static async Task<int> RunComposeAsync(
     if (Directory.Exists(inputPath))
     {
         baseDir = inputPath;
-        var imgFiles = Directory.EnumerateFiles(inputPath)
-            .Where(static f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".webp" or ".bmp" or ".jpg" or ".jpeg")
+        var imgFiles = Directory.EnumerateFiles(inputPath, "*", new EnumerationOptions { RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint })
+            .Where(static f => !SafePathValidator.IsReparsePoint(f) &&
+                               Path.GetExtension(f).ToLowerInvariant() is ".png" or ".webp" or ".bmp" or ".jpg" or ".jpeg")
             .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase)
             .Select(f =>
             {
@@ -252,6 +263,7 @@ static async Task<int> RunComposeAsync(
                 return info is null ? (FilePath: f, Width: 0, Height: 0) : (FilePath: f, info.Info.Width, info.Info.Height);
             })
             .Where(static x => x.Width > 0 && x.Height > 0)
+            .Select(x => (FilePath: Path.GetRelativePath(inputPath, x.FilePath).Replace('\\', '/'), x.Width, x.Height))
             .ToArray();
 
         if (imgFiles.Length == 0)
@@ -265,7 +277,7 @@ static async Task<int> RunComposeAsync(
     }
     else if (File.Exists(inputPath))
     {
-        baseDir = Path.GetDirectoryName(inputPath) ?? Environment.CurrentDirectory;
+        baseDir = Path.GetDirectoryName(inputPath) ?? Path.GetPathRoot(inputPath)!;
         var loaded = await SpriteProjectSerializer.LoadFromFileAsync(inputPath, ctx.CancellationToken);
         if (!loaded.IsSuccess)
         {
@@ -280,13 +292,18 @@ static async Task<int> RunComposeAsync(
         return 1;
     }
 
+    // Strictly restrict ALL layer SourceRef paths inside baseDir (no absolute paths, no traversal, no symlinks).
     ValueTask<Result<DecodedImage>> ResolveLayer(SpriteLayerDefinition layer, CancellationToken ct)
     {
-        string full = Path.IsPathRooted(layer.SourceRef) ? layer.SourceRef : Path.Combine(baseDir, layer.SourceRef);
-        return ValueTask.FromResult(DecodeStraightRgbaFile(full, layer.LayerId));
+        var safePath = SafePathValidator.ResolveSafeFullPath(baseDir, layer.SourceRef);
+        if (!safePath.IsSuccess)
+        {
+            return ValueTask.FromResult(safePath.MapFailure<DecodedImage>());
+        }
+
+        return ValueTask.FromResult(StraightAlphaImageDecoder.DecodeFile(safePath.Value, ctx.Limits, layer.LayerId));
     }
 
-    // Optional edge-based auto-alignment against the bottom-most layer.
     if (cli.AutoAlign && comp.Layers.Count > 1)
     {
         var ordered = comp.Layers.OrderBy(l => l.ZIndex).ToList();
@@ -307,7 +324,7 @@ static async Task<int> RunComposeAsync(
                 }
                 else
                 {
-                    ctx.Diagnostics.Report(DiagnosticMessage.Warn(
+                    diagSink.Report(DiagnosticMessage.Warn(
                         DiagnosticCode.AmbiguousMatch,
                         $"Auto-align skipped ambiguous layer '{ordered[i].DisplayName}': {align.DiagnosticNote} (conf={align.Confidence:F2})",
                         ordered[i].LayerId));
@@ -427,38 +444,10 @@ static async Task<int> RunComposeAsync(
     return 0;
 }
 
-static Result<DecodedImage> DecodeStraightRgbaFile(string fullPath, string sourceId)
-{
-    if (!File.Exists(fullPath))
-    {
-        return Result<DecodedImage>.Fail(DiagnosticCode.MissingCompanion, $"Layer image not found: {fullPath}", sourceId);
-    }
-
-    using var bmp = SKBitmap.Decode(fullPath);
-    if (bmp is null)
-    {
-        return Result<DecodedImage>.Fail(DiagnosticCode.MalformedData, $"Failed to decode image: {fullPath}", sourceId);
-    }
-
-    var dstInfo = new SKImageInfo(bmp.Width, bmp.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
-    using var dst = new SKBitmap(dstInfo);
-    using var srcPixmap = bmp.PeekPixels();
-    using var dstPixmap = dst.PeekPixels();
-    if (srcPixmap is null || dstPixmap is null || !srcPixmap.ReadPixels(dstPixmap, 0, 0))
-    {
-        return Result<DecodedImage>.Fail(DiagnosticCode.MalformedData, $"Failed to convert image to straight RGBA8888: {fullPath}", sourceId);
-    }
-
-    byte[] pixels = new byte[dst.ByteCount];
-    Marshal.Copy(dst.GetPixels(), pixels, 0, pixels.Length);
-    return Result<DecodedImage>.Ok(new DecodedImage(dst.Width, dst.Height, pixels, dst.RowBytes));
-}
-
 static async Task<Result> CollectNodesAsync(
     IVirtualFileSystem vfs,
     VfsNodeId parentId,
-    bool recursive,
-    int maxDepth,
+    int archiveDepth,
     OperationContext ctx,
     List<VfsNode> target)
 {
@@ -468,9 +457,27 @@ static async Task<Result> CollectNodesAsync(
     foreach (var child in children.Value)
     {
         target.Add(child);
-        if (recursive && maxDepth > 0 && child.Kind is VfsNodeKind.Directory or VfsNodeKind.Archive)
+        if (child.Kind == VfsNodeKind.Directory)
         {
-            var sub = await CollectNodesAsync(vfs, child.Id, recursive, maxDepth - 1, ctx, target);
+            // Host directories are traversed fully (reparse points already skipped by VFS).
+            var sub = await CollectNodesAsync(vfs, child.Id, archiveDepth, ctx, target);
+            if (!sub.IsSuccess)
+            {
+                ctx.Diagnostics.Report(sub.Error!);
+            }
+        }
+        else if (child.Kind == VfsNodeKind.Archive)
+        {
+            if (archiveDepth >= ctx.Limits.MaxNestingDepth)
+            {
+                ctx.Diagnostics.Report(DiagnosticMessage.Warn(
+                    DiagnosticCode.ResourceLimitExceeded,
+                    $"Stopped descending nested archive beyond depth {ctx.Limits.MaxNestingDepth}: {child.DisplayPath}",
+                    child.DisplayPath));
+                continue;
+            }
+
+            var sub = await CollectNodesAsync(vfs, child.Id, archiveDepth + 1, ctx, target);
             if (!sub.IsSuccess)
             {
                 ctx.Diagnostics.Report(sub.Error!);

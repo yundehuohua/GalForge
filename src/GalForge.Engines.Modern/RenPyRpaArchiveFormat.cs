@@ -10,7 +10,8 @@ namespace GalForge.Engines.Modern;
 
 /// <summary>
 /// Read-only parser for official Ren'Py RPA-2.0 and RPA-3.0 archives.
-/// Uses SafePickleReader (non-executing primitive-only VM) instead of Python pickle deserialization.
+/// Preserves multi-segment entries and enforces aggregate prefix/extraction budgets.
+/// Uses SafePickleReader (non-executing primitive-only VM).
 /// </summary>
 public sealed class RenPyRpaArchiveFormat : IArchiveFormat
 {
@@ -35,152 +36,183 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
     public async ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
-        int readLen = (int)Math.Min(128, source.Length);
-        byte[] head = new byte[readLen];
-        await source.ReadExactlyAtAsync(0, head, context.CancellationToken).ConfigureAwait(false);
-        int nl = Array.IndexOf(head, (byte)'\n');
-        if (nl < 0)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA header line is missing newline.", virtualName);
-        }
-
-        string headerLine = Encoding.ASCII.GetString(head, 0, nl).TrimEnd('\r');
-        string[] parts = headerLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA header is malformed.", virtualName);
-        }
-
-        long indexOffset;
-        long key = 0;
-        if (parts[0] == "RPA-2.0" && parts.Length >= 2)
-        {
-            if (!long.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out indexOffset))
-                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid RPA-2.0 index offset.", virtualName);
-        }
-        else if (parts[0] == "RPA-3.0" && parts.Length >= 3)
-        {
-            if (!long.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out indexOffset) ||
-                !long.TryParse(parts[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out key))
-                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid RPA-3.0 header fields.", virtualName);
-        }
-        else
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.UnsupportedVariant, $"Unsupported RPA version '{parts[0]}'.", virtualName);
-        }
-
-        if (indexOffset < nl + 1 || indexOffset >= source.Length)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA index offset is out of range.", virtualName);
-        }
-
-        long compressedLen = source.Length - indexOffset;
-        if (compressedLen > context.Limits.MaxIndexBytes)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, "RPA index exceeds max index byte limit.", virtualName);
-        }
-
-        byte[] compressed = new byte[compressedLen];
-        await source.ReadExactlyAtAsync(indexOffset, compressed, context.CancellationToken).ConfigureAwait(false);
-
-        byte[] pickleBytes;
         try
         {
-            using var ms = new MemoryStream(compressed, writable: false);
-            using var zlib = new ZLibStream(ms, CompressionMode.Decompress);
-            using var outMs = new MemoryStream();
-            await CopyBoundedAsync(zlib, outMs, context.Limits.MaxIndexBytes, context.CancellationToken).ConfigureAwait(false);
-            pickleBytes = outMs.ToArray();
-        }
-        catch (Exception ex) when (ex is InvalidDataException or IOException)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"Failed to decompress RPA index: {ex.Message}", virtualName);
-        }
-
-        object? root;
-        try
-        {
-            root = SafePickleReader.Load(pickleBytes, context.Limits.MaxEntryCount);
-        }
-        catch (InvalidDataException ex)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"Rejected unsafe or malformed RPA pickle index: {ex.Message}", virtualName);
-        }
-
-        if (root is not Dictionary<object, object?> dict)
-        {
-            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA index root is not a dictionary.", virtualName);
-        }
-
-        var items = new List<RpaEntry>();
-        foreach (var (kObj, vObj) in dict)
-        {
-            context.CancellationToken.ThrowIfCancellationRequested();
-            if (items.Count >= context.Limits.MaxEntryCount)
+            int readLen = (int)Math.Min(128, source.Length);
+            byte[] head = new byte[readLen];
+            await source.ReadExactlyAtAsync(0, head, context.CancellationToken).ConfigureAwait(false);
+            int nl = Array.IndexOf(head, (byte)'\n');
+            if (nl < 0)
             {
-                return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, "RPA entry count exceeds limit.", virtualName);
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA header line is missing newline.", virtualName);
             }
 
-            string path = kObj switch
+            string headerLine = Encoding.ASCII.GetString(head, 0, nl).TrimEnd('\r');
+            string[] parts = headerLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2)
             {
-                string s => s,
-                byte[] b => Encoding.UTF8.GetString(b),
-                _ => kObj.ToString() ?? string.Empty
-            };
-            if (string.IsNullOrEmpty(path)) continue;
-
-            if (vObj is not List<object?> segments || segments.Count == 0 || segments[0] is not object?[] seg || seg.Length < 2)
-            {
-                continue;
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA header is malformed.", virtualName);
             }
 
-            long rawOff = ToInt64(seg[0]);
-            long rawLen = ToInt64(seg[1]);
-            byte[] prefix = seg.Length >= 3 ? ToBytes(seg[2]) : Array.Empty<byte>();
-
-            long offset = rawOff ^ key;
-            long dataLen = rawLen ^ key;
-            if (offset < 0 || dataLen < 0 || checked(offset + dataLen) > source.Length)
+            long indexOffset;
+            long key = 0;
+            if (parts[0] == "RPA-2.0" && parts.Length >= 2)
             {
-                continue;
+                if (!long.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out indexOffset))
+                    return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid RPA-2.0 index offset.", virtualName);
+            }
+            else if (parts[0] == "RPA-3.0" && parts.Length >= 3)
+            {
+                if (!long.TryParse(parts[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out indexOffset) ||
+                    !long.TryParse(parts[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out key))
+                    return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid RPA-3.0 header fields.", virtualName);
+            }
+            else
+            {
+                return Result<IArchiveSession>.Fail(DiagnosticCode.UnsupportedVariant, $"Unsupported RPA version '{parts[0]}'.", virtualName);
             }
 
-            long totalSize = checked(prefix.Length + dataLen);
-            items.Add(new RpaEntry(
-                new ArchiveEntry(
-                    new ArchiveEntryId(items.Count + 1),
-                    path,
-                    path.Replace('\\', '/'),
-                    dataLen,
-                    totalSize,
-                    ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess),
-                offset,
-                dataLen,
-                prefix));
+            if (indexOffset < nl + 1 || indexOffset >= source.Length)
+            {
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA index offset is out of range.", virtualName);
+            }
+
+            long compressedLen = source.Length - indexOffset;
+            if (compressedLen > context.Limits.MaxIndexBytes)
+            {
+                return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, "RPA index exceeds max index byte limit.", virtualName);
+            }
+
+            byte[] compressed = new byte[compressedLen];
+            await source.ReadExactlyAtAsync(indexOffset, compressed, context.CancellationToken).ConfigureAwait(false);
+
+            byte[] pickleBytes;
+            using (var ms = new MemoryStream(compressed, writable: false))
+            using (var zlib = new ZLibStream(ms, CompressionMode.Decompress))
+            using (var outMs = new MemoryStream())
+            {
+                await CopyBoundedAsync(zlib, outMs, context.Limits.MaxIndexBytes, context.CancellationToken).ConfigureAwait(false);
+                pickleBytes = outMs.ToArray();
+            }
+
+            long maxPrefixBudget = Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes);
+            object? root = SafePickleReader.Load(
+                pickleBytes,
+                context.Limits.MaxEntryCount,
+                maxPrefixBudget,
+                context.CancellationToken);
+
+            if (root is not Dictionary<object, object?> dict)
+            {
+                return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "RPA index root is not a dictionary.", virtualName);
+            }
+
+            long aggregatePrefixBytes = 0;
+            var items = new List<RpaEntry>();
+            foreach (var (kObj, vObj) in dict)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (items.Count >= context.Limits.MaxEntryCount)
+                {
+                    return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, "RPA entry count exceeds limit.", virtualName);
+                }
+
+                string path = kObj switch
+                {
+                    string s => s,
+                    byte[] b => Encoding.UTF8.GetString(b),
+                    _ => kObj.ToString() ?? string.Empty
+                };
+                if (string.IsNullOrEmpty(path)) continue;
+
+                if (vObj is not List<object?> rawSegments || rawSegments.Count == 0)
+                {
+                    return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' has invalid segment list.", virtualName);
+                }
+
+                var segments = new List<RpaSegment>(rawSegments.Count);
+                long packedSum = 0;
+                long unpackedSum = 0;
+
+                foreach (var segObj in rawSegments)
+                {
+                    if (segObj is not object?[] seg || seg.Length < 2)
+                    {
+                        return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' has malformed segment tuple.", virtualName);
+                    }
+
+                    long offset = ToInt64(seg[0]) ^ key;
+                    long dataLen = ToInt64(seg[1]) ^ key;
+                    if (offset < 0 || dataLen < 0 || offset > source.Length || dataLen > source.Length - offset)
+                    {
+                        return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' segment exceeds archive bounds.", virtualName);
+                    }
+
+                    byte[] prefix = seg.Length >= 3 ? ToPrefixBytesBounded(seg[2], ref aggregatePrefixBytes, maxPrefixBudget) : [];
+                    packedSum = checked(packedSum + dataLen);
+                    unpackedSum = checked(unpackedSum + prefix.Length + dataLen);
+                    if (unpackedSum > context.Limits.MaxExtractionBytes)
+                    {
+                        return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, $"RPA entry '{path}' exceeds max extraction limit.", virtualName);
+                    }
+
+                    segments.Add(new RpaSegment(offset, dataLen, prefix));
+                }
+
+                items.Add(new RpaEntry(
+                    new ArchiveEntry(
+                        new ArchiveEntryId(items.Count + 1),
+                        path,
+                        path.Replace('\\', '/'),
+                        packedSum,
+                        unpackedSum,
+                        ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess),
+                    segments.ToArray()));
+            }
+
+            items.Sort(static (a, b) => string.Compare(a.Entry.NormalizedPath, b.Entry.NormalizedPath, StringComparison.OrdinalIgnoreCase));
+            for (int i = 0; i < items.Count; i++)
+            {
+                items[i] = items[i] with { Entry = items[i].Entry with { Id = new ArchiveEntryId(i + 1) } };
+            }
+
+            return Result<IArchiveSession>.Ok(new RpaSession(virtualName, parts[0], source, items));
         }
-
-        items.Sort(static (a, b) => string.Compare(a.Entry.NormalizedPath, b.Entry.NormalizedPath, StringComparison.OrdinalIgnoreCase));
-        for (int i = 0; i < items.Count; i++)
+        catch (OperationCanceledException)
         {
-            items[i] = items[i] with { Entry = items[i].Entry with { Id = new ArchiveEntryId(i + 1) } };
+            throw;
         }
-
-        return Result<IArchiveSession>.Ok(new RpaSession(virtualName, parts[0], source, items));
+        catch (Exception ex) when (ex is InvalidDataException or OverflowException or FormatException or EndOfStreamException or IOException)
+        {
+            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"Malformed RPA archive '{virtualName}': {ex.Message}", virtualName);
+        }
     }
 
     private static long ToInt64(object? value) => value switch
     {
         long l => l,
-        BigInteger bi => (long)bi,
-        _ => throw new InvalidDataException($"Expected integer in RPA segment, got {value?.GetType().Name ?? "null"}.")
+        BigInteger bi when bi >= long.MinValue && bi <= long.MaxValue => (long)bi,
+        _ => throw new InvalidDataException($"Expected 64-bit integer in RPA segment, got {value?.GetType().Name ?? "null"}.")
     };
 
-    private static byte[] ToBytes(object? value) => value switch
+    private static byte[] ToPrefixBytesBounded(object? value, ref long aggregateBytes, long maxBudget)
     {
-        byte[] b => b,
-        string s => Encoding.Latin1.GetBytes(s),
-        _ => Array.Empty<byte>()
-    };
+        if (value is null) return [];
+        byte[] bytes = value switch
+        {
+            byte[] b => b,
+            string s => Encoding.Latin1.GetBytes(s),
+            _ => throw new InvalidDataException($"Expected bytes/string prefix in RPA segment, got {value.GetType().Name}.")
+        };
+
+        if (bytes.Length > maxBudget - aggregateBytes)
+        {
+            throw new InvalidDataException("RPA aggregate prefix byte budget exceeded.");
+        }
+
+        aggregateBytes += bytes.Length;
+        return bytes;
+    }
 
     private static async ValueTask CopyBoundedAsync(Stream input, Stream output, long maxBytes, CancellationToken ct)
     {
@@ -190,13 +222,14 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
         {
             int n = await input.ReadAsync(buffer, ct).ConfigureAwait(false);
             if (n == 0) break;
-            total = checked(total + n);
-            if (total > maxBytes) throw new InvalidDataException("Decompressed RPA index exceeds limit.");
+            if (n > maxBytes - total) throw new InvalidDataException("Decompressed RPA index exceeds limit.");
+            total += n;
             await output.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
         }
     }
 
-    private sealed record RpaEntry(ArchiveEntry Entry, long Offset, long DataLength, byte[] Prefix);
+    private sealed record RpaSegment(long Offset, long DataLength, byte[] Prefix);
+    private sealed record RpaEntry(ArchiveEntry Entry, RpaSegment[] Segments);
 
     private sealed class RpaSession(string sourceName, string version, IBinarySource source, List<RpaEntry> entries) : IArchiveSession
     {
@@ -226,29 +259,44 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
                 return Result<IBinarySource>.Fail(DiagnosticCode.IoError, $"Entry {entryId} not found.");
 
             var item = entries[idx];
-            if (item.Prefix.Length == 0)
+            if (item.Segments.Length == 1 && item.Segments[0].Prefix.Length == 0)
             {
-                return Result<IBinarySource>.Ok(source.Slice(item.Offset, item.DataLength));
+                var seg = item.Segments[0];
+                return Result<IBinarySource>.Ok(source.Slice(seg.Offset, seg.DataLength));
             }
 
-            if (item.Entry.UnpackedSize > context.Limits.MaxDecodedImageBytes)
+            long total = item.Entry.UnpackedSize ?? 0;
+            if (total > context.Limits.MaxMemoryCacheBytes || total > int.MaxValue)
             {
-                return Result<IBinarySource>.Fail(DiagnosticCode.ResourceLimitExceeded, "Prefixed RPA entry exceeds memory limit.");
+                return Result<IBinarySource>.Fail(DiagnosticCode.ResourceLimitExceeded, "Multi-segment RPA entry exceeds memory cache limit.");
             }
 
-            byte[] combined = new byte[item.Prefix.Length + item.DataLength];
-            Buffer.BlockCopy(item.Prefix, 0, combined, 0, item.Prefix.Length);
-            await source.ReadExactlyAtAsync(item.Offset, combined.AsMemory(item.Prefix.Length), context.CancellationToken)
-                .ConfigureAwait(false);
+            byte[] combined = new byte[(int)total];
+            int writePos = 0;
+            foreach (var seg in item.Segments)
+            {
+                if (seg.Prefix.Length > 0)
+                {
+                    Buffer.BlockCopy(seg.Prefix, 0, combined, writePos, seg.Prefix.Length);
+                    writePos += seg.Prefix.Length;
+                }
+                if (seg.DataLength > 0)
+                {
+                    await source.ReadExactlyAtAsync(seg.Offset, combined.AsMemory(writePos, (int)seg.DataLength), context.CancellationToken)
+                        .ConfigureAwait(false);
+                    writePos += (int)seg.DataLength;
+                }
+            }
+
             return Result<IBinarySource>.Ok(new InMemorySliceSource(combined));
         }
 
         public async ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
         {
             var res = await OpenEntrySourceAsync(entryId, context).ConfigureAwait(false);
-            return res.IsSuccess
-                ? Result<Stream>.Ok(res.Value.OpenRead())
-                : res.MapFailure<Stream>();
+            if (!res.IsSuccess) return res.MapFailure<Stream>();
+            using var entry = res.Value;
+            return Result<Stream>.Ok(entry.OpenRead());
         }
 
         public ValueTask DisposeAsync() => source.DisposeAsync();
