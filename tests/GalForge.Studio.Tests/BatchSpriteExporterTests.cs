@@ -1,0 +1,157 @@
+using System.Collections.Concurrent;
+using GalForge.Core.Catalog;
+using GalForge.Core.Media;
+using GalForge.Core.Operations;
+using GalForge.Core.Studio;
+
+namespace GalForge.Studio.Tests;
+
+public class BatchSpriteExporterTests
+{
+    private static readonly SpriteCompositionDefinition Project = new("test", "Alice", 1, 1,
+        [new("face", "Face", true, false, 5), new("body", "Body", true, true), new("extra", "Extra")],
+        [new("base", "Base", "base"), new("hat", "Hat", "hat", GroupId: "extra"),
+         new("hide", "Hide", "hide", Visible: false), new("a", "poseA", "a", GroupId: "body"),
+         new("b", "poseB", "b", Visible: false, GroupId: "body"),
+         new("x", "smile", "x", GroupId: "face"), new("y", "wink", "y", Visible: false, GroupId: "face")]);
+
+    private static BatchExportPlan Plan(string template = "{name}_{index:D4}.png") =>
+        BatchSpriteExporter.BuildPlan(Project, template, ResourceLimits.Default);
+
+    private static ValueTask<Result<DecodedImage>> Resolve(SpriteLayerDefinition layer, CancellationToken ct) =>
+        ValueTask.FromResult(Result<DecodedImage>.Ok(new(1, 1, [1, 2, 3, 255])));
+
+    [Fact]
+    public void ProductIncludesOptionalNoneHiddenAlternativesAndFixedVisibleLayers()
+    {
+        var plan = Plan("{name}_{group1}_{group2}.png");
+        Assert.Equal(6, plan.TotalCombinations);
+        Assert.Empty(plan.CollisionPaths);
+        Assert.Equal("Alice_poseA_.png", plan.Items.First().RelativeOutputPath);
+        Assert.Equal("Alice_poseB_wink.png", plan.Items.Last().RelativeOutputPath);
+        Assert.Equal(new[] { "a", "base", "hat" }, plan.Items.First().ActiveLayerIds.Order());
+        Assert.Equal(new[] { "b", "base", "hat", "y" }, plan.Items.Last().ActiveLayerIds.Order());
+        Assert.Equal("Alice_0006.png", Plan().Items.Last().RelativeOutputPath);
+        Assert.Equal("poseB_wink", Plan("{body}_{face}").Items.Last().RelativeOutputPath);
+        Assert.Equal("_CON.png", Plan("CON.png").Items.First().RelativeOutputPath);
+        Assert.Equal("a_b_c_.png", Plan("a/b:c?.png. ").Items.First().RelativeOutputPath);
+    }
+
+    [Fact]
+    public void LimitsAreEnforcedBeforeMaterializingEvenWhenProductOverflows()
+    {
+        var plan = BatchSpriteExporter.BuildPlan(Project, "x", new() { MaxBatchCombinations = 5 });
+        Assert.True(plan.ExceedsLimit);
+        Assert.Equal(6, plan.TotalCombinations);
+        Assert.Empty(plan.Items);
+        var groups = Enumerable.Range(1, 100).Select(i => new SpriteGroupDefinition($"g{i}", "g", true)).ToArray();
+        var layers = groups.Select(g => new SpriteLayerDefinition(g.GroupId, "x", "x", GroupId: g.GroupId)).ToArray();
+        var huge = BatchSpriteExporter.BuildPlan(Project with { Groups = groups, Layers = layers }, "x", new());
+        Assert.True(huge.ExceedsLimit);
+        Assert.Empty(huge.Items);
+        Assert.Equal(int.MaxValue, huge.TotalCombinations);
+    }
+
+    [Fact]
+    public async Task RefusesCaseInsensitiveCollisionsAndExcessivePlansBeforeRendering()
+    {
+        var definition = Project with { Layers = Project.Layers.Select(l => l.LayerId == "b" ? l with { DisplayName = "POSEA" } : l).ToArray() };
+        var plan = BatchSpriteExporter.BuildPlan(definition, "{body}_{face}.png", new());
+        Assert.Equal(3, plan.CollisionPaths.Count);
+        var output = new FakeWriter();
+        foreach (var invalid in new[] { plan, Plan() with { ExceedsLimit = true } })
+        {
+            var result = await BatchSpriteExporter.ExecuteAsync(definition, invalid, "out", Resolve, new SkiaSpriteCompositor(), output);
+            Assert.Equal(0, result.Succeeded);
+            Assert.Equal(invalid.ExceedsLimit ? DiagnosticCode.ResourceLimitExceeded : DiagnosticCode.CollisionDetected,
+                Assert.Single(result.Diagnostics).Code);
+        }
+        Assert.Empty(output.Files);
+    }
+
+    [Fact]
+    public async Task RendersSelectedLayersAndUsesBoundedAtomicWrites()
+    {
+        var output = new FakeWriter();
+        var calls = new ConcurrentBag<string>();
+        var result = await BatchSpriteExporter.ExecuteAsync(Project, Plan(), "out", (layer, ct) =>
+        {
+            calls.Add(layer.LayerId);
+            return Resolve(layer, ct);
+        }, new SkiaSpriteCompositor(), output, context: new() { Limits = new() { MaxParallelism = 2 } });
+        Assert.Equal((6, 0, false), (result.Succeeded, result.Failed, result.Cancelled));
+        Assert.InRange(output.Peak, 1, 2);
+        Assert.Equal(3, calls.Count(x => x == "b"));
+        Assert.Equal(2, calls.Count(x => x == "y"));
+        Assert.DoesNotContain("hide", calls);
+        Assert.Equal(6, output.Files.Count);
+        Assert.All(output.Files.Values, bytes => Assert.Equal(new byte[] { 137, 80, 78, 71 }, bytes[..4]));
+    }
+
+    [Fact]
+    public async Task ContinuesPastResolverFailuresAndCollectsDiagnostics()
+    {
+        var output = new FakeWriter();
+        var result = await BatchSpriteExporter.ExecuteAsync(Project, Plan("{index}.webp"), "out", (layer, ct) =>
+            layer.LayerId == "a" ? ValueTask.FromResult(Result<DecodedImage>.Fail(DiagnosticCode.MissingCompanion, "missing"))
+                : Resolve(layer, ct), new SkiaSpriteCompositor(), output, webp: true);
+        Assert.Equal((3, 3), (result.Succeeded, result.Failed));
+        Assert.Equal(3, result.Diagnostics.Count);
+        Assert.All(output.Files.Values, bytes => Assert.Equal("WEBP"u8.ToArray(), bytes[8..12]));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CancellationStopsBeforeAnyWrite(bool cancelBefore)
+    {
+        using var cts = new CancellationTokenSource();
+        if (cancelBefore) cts.Cancel();
+        var output = new FakeWriter();
+        var result = await BatchSpriteExporter.ExecuteAsync(Project, Plan(), "out", (layer, ct) =>
+        {
+            cts.Cancel();
+            return Resolve(layer, ct);
+        }, new SkiaSpriteCompositor(), output, context: new() { CancellationToken = cts.Token });
+        Assert.True(result.Cancelled);
+        Assert.Equal(0, result.Failed);
+        Assert.Empty(output.Files);
+    }
+
+    [Fact]
+    public async Task CountsRejectedAtomicWritesAndReportsTheOriginalDiagnostic()
+    {
+        var sink = new ListDiagnosticSink();
+        var output = new FakeWriter { Reject = "Alice_0004.png" };
+        var result = await BatchSpriteExporter.ExecuteAsync(Project, Plan(), "out", Resolve,
+            new SkiaSpriteCompositor(), output, context: new() { Diagnostics = sink });
+        Assert.Equal((5, 1, false), (result.Succeeded, result.Failed, result.Cancelled));
+        var error = Assert.Single(result.Diagnostics);
+        Assert.Equal(output.Reject, error.Source);
+        Assert.Equal(DiagnosticCode.IoError, error.Code);
+        Assert.Equal(error, Assert.Single(sink.Snapshot()));
+    }
+
+    private sealed class FakeWriter : IExtractionService
+    {
+        public ConcurrentDictionary<string, byte[]> Files { get; } = new();
+        public string? Reject { get; init; }
+        public int Peak { get; private set; }
+        private int inFlight;
+        public async ValueTask<Result<string>> WriteBytesAtomicAsync(string outputRoot, string relativePath,
+            ReadOnlyMemory<byte> data, OperationContext context, bool overwrite = true)
+        {
+            lock (Files) Peak = Math.Max(Peak, ++inFlight);
+            await Task.Delay(5, context.CancellationToken);
+            lock (Files) inFlight--;
+            if (relativePath == Reject) return Result<string>.Fail(DiagnosticCode.IoError, "write failed", relativePath);
+            Files[relativePath] = data.ToArray();
+            return Result<string>.Ok(relativePath);
+        }
+
+        public Result<string> ValidateDestinationPath(string root, string path) => throw new NotSupportedException();
+        public IReadOnlyList<string> DetectCollisions(string root, IEnumerable<string> paths) => throw new NotSupportedException();
+        public ValueTask<Result<string>> WriteStreamAtomicAsync(string root, string path, Stream source, OperationContext context,
+            bool overwrite = true) => throw new NotSupportedException();
+    }
+}
