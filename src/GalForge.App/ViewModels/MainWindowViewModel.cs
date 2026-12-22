@@ -35,14 +35,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private CancellationTokenSource? _previewCts;
     private long _previewSeq;
     private string? _lastOpenedRoot;
-    private string? _studioBaseDir;
+    private readonly StudioSessionManager _studio = new();
     private bool _suppressLayerRefresh;
     private bool _suppressTreeSelectionLoad;
     private readonly AudioPreviewService _audioPlayer = new();
     private byte[]? _currentAudioBytes;
     private string? _currentAudioExt;
-    private readonly ConcurrentDictionary<string, byte[]> _studioImageCache = new(StringComparer.OrdinalIgnoreCase);
-    private readonly HashSet<string> _explicitImportedFiles = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty] private int _selectedTabIndex;
     [ObservableProperty] private bool _isDarkTheme = true;
@@ -463,6 +461,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private async Task ConvertSelectedAudioWithToolAsync()
     {
         if (_currentAudioBytes is null || string.IsNullOrEmpty(_currentAudioExt)) return;
+        long seq = Volatile.Read(ref _previewSeq);
+        byte[] sourceBytes = _currentAudioBytes;
+        string sourceExt = _currentAudioExt;
         var config = new ExternalToolConfig(
             "vgmstream",
             "vgmstream-cli",
@@ -473,12 +474,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         string tempRoot = Path.Combine(Path.GetTempPath(), $"galforge-tool-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempRoot);
-        string inputFile = Path.Combine(tempRoot, "input" + _currentAudioExt);
+        string inputFile = Path.Combine(tempRoot, "input" + sourceExt);
         string outputDir = Path.Combine(tempRoot, "out");
         try
         {
-            await File.WriteAllBytesAsync(inputFile, _currentAudioBytes);
+            await File.WriteAllBytesAsync(inputFile, sourceBytes);
             var res = await _externalToolRunner.RunAsync(config, inputFile, outputDir, BuildContext(_lastOpenedRoot, CancellationToken.None));
+            if (seq != Volatile.Read(ref _previewSeq)) return;
+
             if (!res.IsSuccess)
             {
                 AddDiagnostic(res.Error!);
@@ -489,7 +492,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             string? wav = res.Value.OutputFiles.FirstOrDefault(f => f.EndsWith(".wav", StringComparison.OrdinalIgnoreCase));
             if (wav is not null && File.Exists(wav))
             {
-                _currentAudioBytes = await File.ReadAllBytesAsync(wav);
+                byte[] converted = await File.ReadAllBytesAsync(wav);
+                if (seq != Volatile.Read(ref _previewSeq)) return;
+                _currentAudioBytes = converted;
                 _currentAudioExt = ".wav";
                 AudioStatus = $"转换完成 ({FormatSize(_currentAudioBytes.Length)}) — 可点击播放";
                 PlayAudioPreview();
@@ -564,8 +569,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             if (metaRes.IsSuccess && metaRes.Value.Count > 0)
             {
                 var def = metaRes.Value[0];
-                _studioImageCache.Clear();
-                _explicitImportedFiles.Clear();
+                _studio.Clear();
                 DecodedImageSet? selfDecodedSet = null;
                 try
                 {
@@ -586,19 +590,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                             continue;
                         }
 
-                        // Self-referenced multi-layer image (G00/HG3/PNA).
                         if (selfDecodedSet is not null &&
                             layer.SubImageIndex is >= 0 && layer.SubImageIndex < selfDecodedSet.Images.Count &&
                             (string.Equals(layer.SourceRef, node.Name, StringComparison.OrdinalIgnoreCase) ||
                              string.Equals(Path.GetFileName(layer.SourceRef), node.Name, StringComparison.OrdinalIgnoreCase)))
                         {
-                            string uniqueKey = $"vfs:{node.Id.Value}#{layer.SubImageIndex.Value}";
-                            if (!_studioImageCache.ContainsKey(uniqueKey))
+                            string uniqueKey = StudioSessionManager.MakeVfsKey(_vfs.SessionId, node.Id.Value, layer.SubImageIndex.Value);
+                            if (!_studio.ImageCache.ContainsKey(uniqueKey))
                             {
                                 var enc = _compositor.EncodePng(selfDecodedSet.Images[layer.SubImageIndex.Value]);
                                 if (enc.IsSuccess)
                                 {
-                                    _studioImageCache[uniqueKey] = enc.Value;
+                                    _studio.ImageCache[uniqueKey] = enc.Value;
                                     cachedCount++;
                                 }
                             }
@@ -621,8 +624,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                         }
 
                         int subIdx = layer.SubImageIndex is >= 0 ? layer.SubImageIndex.Value : 0;
-                        string compKey = $"vfs:{node.Id.Value}:comp:{norm.Value}#{subIdx}";
-                        if (!_studioImageCache.ContainsKey(compKey))
+                        string compKey = StudioSessionManager.MakeVfsCompanionKey(_vfs.SessionId, node.Id.Value, norm.Value, subIdx);
+                        if (!_studio.ImageCache.ContainsKey(compKey))
                         {
                             var compOpen = await nodeCtx.CompanionResolver.TryOpenCompanionAsync(norm.Value, nodeCtx);
                             if (!compOpen.IsSuccess)
@@ -647,7 +650,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                                     var enc = _compositor.EncodePng(compSet.Images[idxClamped]);
                                     if (enc.IsSuccess)
                                     {
-                                        _studioImageCache[compKey] = enc.Value;
+                                        _studio.ImageCache[compKey] = enc.Value;
                                         cachedCount++;
                                     }
                                     rewrittenLayers.Add(layer with { SourceRef = compKey });
@@ -657,7 +660,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
                             if (compSrc.Length <= ctx.Limits.MaxDecodedImageBytes)
                             {
-                                _studioImageCache[compKey] = await compSrc.ReadAllBytesBoundedAsync(ctx.Limits.MaxDecodedImageBytes);
+                                _studio.ImageCache[compKey] = await compSrc.ReadAllBytesBoundedAsync(ctx.Limits.MaxDecodedImageBytes);
                                 cachedCount++;
                             }
                         }
@@ -689,15 +692,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 int w = set.CanvasWidth ?? set.Images[0].Width;
                 int h = set.CanvasHeight ?? set.Images[0].Height;
                 StudioLayers.Clear();
-                _studioImageCache.Clear();
-                _explicitImportedFiles.Clear();
+                _studio.Clear();
                 for (int i = 0; i < set.Images.Count; i++)
                 {
                     var img = set.Images[i];
                     var enc = _compositor.EncodePng(img);
                     if (!enc.IsSuccess) continue;
-                    string key = $"vfs:{node.Id.Value}#{i}";
-                    _studioImageCache[key] = enc.Value;
+                    string key = StudioSessionManager.MakeVfsKey(_vfs.SessionId, node.Id.Value, i);
+                    _studio.ImageCache[key] = enc.Value;
                     StudioLayers.Add(CreateTrackedLayer(new SpriteLayerDefinition(
                         $"layer_{i}", img.Name ?? $"{node.Name}_{i}", key, img.OffsetX, img.OffsetY, i, true)));
                 }
@@ -720,8 +722,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
 
         using var singleImg = decodedSingle.Value;
-        string singleKey = $"vfs:{node.Id.Value}";
-        _studioImageCache[singleKey] = pngBytes;
+        string singleKey = StudioSessionManager.MakeVfsKey(_vfs.SessionId, node.Id.Value);
+        _studio.ImageCache[singleKey] = pngBytes;
 
         StudioLayers.Add(CreateTrackedLayer(new SpriteLayerDefinition(
             Guid.NewGuid().ToString("N")[..8], node.Name, singleKey, 0, 0, StudioLayers.Count, true)));
@@ -738,6 +740,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         foreach (string fp in filePaths)
         {
             string full = Path.GetFullPath(fp);
+            long fileLen = new FileInfo(full).Length;
+            if (fileLen > ResourceLimits.Default.MaxDecodedImageBytes)
+            {
+                AddDiagnostic(DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"图像文件超出大小上限: {full}", full));
+                continue;
+            }
+
             byte[] bytes = await File.ReadAllBytesAsync(full);
             var dec = StraightAlphaImageDecoder.DecodeBytes(bytes, ResourceLimits.Default, full);
             if (!dec.IsSuccess)
@@ -746,9 +755,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 continue;
             }
             using var img = dec.Value;
-            string key = $"local:{Guid.NewGuid():N}:{Path.GetFileName(full)}";
-            _studioImageCache[key] = bytes;
-            _explicitImportedFiles.Add(key);
+            string key = StudioSessionManager.MakeLocalKey(full);
+            _studio.ImageCache[key] = bytes;
 
             if (StudioLayers.Count == 0)
             {
@@ -775,7 +783,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public async Task ImportStudioFolderAsync(string folderPath)
     {
         if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
-        var imgFiles = Directory.EnumerateFiles(folderPath, "*", new EnumerationOptions { RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint })
+        var rootCheck = SafePathValidator.ValidateRootPath(folderPath);
+        if (!rootCheck.IsSuccess)
+        {
+            AddDiagnostic(rootCheck.Error!);
+            StudioHint = rootCheck.Error!.Message;
+            return;
+        }
+
+        var imgFiles = Directory.EnumerateFiles(rootCheck.Value, "*", new EnumerationOptions { RecurseSubdirectories = false, AttributesToSkip = FileAttributes.ReparsePoint })
             .Where(static f => !SafePathValidator.IsReparsePoint(f) &&
                                Path.GetExtension(f).ToLowerInvariant() is ".png" or ".webp" or ".bmp" or ".jpg" or ".jpeg")
             .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase)
@@ -801,19 +817,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        _studioImageCache.Clear();
-        _explicitImportedFiles.Clear();
+        _studio.Clear();
         var relFiles = new List<(string FilePath, int Width, int Height)>(imgFiles.Length);
         foreach (var item in imgFiles)
         {
-            string rel = Path.GetRelativePath(folderPath, item.FilePath).Replace('\\', '/');
-            _studioImageCache[rel] = await File.ReadAllBytesAsync(item.FilePath);
+            long fileLen = new FileInfo(item.FilePath).Length;
+            if (fileLen > ResourceLimits.Default.MaxDecodedImageBytes)
+            {
+                AddDiagnostic(DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"图像文件超出大小上限: {item.FilePath}", item.FilePath));
+                continue;
+            }
+            string rel = Path.GetRelativePath(rootCheck.Value, item.FilePath).Replace('\\', '/');
+            _studio.ImageCache[rel] = await File.ReadAllBytesAsync(item.FilePath);
             relFiles.Add((rel, item.Width, item.Height));
         }
 
-        string name = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (relFiles.Count == 0) return;
+
+        string name = Path.GetFileName(rootCheck.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         var def = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(name) ? "sprite" : name, relFiles);
-        LoadComposition(def, folderPath);
+        LoadComposition(def, rootCheck.Value);
         await RefreshStudioPreviewAsync();
         StudioHint = $"智能分组完成：{def.Groups.Count} 组，{def.Layers.Count} 层";
     }
@@ -821,40 +844,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public async Task SaveStudioProjectAsync(string outputPath)
     {
         if (StudioLayers.Count == 0) return;
-        string fullOut = Path.GetFullPath(outputPath);
-        string outDir = Path.GetDirectoryName(fullOut) ?? Path.GetPathRoot(fullOut)!;
-        string assetsFolderName = Path.GetFileNameWithoutExtension(fullOut) + "_layers";
-        string assetsDir = Path.Combine(outDir, assetsFolderName);
-
-        var updatedLayers = new List<SpriteLayerDefinition>(StudioLayers.Count);
-        int savedAssetIdx = 0;
-
-        foreach (var layerVm in StudioLayers)
+        var saved = await _studio.SaveProjectPortableAsync(
+            outputPath,
+            BuildCurrentComposition(),
+            _extractionService,
+            BuildContext(null, CancellationToken.None));
+        if (!saved.IsSuccess)
         {
-            var def = layerVm.ToDefinition();
-            if (def.SourceRef.StartsWith("vfs:", StringComparison.OrdinalIgnoreCase) ||
-                def.SourceRef.StartsWith("local:", StringComparison.OrdinalIgnoreCase))
-            {
-                if (_studioImageCache.TryGetValue(def.SourceRef, out var bytes))
-                {
-                    string relAsset = $"{assetsFolderName}/layer_{savedAssetIdx++:D3}.png";
-                    var wr = await _extractionService.WriteBytesAtomicAsync(outDir, relAsset, bytes, BuildContext(null, CancellationToken.None), overwrite: true);
-                    if (wr.IsSuccess)
-                    {
-                        def = def with { SourceRef = relAsset };
-                    }
-                    else
-                    {
-                        AddDiagnostic(wr.Error!);
-                    }
-                }
-            }
-            updatedLayers.Add(def);
+            AddDiagnostic(saved.Error!);
+            StatusText = $"保存项目失败（已中止，避免覆盖或损坏）: {saved.Error!.Message}";
+            return;
         }
 
-        var portable = BuildCurrentComposition() with { Layers = updatedLayers };
-        await SpriteProjectSerializer.SaveToFileAsync(fullOut, portable);
-        StatusText = $"项目已保存（含可移植图层路径）: {fullOut}";
+        LoadComposition(saved.Value, _studio.AuthorizedBaseDir);
+        StatusText = $"项目已安全保存（含可移植图层路径）: {outputPath}";
     }
 
     public async Task LoadStudioProjectAsync(string projectPath)
@@ -867,8 +870,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        _studioImageCache.Clear();
-        _explicitImportedFiles.Clear();
+        _studio.Clear();
         LoadComposition(loaded.Value, Path.GetDirectoryName(Path.GetFullPath(projectPath)));
         await RefreshStudioPreviewAsync();
         StatusText = $"已打开项目: {loaded.Value.Name}";
@@ -878,8 +880,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         if (StudioLayers.Count == 0) return;
         var comp = BuildCurrentComposition();
-        var cacheSnapshot = new Dictionary<string, byte[]>(_studioImageCache, StringComparer.OrdinalIgnoreCase);
-        var mergedRes = await _compositor.RenderAsync(comp, (l, ct) => ResolveLayerFromSnapshotAsync(l, cacheSnapshot, _studioBaseDir, ct), new SpriteRenderOptions(TrimTransparent: false));
+        var cacheSnapshot = _studio.CreateSnapshot();
+        var mergedRes = await _compositor.RenderAsync(
+            comp,
+            (l, ct) => StudioSessionManager.ResolveLayerFromSnapshotAsync(l, cacheSnapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, ct),
+            new SpriteRenderOptions(TrimTransparent: false));
         if (!mergedRes.IsSuccess)
         {
             AddDiagnostic(mergedRes.Error!);
@@ -893,7 +898,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         {
             foreach (var layer in comp.Layers)
             {
-                var r = await ResolveLayerFromSnapshotAsync(layer, cacheSnapshot, _studioBaseDir, CancellationToken.None);
+                var r = await StudioSessionManager.ResolveLayerFromSnapshotAsync(layer, cacheSnapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, CancellationToken.None);
                 if (!r.IsSuccess)
                 {
                     AddDiagnostic(r.Error!);
@@ -938,16 +943,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             return;
         }
 
-        // Preload immutable snapshot so parallel BatchSpriteExporter workers never mutate shared dictionary.
-        var cacheSnapshot = new Dictionary<string, byte[]>(_studioImageCache, StringComparer.OrdinalIgnoreCase);
-        string? baseDirSnapshot = _studioBaseDir;
+        var cacheSnapshot = _studio.CreateSnapshot();
+        string? baseDirSnapshot = _studio.AuthorizedBaseDir;
         foreach (var layer in comp.Layers)
         {
             if (cacheSnapshot.ContainsKey(layer.SourceRef) || string.IsNullOrEmpty(baseDirSnapshot)) continue;
             var safe = SafePathValidator.ResolveSafeFullPath(baseDirSnapshot, layer.SourceRef);
             if (safe.IsSuccess && File.Exists(safe.Value))
             {
-                cacheSnapshot[layer.SourceRef] = await File.ReadAllBytesAsync(safe.Value);
+                long len = new FileInfo(safe.Value).Length;
+                if (len <= ResourceLimits.Default.MaxDecodedImageBytes)
+                {
+                    cacheSnapshot[layer.SourceRef] = await File.ReadAllBytesAsync(safe.Value);
+                }
             }
         }
 
@@ -969,7 +977,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 comp,
                 plan,
                 outputDirectory,
-                (l, ct) => ResolveLayerFromSnapshotAsync(l, cacheSnapshot, baseDirSnapshot, ct),
+                (l, ct) => StudioSessionManager.ResolveLayerFromSnapshotAsync(l, cacheSnapshot, baseDirSnapshot, ResourceLimits.Default, ct),
                 _compositor,
                 _extractionService,
                 new SpriteRenderOptions(TrimTransparent: TrimOnExport),
@@ -1000,9 +1008,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         var baseLayer = StudioLayers.OrderBy(l => l.ZIndex).FirstOrDefault(l => !ReferenceEquals(l, SelectedStudioLayer));
         if (baseLayer is null) return;
 
-        var snapshot = new Dictionary<string, byte[]>(_studioImageCache, StringComparer.OrdinalIgnoreCase);
-        var baseRes = await ResolveLayerFromSnapshotAsync(baseLayer.ToDefinition(), snapshot, _studioBaseDir, CancellationToken.None);
-        var ovRes = await ResolveLayerFromSnapshotAsync(SelectedStudioLayer.ToDefinition(), snapshot, _studioBaseDir, CancellationToken.None);
+        var snapshot = _studio.CreateSnapshot();
+        var baseRes = await StudioSessionManager.ResolveLayerFromSnapshotAsync(baseLayer.ToDefinition(), snapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, CancellationToken.None);
+        var ovRes = await StudioSessionManager.ResolveLayerFromSnapshotAsync(SelectedStudioLayer.ToDefinition(), snapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, CancellationToken.None);
         if (!baseRes.IsSuccess || !ovRes.IsSuccess)
         {
             AlignResultText = "无法读取基准层或目标层像素";
@@ -1053,8 +1061,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
 
         var comp = BuildCurrentComposition();
-        var snapshot = new Dictionary<string, byte[]>(_studioImageCache, StringComparer.OrdinalIgnoreCase);
-        var res = await _compositor.RenderAsync(comp, (l, ct) => ResolveLayerFromSnapshotAsync(l, snapshot, _studioBaseDir, ct), new SpriteRenderOptions(TrimTransparent: false));
+        var snapshot = _studio.CreateSnapshot();
+        var res = await _compositor.RenderAsync(
+            comp,
+            (l, ct) => StudioSessionManager.ResolveLayerFromSnapshotAsync(l, snapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, ct),
+            new SpriteRenderOptions(TrimTransparent: false));
         if (!res.IsSuccess)
         {
             AddDiagnostic(res.Error!);
@@ -1079,8 +1090,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         if (StudioLayers.Count == 0) return;
         var comp = BuildCurrentComposition();
-        var snapshot = new Dictionary<string, byte[]>(_studioImageCache, StringComparer.OrdinalIgnoreCase);
-        var res = await _compositor.RenderAsync(comp, (l, ct) => ResolveLayerFromSnapshotAsync(l, snapshot, _studioBaseDir, ct), new SpriteRenderOptions(TrimTransparent: TrimOnExport));
+        var snapshot = _studio.CreateSnapshot();
+        var res = await _compositor.RenderAsync(
+            comp,
+            (l, ct) => StudioSessionManager.ResolveLayerFromSnapshotAsync(l, snapshot, _studio.AuthorizedBaseDir, ResourceLimits.Default, ct),
+            new SpriteRenderOptions(TrimTransparent: TrimOnExport));
         if (!res.IsSuccess)
         {
             AddDiagnostic(res.Error!);
@@ -1230,7 +1244,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private void LoadComposition(SpriteCompositionDefinition def, string? baseDir)
     {
-        _studioBaseDir = baseDir;
+        _studio.AuthorizedBaseDir = baseDir;
         StudioTitle = def.Name;
         StudioCanvasWidth = Math.Max(1, def.CanvasWidth);
         StudioCanvasHeight = Math.Max(1, def.CanvasHeight);
@@ -1252,43 +1266,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         Math.Max(1, StudioCanvasHeight),
         StudioGroups.ToArray(),
         StudioLayers.Select(l => l.ToDefinition()).ToArray());
-
-    private static ValueTask<Result<DecodedImage>> ResolveLayerFromSnapshotAsync(
-        SpriteLayerDefinition layer,
-        IReadOnlyDictionary<string, byte[]> cacheSnapshot,
-        string? authorizedBaseDir,
-        CancellationToken ct)
-    {
-        ct.ThrowIfCancellationRequested();
-
-        byte[]? bytes = null;
-        if (cacheSnapshot.TryGetValue(layer.SourceRef, out var cached))
-        {
-            bytes = cached;
-        }
-        else if (!string.IsNullOrEmpty(authorizedBaseDir))
-        {
-            // Strictly restrict disk resolution inside authorizedBaseDir (no absolute paths, no traversal, no cwd fallback).
-            var safe = SafePathValidator.ResolveSafeFullPath(authorizedBaseDir, layer.SourceRef);
-            if (!safe.IsSuccess)
-            {
-                return ValueTask.FromResult(safe.MapFailure<DecodedImage>());
-            }
-
-            if (File.Exists(safe.Value))
-            {
-                bytes = File.ReadAllBytes(safe.Value);
-            }
-        }
-
-        if (bytes is null)
-        {
-            return ValueTask.FromResult(Result<DecodedImage>.Fail(
-                DiagnosticCode.MissingCompanion, $"找不到图层图像: {layer.SourceRef}", layer.LayerId));
-        }
-
-        return ValueTask.FromResult(StraightAlphaImageDecoder.DecodeBytes(bytes, ResourceLimits.Default, layer.LayerId));
-    }
 
     private void ReindexLayers()
     {

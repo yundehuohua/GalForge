@@ -14,14 +14,15 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
+    private sealed record CatalogSnapshot(SchemeCatalogDocument BuiltIn, UserKeyOverride[] UserOverrides);
+
     private readonly string _builtInPath;
     private readonly string _userOverridesPath;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private volatile SchemeCatalogDocument _builtIn = new(1, string.Empty, Array.Empty<SchemeCatalogEntry>());
-    private volatile UserKeyOverride[] _userOverrides = [];
+    private volatile CatalogSnapshot _snapshot = new(new(1, string.Empty, Array.Empty<SchemeCatalogEntry>()), []);
 
-    public SchemeCatalogDocument BuiltIn => _builtIn;
-    public IReadOnlyList<UserKeyOverride> UserOverrides => _userOverrides;
+    public SchemeCatalogDocument BuiltIn => _snapshot.BuiltIn;
+    public IReadOnlyList<UserKeyOverride> UserOverrides => _snapshot.UserOverrides;
 
     public JsonSchemeCatalog(string? builtInPath = null, string? userOverridesPath = null)
     {
@@ -37,7 +38,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            SchemeCatalogDocument newBuiltIn = _builtIn;
+            SchemeCatalogDocument newBuiltIn = _snapshot.BuiltIn;
             if (File.Exists(_builtInPath))
             {
                 await using var stream = File.OpenRead(_builtInPath);
@@ -63,9 +64,8 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
                 newOverrides = list.Where(static x => x is not null && !string.IsNullOrWhiteSpace(x.Id)).ToArray();
             }
 
-            // Swap validated snapshots atomically so failed reloads never wipe live state.
-            _builtIn = newBuiltIn;
-            _userOverrides = newOverrides;
+            // Single atomic snapshot swap so readers never see mixed-generation state.
+            _snapshot = new CatalogSnapshot(newBuiltIn, newOverrides);
         }
         finally
         {
@@ -79,13 +79,14 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var next = _userOverrides.ToList();
+            var current = _snapshot;
+            var next = current.UserOverrides.ToList();
             int idx = next.FindIndex(x => string.Equals(x.Id, keyOverride.Id, StringComparison.OrdinalIgnoreCase));
             if (idx >= 0) next[idx] = keyOverride;
             else next.Add(keyOverride);
 
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _userOverrides = next.ToArray();
+            _snapshot = new CatalogSnapshot(current.BuiltIn, next.ToArray());
         }
         finally
         {
@@ -98,11 +99,12 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            var next = _userOverrides
+            var current = _snapshot;
+            var next = current.UserOverrides
                 .Where(x => !string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _userOverrides = next.ToArray();
+            _snapshot = new CatalogSnapshot(current.BuiltIn, next.ToArray());
         }
         finally
         {
@@ -112,7 +114,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
 
     public IKeyMaterialProvider BuildKeyProvider(string? gameFolderPath = null, IKeyMaterialProvider? extraKeys = null)
     {
-        var snapshot = _userOverrides;
+        var snapshot = _snapshot.UserOverrides;
         var dict = new DictionaryKeyMaterialProvider();
         string? folderName = string.IsNullOrWhiteSpace(gameFolderPath)
             ? null

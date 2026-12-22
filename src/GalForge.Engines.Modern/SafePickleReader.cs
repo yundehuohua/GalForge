@@ -24,6 +24,7 @@ public static class SafePickleReader
         long maxTotalMaterializedBytes = 64L * 1024 * 1024,
         CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var stack = new List<object?>(64);
         var memo = new Dictionary<int, object?>();
         int pos = 0;
@@ -49,7 +50,7 @@ public static class SafePickleReader
 
         while (pos < data.Length)
         {
-            if ((++ops & 0x3FFF) == 0) cancellationToken.ThrowIfCancellationRequested();
+            if ((++ops & 0xFF) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (ops > MaxOps) throw new InvalidDataException("Pickle opcode limit exceeded.");
             if (stack.Count > MaxStackDepth) throw new InvalidDataException("Pickle stack depth limit exceeded.");
 

@@ -126,7 +126,7 @@ public sealed class AsarArchiveFormat : IArchiveFormat
                 return DiagnosticMessage.Error(DiagnosticCode.ResourceLimitExceeded, $"ASAR entry count exceeds limit ({maxEntries}).", relPath);
             }
 
-            if (!val.TryGetProperty("size", out var sz) || !sz.TryGetInt64(out long size) || size < 0)
+            if (!val.TryGetProperty("size", out var sz) || sz.ValueKind != JsonValueKind.Number || !sz.TryGetInt64(out long size) || size < 0)
             {
                 return DiagnosticMessage.Error(DiagnosticCode.MalformedData, $"ASAR entry '{relPath}' is missing a valid non-negative 'size'.", relPath);
             }

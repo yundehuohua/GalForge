@@ -470,7 +470,7 @@ static async Task<Result> CollectNodesAsync(
         {
             if (archiveDepth >= ctx.Limits.MaxNestingDepth)
             {
-                ctx.Diagnostics.Report(DiagnosticMessage.Warn(
+                ctx.Diagnostics.Report(DiagnosticMessage.Error(
                     DiagnosticCode.ResourceLimitExceeded,
                     $"Stopped descending nested archive beyond depth {ctx.Limits.MaxNestingDepth}: {child.DisplayPath}",
                     child.DisplayPath));

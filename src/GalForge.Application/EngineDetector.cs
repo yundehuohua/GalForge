@@ -18,14 +18,13 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
             return ValueTask.FromResult(Result<GameInspectionReport>.Fail(DiagnosticCode.IoError, "Directory path is empty."));
         }
 
-        string fullPath = Path.GetFullPath(directoryPath);
-        if (SafePathValidator.IsReparsePoint(fullPath))
+        var rootCheck = SafePathValidator.ValidateRootPath(directoryPath);
+        if (!rootCheck.IsSuccess)
         {
-            return ValueTask.FromResult(Result<GameInspectionReport>.Fail(
-                DiagnosticCode.PathValidationFailed,
-                $"Selected path is a reparse point or symlink: {fullPath}",
-                fullPath));
+            return ValueTask.FromResult(rootCheck.MapFailure<GameInspectionReport>());
         }
+
+        string fullPath = rootCheck.Value;
 
         bool isSingleFile = File.Exists(fullPath);
         if (!isSingleFile && !Directory.Exists(fullPath))

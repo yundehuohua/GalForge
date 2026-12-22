@@ -105,7 +105,7 @@ public static class SafePathValidator
         return Result<string>.Ok(string.Join('/', normalized));
     }
 
-    public static Result<string> ResolveSafeFullPath(string rootDirectory, string relativePath)
+    public static Result<string> ValidateRootPath(string rootDirectory)
     {
         if (string.IsNullOrWhiteSpace(rootDirectory) || rootDirectory.Contains('\0'))
         {
@@ -133,6 +133,19 @@ public static class SafePathValidator
         {
             return rootReparseCheck.MapFailure<string>();
         }
+
+        return Result<string>.Ok(fullRootRaw);
+    }
+
+    public static Result<string> ResolveSafeFullPath(string rootDirectory, string relativePath)
+    {
+        var rootRes = ValidateRootPath(rootDirectory);
+        if (!rootRes.IsSuccess)
+        {
+            return rootRes;
+        }
+
+        string fullRootRaw = rootRes.Value;
 
         var relResult = NormalizeRelativePath(relativePath);
         if (!relResult.IsSuccess)

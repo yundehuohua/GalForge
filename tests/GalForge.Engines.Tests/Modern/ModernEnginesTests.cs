@@ -415,10 +415,10 @@ public sealed class ModernEnginesTests
     [Fact]
     public async Task UnityAssetsProbesExtensionlessCabAndValidatesStreamCompanion()
     {
-        // Extensionless Unity v22 header (48+ bytes)
+        // Extensionless Unity v22 header (48+ bytes: legacy 0/4/12 are 0, metadataSize at 20, fileSize64 at 24, dataOffset64 at 32)
         byte[] cab = new byte[64];
-        BinaryPrimitives.WriteUInt32BigEndian(cab.AsSpan(0, 4), 16); // metadataSize
         BinaryPrimitives.WriteUInt32BigEndian(cab.AsSpan(8, 4), 22); // format v22
+        BinaryPrimitives.WriteUInt32BigEndian(cab.AsSpan(20, 4), 16); // metadataSize
         BinaryPrimitives.WriteUInt64BigEndian(cab.AsSpan(24, 8), 64); // fileSize64
         BinaryPrimitives.WriteUInt64BigEndian(cab.AsSpan(32, 8), 48); // dataOffset64
         using (var src = new MemoryBinarySource(cab))

@@ -1,0 +1,245 @@
+using System.Collections.Concurrent;
+using GalForge.Core.Catalog;
+using GalForge.Core.Media;
+using GalForge.Core.Operations;
+using GalForge.Core.Studio;
+using GalForge.Infrastructure.Security;
+using GalForge.Studio;
+
+namespace GalForge.Application;
+
+/// <summary>
+/// Manages Studio layer asset caching with session-unique keys (preventing cross-VFS collisions),
+/// bounded file reading, and non-overwriting portable project Save / Save As persistence.
+/// </summary>
+public sealed class StudioSessionManager
+{
+    public ConcurrentDictionary<string, byte[]> ImageCache { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public string? AuthorizedBaseDir { get; set; }
+
+    public static string MakeVfsKey(string vfsSessionId, string nodeId, int? subImageIndex = null)
+        => subImageIndex.HasValue
+            ? $"vfs:{vfsSessionId}:{nodeId}#{subImageIndex.Value}"
+            : $"vfs:{vfsSessionId}:{nodeId}";
+
+    public static string MakeVfsCompanionKey(string vfsSessionId, string nodeId, string normalizedRef, int subImageIndex)
+        => $"vfs:{vfsSessionId}:{nodeId}:comp:{normalizedRef}#{subImageIndex}";
+
+    public static string MakeLocalKey(string fileName)
+        => $"local:{Guid.NewGuid():N}:{Path.GetFileName(fileName)}";
+
+    public void Clear()
+    {
+        ImageCache.Clear();
+        AuthorizedBaseDir = null;
+    }
+
+    public Dictionary<string, byte[]> CreateSnapshot()
+        => new(ImageCache, StringComparer.OrdinalIgnoreCase);
+
+    public async ValueTask<Result<SpriteCompositionDefinition>> SaveProjectPortableAsync(
+        string projectOutputPath,
+        SpriteCompositionDefinition composition,
+        IExtractionService extractionService,
+        OperationContext context)
+    {
+        string fullOut = Path.GetFullPath(projectOutputPath);
+        string outDir = Path.GetDirectoryName(fullOut) ?? Path.GetPathRoot(fullOut)!;
+        var outRootCheck = SafePathValidator.ValidateRootPath(outDir);
+        if (!outRootCheck.IsSuccess)
+        {
+            return outRootCheck.MapFailure<SpriteCompositionDefinition>();
+        }
+
+        string safeOutDir = outRootCheck.Value;
+        string assetsFolderName = Path.GetFileNameWithoutExtension(fullOut) + "_layers";
+        string assetsDir = Path.Combine(safeOutDir, assetsFolderName);
+
+        bool sameBaseDir = !string.IsNullOrEmpty(AuthorizedBaseDir) &&
+                           string.Equals(Path.GetFullPath(AuthorizedBaseDir), safeOutDir, StringComparison.OrdinalIgnoreCase);
+
+        // Reserve ALL existing files inside <stem>_layers/ AND all kept layer references so nothing is ever overwritten!
+        var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(assetsDir))
+        {
+            foreach (string existing in Directory.EnumerateFiles(assetsDir, "*", new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint }))
+            {
+                reserved.Add(Path.GetFullPath(existing));
+            }
+        }
+
+        var updatedLayers = new List<SpriteLayerDefinition>(composition.Layers.Count);
+        foreach (var layer in composition.Layers)
+        {
+            if (!IsVirtualKey(layer.SourceRef) && sameBaseDir)
+            {
+                var safeExisting = SafePathValidator.ResolveSafeFullPath(safeOutDir, layer.SourceRef);
+                if (safeExisting.IsSuccess && File.Exists(safeExisting.Value))
+                {
+                    reserved.Add(safeExisting.Value);
+                }
+            }
+        }
+
+        int nextIdx = 0;
+        var pendingWrites = new List<(string RelPath, byte[] Bytes)>();
+
+        foreach (var layer in composition.Layers)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+
+            // Keep existing relative layer file intact when saving in place.
+            if (!IsVirtualKey(layer.SourceRef) && sameBaseDir)
+            {
+                var safeExisting = SafePathValidator.ResolveSafeFullPath(safeOutDir, layer.SourceRef);
+                if (!safeExisting.IsSuccess)
+                {
+                    return safeExisting.MapFailure<SpriteCompositionDefinition>();
+                }
+                if (!File.Exists(safeExisting.Value))
+                {
+                    return Result<SpriteCompositionDefinition>.Fail(
+                        DiagnosticCode.MissingCompanion,
+                        $"Layer asset not found during save: {layer.SourceRef}",
+                        layer.LayerId);
+                }
+                updatedLayers.Add(layer);
+                continue;
+            }
+
+            // Otherwise materialize cached bytes or copy from AuthorizedBaseDir (Save As) to a fresh non-colliding file.
+            var bytesRes = await ReadLayerBytesBoundedAsync(layer.SourceRef, context.Limits, context.CancellationToken).ConfigureAwait(false);
+            if (!bytesRes.IsSuccess)
+            {
+                return bytesRes.MapFailure<SpriteCompositionDefinition>();
+            }
+
+            string relAsset;
+            while (true)
+            {
+                relAsset = $"{assetsFolderName}/layer_{nextIdx++:D3}.png";
+                var destCheck = SafePathValidator.ResolveSafeFullPath(safeOutDir, relAsset);
+                if (!destCheck.IsSuccess)
+                {
+                    return destCheck.MapFailure<SpriteCompositionDefinition>();
+                }
+
+                if (reserved.Add(destCheck.Value) && !File.Exists(destCheck.Value))
+                {
+                    break;
+                }
+            }
+
+            pendingWrites.Add((relAsset, bytesRes.Value));
+            updatedLayers.Add(layer with { SourceRef = relAsset });
+        }
+
+        // Write every new layer asset atomically with overwrite: false. Abort before touching JSON if ANY write fails!
+        foreach (var (relPath, bytes) in pendingWrites)
+        {
+            var wr = await extractionService.WriteBytesAtomicAsync(safeOutDir, relPath, bytes, context, overwrite: false)
+                .ConfigureAwait(false);
+            if (!wr.IsSuccess)
+            {
+                return wr.MapFailure<SpriteCompositionDefinition>();
+            }
+        }
+
+        var updatedComp = composition with { Layers = updatedLayers };
+        await SpriteProjectSerializer.SaveToFileAsync(fullOut, updatedComp, context.CancellationToken).ConfigureAwait(false);
+        AuthorizedBaseDir = safeOutDir;
+        return Result<SpriteCompositionDefinition>.Ok(updatedComp);
+    }
+
+    public async ValueTask<Result<byte[]>> ReadLayerBytesBoundedAsync(
+        string sourceRef,
+        ResourceLimits limits,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (ImageCache.TryGetValue(sourceRef, out var cached))
+        {
+            if (cached.LongLength > limits.MaxDecodedImageBytes)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, $"Cached layer exceeds byte limit: {sourceRef}");
+            }
+            return Result<byte[]>.Ok(cached);
+        }
+
+        if (string.IsNullOrEmpty(AuthorizedBaseDir))
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer asset not found in cache and no project directory is active: {sourceRef}", sourceRef);
+        }
+
+        var safe = SafePathValidator.ResolveSafeFullPath(AuthorizedBaseDir, sourceRef);
+        if (!safe.IsSuccess)
+        {
+            return safe.MapFailure<byte[]>();
+        }
+
+        if (!File.Exists(safe.Value))
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Layer image file not found: {sourceRef}", sourceRef);
+        }
+
+        long fileLen = new FileInfo(safe.Value).Length;
+        if (fileLen > limits.MaxDecodedImageBytes)
+        {
+            return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, $"Layer image file ({fileLen} bytes) exceeds limit ({limits.MaxDecodedImageBytes}).", sourceRef);
+        }
+
+        byte[] bytes = await File.ReadAllBytesAsync(safe.Value, cancellationToken).ConfigureAwait(false);
+        return Result<byte[]>.Ok(bytes);
+    }
+
+    public static ValueTask<Result<DecodedImage>> ResolveLayerFromSnapshotAsync(
+        SpriteLayerDefinition layer,
+        IReadOnlyDictionary<string, byte[]> cacheSnapshot,
+        string? authorizedBaseDir,
+        ResourceLimits limits,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        byte[]? bytes = null;
+        if (cacheSnapshot.TryGetValue(layer.SourceRef, out var cached))
+        {
+            bytes = cached;
+        }
+        else if (!string.IsNullOrEmpty(authorizedBaseDir))
+        {
+            var safe = SafePathValidator.ResolveSafeFullPath(authorizedBaseDir, layer.SourceRef);
+            if (!safe.IsSuccess)
+            {
+                return ValueTask.FromResult(safe.MapFailure<DecodedImage>());
+            }
+
+            if (File.Exists(safe.Value))
+            {
+                long len = new FileInfo(safe.Value).Length;
+                if (len > limits.MaxDecodedImageBytes)
+                {
+                    return ValueTask.FromResult(Result<DecodedImage>.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"Layer image file ({len} bytes) exceeds limit ({limits.MaxDecodedImageBytes}).",
+                        layer.LayerId));
+                }
+
+                bytes = File.ReadAllBytes(safe.Value);
+            }
+        }
+
+        if (bytes is null)
+        {
+            return ValueTask.FromResult(Result<DecodedImage>.Fail(
+                DiagnosticCode.MissingCompanion, $"找不到图层图像: {layer.SourceRef}", layer.LayerId));
+        }
+
+        return ValueTask.FromResult(StraightAlphaImageDecoder.DecodeBytes(bytes, limits, layer.LayerId));
+    }
+
+    public static bool IsVirtualKey(string sourceRef)
+        => sourceRef.StartsWith("vfs:", StringComparison.OrdinalIgnoreCase) ||
+           sourceRef.StartsWith("local:", StringComparison.OrdinalIgnoreCase);
+}

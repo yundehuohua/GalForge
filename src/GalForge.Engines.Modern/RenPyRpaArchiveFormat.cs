@@ -108,6 +108,9 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
             }
 
             long aggregatePrefixBytes = 0;
+            long totalSegmentRefs = 0;
+            long maxTotalSegmentRefs = checked((long)context.Limits.MaxEntryCount * 4L);
+            var validatedSegmentLists = new Dictionary<List<object?>, (RpaSegment[] Segments, long PackedSum, long UnpackedSum)>(ReferenceEqualityComparer.Instance);
             var items = new List<RpaEntry>();
             foreach (var (kObj, vObj) in dict)
             {
@@ -130,33 +133,48 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
                     return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' has invalid segment list.", virtualName);
                 }
 
-                var segments = new List<RpaSegment>(rawSegments.Count);
-                long packedSum = 0;
-                long unpackedSum = 0;
-
-                foreach (var segObj in rawSegments)
+                totalSegmentRefs = checked(totalSegmentRefs + rawSegments.Count);
+                if (totalSegmentRefs > maxTotalSegmentRefs)
                 {
-                    if (segObj is not object?[] seg || seg.Length < 2)
+                    return Result<IArchiveSession>.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"RPA expanded segment reference count exceeds limit ({maxTotalSegmentRefs}).",
+                        virtualName);
+                }
+
+                if (!validatedSegmentLists.TryGetValue(rawSegments, out var segInfo))
+                {
+                    var segments = new List<RpaSegment>(rawSegments.Count);
+                    long packedSum = 0;
+                    long unpackedSum = 0;
+
+                    foreach (var segObj in rawSegments)
                     {
-                        return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' has malformed segment tuple.", virtualName);
+                        if (segObj is not object?[] seg || seg.Length < 2)
+                        {
+                            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' has malformed segment tuple.", virtualName);
+                        }
+
+                        long offset = ToInt64(seg[0]) ^ key;
+                        long dataLen = ToInt64(seg[1]) ^ key;
+                        if (offset < 0 || dataLen < 0 || offset > source.Length || dataLen > source.Length - offset)
+                        {
+                            return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' segment exceeds archive bounds.", virtualName);
+                        }
+
+                        byte[] prefix = seg.Length >= 3 ? ToPrefixBytesBounded(seg[2], ref aggregatePrefixBytes, maxPrefixBudget) : [];
+                        packedSum = checked(packedSum + dataLen);
+                        unpackedSum = checked(unpackedSum + prefix.Length + dataLen);
+                        if (unpackedSum > context.Limits.MaxExtractionBytes)
+                        {
+                            return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, $"RPA entry '{path}' exceeds max extraction limit.", virtualName);
+                        }
+
+                        segments.Add(new RpaSegment(offset, dataLen, prefix));
                     }
 
-                    long offset = ToInt64(seg[0]) ^ key;
-                    long dataLen = ToInt64(seg[1]) ^ key;
-                    if (offset < 0 || dataLen < 0 || offset > source.Length || dataLen > source.Length - offset)
-                    {
-                        return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, $"RPA entry '{path}' segment exceeds archive bounds.", virtualName);
-                    }
-
-                    byte[] prefix = seg.Length >= 3 ? ToPrefixBytesBounded(seg[2], ref aggregatePrefixBytes, maxPrefixBudget) : [];
-                    packedSum = checked(packedSum + dataLen);
-                    unpackedSum = checked(unpackedSum + prefix.Length + dataLen);
-                    if (unpackedSum > context.Limits.MaxExtractionBytes)
-                    {
-                        return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, $"RPA entry '{path}' exceeds max extraction limit.", virtualName);
-                    }
-
-                    segments.Add(new RpaSegment(offset, dataLen, prefix));
+                    segInfo = (segments.ToArray(), packedSum, unpackedSum);
+                    validatedSegmentLists[rawSegments] = segInfo;
                 }
 
                 items.Add(new RpaEntry(
@@ -164,10 +182,10 @@ public sealed class RenPyRpaArchiveFormat : IArchiveFormat
                         new ArchiveEntryId(items.Count + 1),
                         path,
                         path.Replace('\\', '/'),
-                        packedSum,
-                        unpackedSum,
+                        segInfo.PackedSum,
+                        segInfo.UnpackedSum,
                         ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess),
-                    segments.ToArray()));
+                    segInfo.Segments));
             }
 
             items.Sort(static (a, b) => string.Compare(a.Entry.NormalizedPath, b.Entry.NormalizedPath, StringComparison.OrdinalIgnoreCase));

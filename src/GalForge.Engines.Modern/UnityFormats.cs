@@ -10,8 +10,9 @@ namespace GalForge.Engines.Modern;
 
 /// <summary>
 /// Read-only archive adapter for standard UnityFS AssetBundles (.bundle / .unity3d)
-/// powered by AssetsTools.NET (MIT). Enforces decompression and temporary storage limits before unpacking,
-/// and surfaces non-standard/obfuscated headers explicitly.
+/// powered by AssetsTools.NET (MIT). Pre-validates header metadata sizes BEFORE calling the library,
+/// bounds actual unpacked output bytes, reparses unpacked bundles for accurate payload offsets,
+/// and guarantees deterministic cleanup on every failure path.
 /// </summary>
 public sealed class UnityBundleArchiveFormat : IArchiveFormat
 {
@@ -65,12 +66,24 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             return Result<IArchiveSession>.Fail(DiagnosticCode.MalformedData, "Invalid Unity bundle signature.", virtualName);
         }
 
+        // Pre-validate UnityFS header metadata budgets BEFORE AssetsTools.NET allocates metadata buffers!
+        if (probe.VariantHint == "UnityFS")
+        {
+            var pre = TryPreValidateUnityFsHeader(source, context.Limits);
+            if (!pre.IsSuccess)
+            {
+                return pre.MapFailure<IArchiveSession>();
+            }
+        }
+
         string? tempFile = null;
         string? unpackedTempFile = null;
         AssetsManager? manager = null;
-        MemoryStream? unpackedMem = null;
+        AssetsManager? unpackedManager = null;
         MemoryStream? sourceMem = null;
+        MemoryStream? unpackedMem = null;
         FileStream? unpackedFileStream = null;
+        bool ownershipTransferred = false;
 
         try
         {
@@ -101,7 +114,6 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                 bunInst = manager.LoadBundleFile(tempFile, unpackIfPacked: false);
             }
 
-            // Validate aggregate decompressed block sizes BEFORE unpacking!
             long totalDecompressed = 0;
             bool anyCompressed = false;
             var blocks = bunInst.file.BlockAndDirInfo?.BlockInfos;
@@ -131,41 +143,77 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                     virtualName);
             }
 
+            AssetsManager activeManager = manager;
+            BundleFileInstance activeBundle = bunInst;
+
             if (anyCompressed)
             {
-                if (totalDecompressed <= inMemoryLimit)
+                // Account for headers, directory metadata, and alignment overhead alongside block payload.
+                long maxMetadataAllowance = Math.Min(context.Limits.MaxIndexBytes, 16L * 1024 * 1024);
+                long maxUnpackedTotal = checked(totalDecompressed + maxMetadataAllowance);
+
+                if (maxUnpackedTotal <= inMemoryLimit)
                 {
-                    unpackedMem = new MemoryStream((int)Math.Min(totalDecompressed, int.MaxValue));
-                    bunInst.file.Unpack(new AssetsFileWriter(unpackedMem));
+                    unpackedMem = new MemoryStream();
+                    using (var bounded = new BoundedWriteStream(unpackedMem, inMemoryLimit))
+                    {
+                        bunInst.file.Unpack(new AssetsFileWriter(bounded));
+                    }
+
                     unpackedMem.Position = 0;
-                    bunInst.file.DataReader = new AssetsFileReader(unpackedMem);
+                    unpackedManager = new AssetsManager();
+                    activeBundle = unpackedManager.LoadBundleFile(unpackedMem, virtualName, unpackIfPacked: false);
+                    activeManager = unpackedManager;
+                    manager.UnloadAll();
+                    manager = null;
+                    sourceMem?.Dispose();
+                    sourceMem = null;
                 }
                 else
                 {
                     long remainingTemp = context.Limits.MaxTempDiskBytes - (tempFile is not null ? source.Length : 0);
-                    if (totalDecompressed > remainingTemp)
+                    if (remainingTemp <= 0 || totalDecompressed > remainingTemp)
                     {
                         return Result<IArchiveSession>.Fail(
                             DiagnosticCode.ResourceLimitExceeded,
-                            $"Unity bundle decompressed size ({totalDecompressed}) exceeds available temp storage budget ({remainingTemp}).",
+                            $"Unity bundle unpacked output exceeds available temp storage budget ({remainingTemp}).",
                             virtualName);
                     }
 
+                    long writeBudget = Math.Min(remainingTemp, maxUnpackedTotal);
                     string baseTmp = context.TempDirectory ?? Path.GetTempPath();
                     Directory.CreateDirectory(baseTmp);
                     unpackedTempFile = Path.Combine(baseTmp, $"galforge-unity-u-{Guid.NewGuid():N}.bundle");
                     unpackedFileStream = new FileStream(unpackedTempFile, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
-                    bunInst.file.Unpack(new AssetsFileWriter(unpackedFileStream));
+                    using (var bounded = new BoundedWriteStream(unpackedFileStream, writeBudget))
+                    {
+                        bunInst.file.Unpack(new AssetsFileWriter(bounded));
+                    }
+
                     unpackedFileStream.Position = 0;
-                    bunInst.file.DataReader = new AssetsFileReader(unpackedFileStream);
+                    unpackedManager = new AssetsManager();
+                    activeBundle = unpackedManager.LoadBundleFile(unpackedFileStream, virtualName, unpackIfPacked: false);
+                    activeManager = unpackedManager;
+                    manager.UnloadAll();
+                    manager = null;
+                    CleanupTemp(tempFile);
+                    tempFile = null;
                 }
             }
 
-            var entries = new List<UnityEntry>(dirInfos.Count);
-            for (int i = 0; i < dirInfos.Count; i++)
+            var activeDirs = activeBundle.file.BlockAndDirInfo?.DirectoryInfos;
+            if (activeDirs is null || activeDirs.Count > context.Limits.MaxEntryCount)
+            {
+                return Result<IArchiveSession>.Fail(
+                    activeDirs is null ? DiagnosticCode.MalformedData : DiagnosticCode.ResourceLimitExceeded,
+                    activeDirs is null ? "Unpacked Unity bundle missing directory info." : "Unpacked Unity bundle entry count exceeds limit.",
+                    virtualName);
+            }
+            var entries = new List<UnityEntry>(activeDirs.Count);
+            for (int i = 0; i < activeDirs.Count; i++)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                var dir = dirInfos[i];
+                var dir = activeDirs[i];
                 var caps = ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess;
                 if ((dir.Flags & 4) != 0) caps |= ArchiveEntryCapabilities.NestedArchive;
                 entries.Add(new UnityEntry(
@@ -182,42 +230,100 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
                     dir.DecompressedSize));
             }
 
-            return Result<IArchiveSession>.Ok(new UnityBundleSession(
-                virtualName, source, manager, bunInst, entries, sourceMem, unpackedMem, unpackedFileStream, tempFile, unpackedTempFile));
+            var session = new UnityBundleSession(
+                virtualName, source, activeManager, activeBundle, entries, sourceMem, unpackedMem, unpackedFileStream, tempFile, unpackedTempFile);
+            ownershipTransferred = true;
+            return Result<IArchiveSession>.Ok(session);
         }
         catch (OperationCanceledException)
         {
-            manager?.UnloadAll();
-            unpackedFileStream?.Dispose();
-            unpackedMem?.Dispose();
-            sourceMem?.Dispose();
-            CleanupTemp(tempFile);
-            CleanupTemp(unpackedTempFile);
             throw;
+        }
+        catch (ResourceLimitExceededException ex)
+        {
+            return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, ex.Message, virtualName);
         }
         catch (OverflowException)
         {
-            manager?.UnloadAll();
-            unpackedFileStream?.Dispose();
-            unpackedMem?.Dispose();
-            sourceMem?.Dispose();
-            CleanupTemp(tempFile);
-            CleanupTemp(unpackedTempFile);
             return Result<IArchiveSession>.Fail(DiagnosticCode.ResourceLimitExceeded, "Unity bundle block size overflows 64-bit integer.", virtualName);
         }
         catch (Exception ex)
         {
-            manager?.UnloadAll();
-            unpackedFileStream?.Dispose();
-            unpackedMem?.Dispose();
-            sourceMem?.Dispose();
-            CleanupTemp(tempFile);
-            CleanupTemp(unpackedTempFile);
             return Result<IArchiveSession>.Fail(
                 DiagnosticCode.UnsupportedVariant,
                 $"Failed to open Unity bundle '{virtualName}': {ex.Message}",
                 virtualName);
         }
+        finally
+        {
+            if (!ownershipTransferred)
+            {
+                unpackedManager?.UnloadAll();
+                manager?.UnloadAll();
+                unpackedFileStream?.Dispose();
+                unpackedMem?.Dispose();
+                sourceMem?.Dispose();
+                CleanupTemp(tempFile);
+                CleanupTemp(unpackedTempFile);
+            }
+        }
+    }
+
+    public static Result TryPreValidateUnityFsHeader(IBinarySource source, ResourceLimits limits)
+    {
+        try
+        {
+            long pos = 0;
+            if (!TrySkipAsciiZ(source, ref pos, 16, out string sig) || sig != "UnityFS")
+                return Result.Fail(DiagnosticCode.MalformedData, "Invalid UnityFS header signature.");
+
+            if (source.Length - pos < 4) return Result.Fail(DiagnosticCode.MalformedData, "Truncated UnityFS version.");
+            _ = source.ReadUInt32BE(pos);
+            pos += 4;
+
+            if (!TrySkipAsciiZ(source, ref pos, 64, out _) || !TrySkipAsciiZ(source, ref pos, 64, out _))
+                return Result.Fail(DiagnosticCode.MalformedData, "Invalid UnityFS version strings.");
+
+            // size(8) + compressedBlocksInfoSize(4) + uncompressedBlocksInfoSize(4) + flags(4) = 20 bytes
+            if (source.Length - pos < 20)
+                return Result.Fail(DiagnosticCode.MalformedData, "Truncated UnityFS header metadata.");
+
+            ulong declaredSizeU = source.ReadUInt64BE(pos);
+            long declaredSize = declaredSizeU <= long.MaxValue ? (long)declaredSizeU : -1;
+            uint compBlocksInfo = source.ReadUInt32BE(pos + 8);
+            uint uncompBlocksInfo = source.ReadUInt32BE(pos + 12);
+
+            if (declaredSize <= 0 || declaredSize > source.Length)
+                return Result.Fail(DiagnosticCode.MalformedData, $"UnityFS declared size ({declaredSize}) exceeds source length ({source.Length}).");
+
+            long metaCap = Math.Min(limits.MaxIndexBytes, limits.MaxMemoryCacheBytes);
+            if (compBlocksInfo > metaCap || uncompBlocksInfo > metaCap)
+                return Result.Fail(
+                    DiagnosticCode.ResourceLimitExceeded,
+                    $"UnityFS blocks info metadata ({compBlocksInfo}/{uncompBlocksInfo} bytes) exceeds limit ({metaCap}).");
+
+            if (compBlocksInfo > source.Length)
+                return Result.Fail(DiagnosticCode.MalformedData, "UnityFS compressed blocks info exceeds file length.");
+
+            return Result.Ok();
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or OverflowException or ArgumentOutOfRangeException)
+        {
+            return Result.Fail(DiagnosticCode.MalformedData, $"Malformed UnityFS header: {ex.Message}");
+        }
+    }
+
+    private static bool TrySkipAsciiZ(IBinarySource source, ref long pos, int maxLen, out string text)
+    {
+        text = string.Empty;
+        if (pos < 0 || pos >= source.Length) return false;
+        int avail = (int)Math.Min(source.Length - pos, maxLen);
+        byte[] buf = source.ReadBytesAt(pos, avail);
+        int zero = Array.IndexOf(buf, (byte)0);
+        if (zero < 0) return false;
+        text = Encoding.ASCII.GetString(buf, 0, zero);
+        pos += zero + 1;
+        return true;
     }
 
     private static async ValueTask CopyBoundedToFileAsync(IBinarySource source, string destPath, long maxBytes, CancellationToken ct)
@@ -230,7 +336,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         {
             int n = await src.ReadAsync(buffer, ct).ConfigureAwait(false);
             if (n == 0) break;
-            if (n > maxBytes - written) throw new InvalidDataException("Unity bundle temp copy exceeds MaxTempDiskBytes.");
+            if (n > maxBytes - written) throw new ResourceLimitExceededException("Unity bundle temp copy exceeds MaxTempDiskBytes.");
             written += n;
             await dst.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
         }
@@ -242,6 +348,59 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         if (!string.IsNullOrEmpty(path) && File.Exists(path))
         {
             try { File.Delete(path); } catch { }
+        }
+    }
+
+    private sealed class ResourceLimitExceededException(string message) : IOException(message);
+
+    private sealed class BoundedWriteStream(Stream inner, long maxBytes) : Stream
+    {
+        private long _highWater;
+        public override bool CanRead => inner.CanRead;
+        public override bool CanSeek => inner.CanSeek;
+        public override bool CanWrite => true;
+        public override long Length => inner.Length;
+        public override long Position
+        {
+            get => inner.Position;
+            set
+            {
+                if (value < 0 || value > maxBytes)
+                    throw new ResourceLimitExceededException($"UnityFS unpack position ({value}) exceeds budget ({maxBytes}).");
+                inner.Position = value;
+            }
+        }
+
+        public override void Write(byte[] buffer, int offset, int count)
+        {
+            long end = checked(inner.Position + count);
+            if (end > maxBytes)
+                throw new ResourceLimitExceededException($"UnityFS unpack output exceeds budget ({maxBytes} bytes).");
+            inner.Write(buffer, offset, count);
+            if (end > _highWater) _highWater = end;
+        }
+
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override long Seek(long offset, SeekOrigin origin)
+        {
+            long target = origin switch
+            {
+                SeekOrigin.Begin => offset,
+                SeekOrigin.Current => checked(inner.Position + offset),
+                SeekOrigin.End => checked(inner.Length + offset),
+                _ => throw new ArgumentOutOfRangeException(nameof(origin))
+            };
+            if (target < 0 || target > maxBytes)
+                throw new ResourceLimitExceededException($"UnityFS unpack seek ({target}) exceeds budget ({maxBytes}).");
+            return inner.Seek(offset, origin);
+        }
+
+        public override void SetLength(long value)
+        {
+            if (value > maxBytes)
+                throw new ResourceLimitExceededException($"UnityFS unpack length ({value}) exceeds budget ({maxBytes}).");
+            inner.SetLength(value);
         }
     }
 
@@ -352,14 +511,9 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
     {
         if (source.Length < 48) return FormatProbeResult.NoMatch(FormatId);
 
-        uint metadataSize = source.ReadUInt32BE(0);
-        uint fileSize32 = source.ReadUInt32BE(4);
         uint formatVersion = source.ReadUInt32BE(8);
-        uint dataOffset32 = source.ReadUInt32BE(12);
-
         if (formatVersion is < 9 or > 25) return FormatProbeResult.NoMatch(FormatId);
 
-        // Reject common magic headers that could accidentally fall into the version window.
         byte firstByte = source.ReadUInt8(0);
         if (firstByte == (byte)'U')
         {
@@ -370,7 +524,9 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         bool valid;
         if (formatVersion >= 22)
         {
-            // v22+ uses 64-bit fileSize at offset 24 (8 bytes) and 64-bit dataOffset at offset 32 (8 bytes) after endianness+reserved.
+            // Verified against AssetsTools.NET 3.0.6 AssetsFileHeader.Write:
+            // legacy fields at 0/4/12 are 0; metadataSize=offset 20 (u32 BE), fileSize=offset 24 (u64 BE), dataOffset=offset 32 (u64 BE).
+            uint metadataSize = source.ReadUInt32BE(20);
             ulong fileSize64 = source.ReadUInt64BE(24);
             ulong dataOffset64 = source.ReadUInt64BE(32);
             valid = metadataSize > 0 &&
@@ -380,6 +536,9 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         }
         else
         {
+            uint metadataSize = source.ReadUInt32BE(0);
+            uint fileSize32 = source.ReadUInt32BE(4);
+            uint dataOffset32 = source.ReadUInt32BE(12);
             valid = metadataSize > 0 &&
                     metadataSize < source.Length &&
                     fileSize32 == (uint)source.Length &&
@@ -407,6 +566,7 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         context.CancellationToken.ThrowIfCancellationRequested();
         AssetsManager? manager = null;
         MemoryStream? dataStream = null;
+        bool ownershipTransferred = false;
         try
         {
             long maxLen = Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes);
@@ -450,22 +610,27 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                     info));
             }
 
+            ownershipTransferred = true;
             return Result<IArchiveSession>.Ok(new UnityAssetsSession(virtualName, source, manager, dataStream, afileInst, entries));
         }
         catch (OperationCanceledException)
         {
-            manager?.UnloadAll();
-            dataStream?.Dispose();
             throw;
         }
         catch (Exception ex)
         {
-            manager?.UnloadAll();
-            dataStream?.Dispose();
             return Result<IArchiveSession>.Fail(
                 DiagnosticCode.UnsupportedVariant,
                 $"Failed to open Unity assets file '{virtualName}': {ex.Message}",
                 virtualName);
+        }
+        finally
+        {
+            if (!ownershipTransferred)
+            {
+                manager?.UnloadAll();
+                dataStream?.Dispose();
+            }
         }
     }
 
@@ -542,7 +707,6 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         string normalized = streamPath.Replace('\\', '/').Trim();
         if (normalized.StartsWith("archive:/", StringComparison.OrdinalIgnoreCase))
         {
-            // Strip "archive:/<cab-dir>/" prefix used inside Unity AssetBundles.
             string rest = normalized["archive:/".Length..];
             int slash = rest.IndexOf('/');
             normalized = slash >= 0 ? rest[(slash + 1)..] : rest;

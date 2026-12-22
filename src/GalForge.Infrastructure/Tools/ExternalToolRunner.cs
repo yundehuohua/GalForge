@@ -187,6 +187,8 @@ public sealed class ExternalToolRunner : IExternalToolRunner
 
     private static async Task<string> ReadBoundedDrainAsync(StreamReader reader, int maxChars, CancellationToken ct)
     {
+        const string suffix = "...[truncated]";
+        int contentCap = Math.Max(0, maxChars - suffix.Length);
         var captured = new StringBuilder(Math.Min(maxChars, 4096));
         char[] buffer = new char[4096];
         bool truncated = false;
@@ -196,7 +198,7 @@ public sealed class ExternalToolRunner : IExternalToolRunner
             int read = await reader.ReadAsync(buffer.AsMemory(), ct).ConfigureAwait(false);
             if (read == 0) break;
 
-            int remaining = maxChars - captured.Length;
+            int remaining = contentCap - captured.Length;
             if (remaining > 0)
             {
                 captured.Append(buffer, 0, Math.Min(read, remaining));
@@ -207,9 +209,9 @@ public sealed class ExternalToolRunner : IExternalToolRunner
             }
         }
 
-        if (truncated)
+        if (truncated && maxChars >= suffix.Length)
         {
-            captured.Append("...[truncated]");
+            captured.Append(suffix);
         }
 
         return captured.ToString();
