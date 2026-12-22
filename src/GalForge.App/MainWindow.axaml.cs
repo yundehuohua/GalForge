@@ -312,6 +312,54 @@ public sealed partial class MainWindow : Window
             }
         }, "转换 WAV");
 
+    private async void OnImportSystemJsonClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "选择 RPG Maker MV/MZ 的 System.json",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("System.json") { Patterns = ["System.json", "*.json"] }]
+            });
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } local)
+            {
+                await Vm.ImportSystemJsonAsync(local);
+            }
+        }, "导入 System.json");
+
+    private async void OnImportKeyOverridesJsonClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "导入密钥方案 JSON",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }]
+            });
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } local)
+            {
+                await Vm.ImportKeyOverridesJsonAsync(local);
+            }
+        }, "导入密钥 JSON");
+
+    private async void OnExportKeyOverridesJsonClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "导出本地密钥方案 JSON",
+                DefaultExtension = "json",
+                SuggestedFileName = "schemes.user.json"
+            });
+            if (file?.TryGetLocalPath() is { } local)
+            {
+                await Vm.ExportKeyOverridesJsonAsync(local);
+            }
+        }, "导出密钥 JSON");
+
     private async void OnBrowseVgmstreamClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {

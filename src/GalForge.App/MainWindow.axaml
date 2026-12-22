@@ -185,9 +185,9 @@
             </ScrollViewer>
 
             <!-- B. Active Workspace -->
-            <Grid RowDefinitions="Auto,*" Margin="10" IsVisible="{Binding HasOpenedRoot}">
+            <Grid RowDefinitions="Auto,Auto,*" Margin="10" IsVisible="{Binding HasOpenedRoot}">
               <!-- Engine Banner -->
-              <Border Grid.Row="0" Classes="elevated" Margin="0,0,0,10">
+              <Border Grid.Row="0" Classes="elevated" Margin="0,0,0,8">
                 <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto">
                   <PathIcon Classes="i16 accent" Data="{StaticResource Icon.Search}" Margin="0,0,8,0" VerticalAlignment="Center" />
                   <TextBlock Grid.Column="1" Classes="h3" Text="{Binding InspectionSummary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -228,8 +228,19 @@
                 </Grid>
               </Border>
 
+              <!-- Plaintext Key Auto-Detection Banner -->
+              <Border Grid.Row="1" Classes="callout success" Margin="0,0,0,8" IsVisible="{Binding HasDiscoveredPlaintextKey}">
+                <Grid ColumnDefinitions="Auto,*,Auto">
+                  <PathIcon Classes="i16" Data="{StaticResource Icon.Key}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBlock Grid.Column="1" FontSize="12" Text="{Binding DiscoveredPlaintextKeySummary}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                  <Button Grid.Column="2" Classes="primary small" Margin="10,0,0,0"
+                          Command="{Binding ImportDiscoveredPlaintextKeyCommand}"
+                          Content="一键导入密钥" />
+                </Grid>
+              </Border>
+
               <!-- 3-Pane Explorer -->
-              <Grid Grid.Row="1" ColumnDefinitions="240,6,*,6,360">
+              <Grid Grid.Row="2" ColumnDefinitions="240,6,*,6,360">
                 <!-- Left: VFS Tree -->
                 <Border Grid.Column="0" Classes="card" Padding="6" MinWidth="180">
                   <DockPanel>
@@ -598,6 +609,16 @@
                                     <TextBlock Text="{Binding RetryLabel}" />
                                   </StackPanel>
                                 </Button>
+
+                                <Border Classes="callout info" IsVisible="{Binding HasKeyGuide}">
+                                  <Grid ColumnDefinitions="Auto,*">
+                                    <PathIcon Classes="i16" Data="{StaticResource Icon.Key}" VerticalAlignment="Top" Margin="0,1,8,0" />
+                                    <StackPanel Grid.Column="1" Spacing="2">
+                                      <TextBlock Classes="h3" Text="如何获取此密钥" />
+                                      <TextBlock Text="{Binding KeyGuide}" TextWrapping="Wrap" FontSize="12" />
+                                    </StackPanel>
+                                  </Grid>
+                                </Border>
 
                                 <Border Classes="callout success" IsVisible="{Binding HasSiblingSuggestion}">
                                   <Grid ColumnDefinitions="Auto,*">
@@ -1098,6 +1119,10 @@
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
                           <TextBlock Classes="muted" Text="{Binding Notes}" TextWrapping="Wrap" />
+                          <Border Classes="callout info" Padding="8,6"
+                                  IsVisible="{Binding KeyGuide, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
+                            <TextBlock FontSize="11" Text="{Binding KeyGuide}" TextWrapping="Wrap" />
+                          </Border>
                         </StackPanel>
                       </Border>
                     </DataTemplate>
@@ -1113,8 +1138,21 @@
                 </Border>
                 <ScrollViewer Padding="12">
                   <StackPanel Spacing="10">
+                    <WrapPanel>
+                      <Button Classes="small" Click="OnImportSystemJsonClick" Margin="0,0,6,4" Content="从 System.json 导入…" />
+                      <Button Classes="small" Click="OnImportKeyOverridesJsonClick" Margin="0,0,6,4" Content="导入 JSON…" />
+                      <Button Classes="subtle small" Click="OnExportKeyOverridesJsonClick" Margin="0,0,0,4" Content="导出 JSON…" />
+                    </WrapPanel>
+
                     <Border Classes="callout info" IsVisible="{Binding KeyFormContext, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
                       <TextBlock FontSize="12" Text="{Binding KeyFormContext}" TextWrapping="Wrap" />
+                    </Border>
+
+                    <Border Classes="callout info" IsVisible="{Binding SelectedKeyGuide, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
+                      <StackPanel Spacing="2">
+                        <TextBlock Classes="h3" Text="密钥获取指引" />
+                        <TextBlock FontSize="11" Text="{Binding SelectedKeyGuide}" TextWrapping="Wrap" />
+                      </StackPanel>
                     </Border>
 
                     <TextBlock Classes="field-label" Text="目标格式" />

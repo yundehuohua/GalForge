@@ -26,6 +26,7 @@
         }
       ],
       "notes": "Supports standard unprotected XP3 v1/v2 archives and user-supplied simple XOR / documented Cxdec scheme parameters.",
+      "keyGuide": "标准未加密 XP3 可直接浏览；若提示需要密钥，可在公开社区文档（按作品名搜索 xp3 方案参数）获取单字节 XOR 密钥或 Cxdec 控制块 JSON 后填入本页，也支持通过 JSON 批量导入。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -67,6 +68,7 @@
         }
       ],
       "notes": "Standard unencrypted and user-keyed PCK/OVK containers.",
+      "keyGuide": "SiglusEngine 的 .g00 图片、.owp 背景音乐和 .ovk 语音通常未加密，可直接双击浏览与解包。仅脚本包 Scene.pck 需要 32 位十六进制（16 字节）siglus_key，可从公开社区文档或你对本机合法文件的离线分析取得后粘贴保存（支持自动清理 0x 与空格）。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -119,6 +121,7 @@
         }
       ],
       "notes": "Supports unencrypted INT archives and Blowfish decryption when v_code2 is provided.",
+      "keyGuide": "未加密 INT 可直接打开；加密 INT 需要作品对应的 v_code2 字符串口令，可从公开社区整理的 CatSystem2 参数表或本机离线分析获得，填写时可指定「游戏目录名匹配」以便按作品区分。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -141,6 +144,7 @@
       "extensions": [ ".assets", ".bundle", ".unity3d" ],
       "parameters": [],
       "notes": "Powered by AssetsTools.NET (MIT). Supports standard unprotected LZ4/LZMA UnityFS bundles and Texture2D/Sprite/TextAsset/AudioClip extraction.",
+      "keyGuide": "标准未加密的 UnityFS AssetBundle 与 .assets / CAB-* 可直接浏览；若遇到偏移或加密头变体，GalForge 会标注为 ProtectedResource，暂不内置绕过逻辑。",
       "provenance": "AssetsTools.NET 3.0.6 (MIT)"
     },
     {
@@ -171,6 +175,7 @@
         }
       ],
       "notes": "Auto-reads companion System.json or accepts explicit encryptionKey.",
+      "keyGuide": "密钥 encryptionKey 明文存放在游戏目录 data/System.json（MV 为 www/data/System.json）中。打开游戏目录时 GalForge 会自动检测并提示一键导入；也可在本页点击「从 System.json 导入…」手动选择。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -193,6 +198,7 @@
       "extensions": [ ".pck" ],
       "parameters": [],
       "notes": "Supports standard GDPC v1/v2/v3 containers. Encrypted directories and entries are reported as ProtectedResource.",
+      "keyGuide": "标准未加密 Godot PCK（v1/v2/v3）可直接浏览解包；若目录或文件启用了 Godot 加密，当前版本会将其标注为 ProtectedResource，需使用该游戏对应的合法构建密钥外部解包。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {

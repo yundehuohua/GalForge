@@ -133,10 +133,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private SchemeCatalogEntry? _selectedKeyScheme;
     [ObservableProperty] private string _keyFormContext = string.Empty;
     [ObservableProperty] private string _keyFormatHint = string.Empty;
+    [ObservableProperty] private string _selectedKeyGuide = string.Empty;
     private string? _keyFormatHintRaw;
     [ObservableProperty] private string? _keyValidationError;
     [ObservableProperty] private bool _revealKeyPassword;
     [ObservableProperty] private bool _hasPendingKeyRetry;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasDiscoveredPlaintextKey), nameof(DiscoveredPlaintextKeySummary))]
+    private DiscoveredPlaintextKey? _discoveredPlaintextKey;
+    public bool HasDiscoveredPlaintextKey => DiscoveredPlaintextKey is not null;
+    public string DiscoveredPlaintextKeySummary => DiscoveredPlaintextKey is { } k
+        ? $"在 {k.RelativePath} 中检测到 {k.EngineFamily} 明文密钥配置（{k.KeyName}），可一键导入到本地密钥库。"
+        : string.Empty;
     private VfsNodeId? _pendingKeyRetry;
     public event EventHandler? KeyEntryFocusRequested;
     [ObservableProperty] private string _newOverrideLabel = string.Empty;
@@ -495,6 +502,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             CanNavigateBack = false;
             CanNavigateUp = false;
             HasOpenedRoot = false;
+            DiscoveredPlaintextKey = null;
             InspectorState = InspectorState.None;
 
             var ctx = BuildContext(path, ct);
@@ -541,6 +549,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
             await NavigateAsync(rootVm, previous: null, pushHistory: false);
             rootVm.IsExpanded = true;
+            var discovered = PlaintextConfigKeyDetector.TryScanGameFolder(path);
+            if (discovered is not null)
+            {
+                var currentKeys = _catalog.BuildKeyProvider(path);
+                bool exists = currentKeys.TryGetValue(discovered.EngineId, discovered.KeyName, out _) ||
+                              currentKeys.TryGetValue(discovered.EngineFamily, discovered.KeyName, out _);
+                if (!exists)
+                {
+                    DiscoveredPlaintextKey = discovered;
+                }
+            }
             StatusText = $"已打开: {_vfs.RootLabel}";
         }
         catch (OperationCanceledException)
@@ -876,7 +895,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             explanation,
             configured,
             suggestion,
-            failure is null ? null : $"{failure.Code}: {failure.Message}");
+            failure is null ? null : $"{failure.Code}: {failure.Message}",
+            scheme?.KeyGuide);
     }
 
     [RelayCommand]
@@ -909,6 +929,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         RevealKeyPassword = false;
         _keyFormatHintRaw = SelectedKeyScheme?.Parameters.FirstOrDefault(p => p.KeyName == hint.KeyName)?.FormatHint;
         KeyFormatHint = hint.FormatHint;
+        SelectedKeyGuide = hint.KeyGuide ?? SelectedKeyScheme?.KeyGuide ?? string.Empty;
         KeyFormContext = hint.NodeId is null
             ? $"正在为 {hint.EngineFamily}（{hint.FormatId}）填写 {hint.KeyName}"
             : $"正在为「{hint.NodeName}」（{hint.EngineFamily}）填写 {hint.KeyName}";
@@ -932,6 +953,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     partial void OnSelectedKeySchemeChanged(SchemeCatalogEntry? value)
     {
+        SelectedKeyGuide = value?.KeyGuide ?? string.Empty;
         if (value?.Parameters.FirstOrDefault() is not { } p) return;
         NewOverrideEngineId = value.FormatId;
         NewOverrideKeyName = p.KeyName;
@@ -1815,6 +1837,76 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         SelectedStudioLayer.OffsetX += dx;
         SelectedStudioLayer.OffsetY += dy;
         await RefreshStudioPreviewAsync();
+    }
+
+    [RelayCommand]
+    private async Task ImportDiscoveredPlaintextKeyAsync()
+    {
+        if (DiscoveredPlaintextKey is not { } key) return;
+        var ov = new UserKeyOverride(
+            Guid.NewGuid().ToString("N")[..12],
+            key.Label,
+            key.EngineId,
+            key.MatchGameFolder,
+            new Dictionary<string, string> { [key.KeyName] = key.KeyValue });
+        await _catalog.SaveUserOverrideAsync(ov);
+        DiscoveredPlaintextKey = null;
+        RefreshCatalogCollections();
+        StatusText = $"已从 {key.RelativePath} 自动导入密钥（{key.EngineFamily}）";
+    }
+
+    public async Task ImportSystemJsonAsync(string filePath)
+    {
+        var parsed = PlaintextConfigKeyDetector.TryReadSystemJsonFile(filePath, _lastOpenedRoot);
+        if (!parsed.IsSuccess)
+        {
+            AddDiagnostic(parsed.Error!);
+            StatusText = $"导入 System.json 失败：{parsed.Error!.Message}";
+            return;
+        }
+
+        var key = parsed.Value;
+        var ov = new UserKeyOverride(
+            Guid.NewGuid().ToString("N")[..12],
+            key.Label,
+            key.EngineId,
+            key.MatchGameFolder,
+            new Dictionary<string, string> { [key.KeyName] = key.KeyValue });
+        await _catalog.SaveUserOverrideAsync(ov);
+        if (DiscoveredPlaintextKey is not null &&
+            string.Equals(DiscoveredPlaintextKey.EngineId, key.EngineId, StringComparison.OrdinalIgnoreCase))
+        {
+            DiscoveredPlaintextKey = null;
+        }
+        RefreshCatalogCollections();
+        StatusText = $"已从 System.json 导入密钥：{ov.Label}";
+    }
+
+    public async Task ImportKeyOverridesJsonAsync(string filePath)
+    {
+        var res = await _catalog.ImportUserOverridesAsync(filePath);
+        if (!res.IsSuccess)
+        {
+            AddDiagnostic(res.Error!);
+            StatusText = $"导入密钥方案失败：{res.Error!.Message}";
+            return;
+        }
+
+        RefreshCatalogCollections();
+        StatusText = $"已导入 {res.Value} 条密钥方案到本地 schemes.user.json";
+    }
+
+    public async Task ExportKeyOverridesJsonAsync(string outputPath)
+    {
+        var res = await _catalog.ExportUserOverridesAsync(outputPath);
+        if (!res.IsSuccess)
+        {
+            AddDiagnostic(res.Error!);
+            StatusText = $"导出密钥方案失败：{res.Error!.Message}";
+            return;
+        }
+
+        StatusText = $"已导出 {res.Value} 条密钥方案：{outputPath}";
     }
 
     [RelayCommand]

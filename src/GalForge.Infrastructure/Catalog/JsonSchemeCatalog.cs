@@ -112,6 +112,158 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         }
     }
 
+    public async ValueTask<Result<int>> ImportUserOverridesAsync(string jsonFilePath, CancellationToken cancellationToken = default)
+    {
+        const long MaxImportBytes = 2L * 1024 * 1024;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (string.IsNullOrWhiteSpace(jsonFilePath) || !File.Exists(jsonFilePath))
+        {
+            return Result<int>.Fail(DiagnosticCode.IoError, $"密钥方案文件不存在: {jsonFilePath}", jsonFilePath);
+        }
+
+        byte[] raw;
+        try
+        {
+            await using var fs = new FileStream(jsonFilePath, FileMode.Open, FileAccess.Read, FileShare.Read, 65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (fs.Length > MaxImportBytes)
+            {
+                return Result<int>.Fail(DiagnosticCode.ResourceLimitExceeded, $"密钥方案 JSON 超出 2 MiB 上限 ({fs.Length} bytes)。", jsonFilePath);
+            }
+
+            using var ms = new MemoryStream((int)Math.Max(0, fs.Length));
+            byte[] buf = new byte[16384];
+            long total = 0;
+            while (true)
+            {
+                int remaining = (int)Math.Min(buf.Length, MaxImportBytes - total + 1);
+                int n = await fs.ReadAsync(buf.AsMemory(0, remaining), cancellationToken).ConfigureAwait(false);
+                if (n == 0) break;
+                total += n;
+                if (total > MaxImportBytes)
+                {
+                    return Result<int>.Fail(DiagnosticCode.ResourceLimitExceeded, "密钥方案 JSON 在读取期间超出 2 MiB 上限。", jsonFilePath);
+                }
+                ms.Write(buf, 0, n);
+            }
+            raw = ms.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result<int>.Fail(DiagnosticCode.IoError, ex.Message, jsonFilePath);
+        }
+
+        List<UserKeyOverride>? parsed;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                parsed = JsonSerializer.Deserialize<List<UserKeyOverride>>(doc.RootElement.GetRawText(), JsonOptions);
+            }
+            else if (doc.RootElement.ValueKind == JsonValueKind.Object &&
+                     doc.RootElement.TryGetProperty("overrides", out var overridesEl) &&
+                     overridesEl.ValueKind == JsonValueKind.Array)
+            {
+                parsed = JsonSerializer.Deserialize<List<UserKeyOverride>>(overridesEl.GetRawText(), JsonOptions);
+            }
+            else
+            {
+                return Result<int>.Fail(DiagnosticCode.MalformedData, "JSON 格式应为覆盖项数组 [...] 或包含 \"overrides\": [...] 的对象。", jsonFilePath);
+            }
+        }
+        catch (JsonException ex)
+        {
+            return Result<int>.Fail(DiagnosticCode.MalformedData, $"密钥方案 JSON 解析失败: {ex.Message}", jsonFilePath);
+        }
+
+        if (parsed is null)
+        {
+            return Result<int>.Fail(DiagnosticCode.MalformedData, "密钥方案 JSON 内容为空。", jsonFilePath);
+        }
+
+        var valid = new List<UserKeyOverride>();
+        foreach (var item in parsed)
+        {
+            if (item is null || string.IsNullOrWhiteSpace(item.EngineId) || item.Parameters is null) continue;
+            var cleanedParams = item.Parameters
+                .Where(static kv => !string.IsNullOrWhiteSpace(kv.Key) && !string.IsNullOrWhiteSpace(kv.Value))
+                .ToDictionary(static kv => kv.Key.Trim(), static kv => kv.Value.Trim(), StringComparer.OrdinalIgnoreCase);
+            if (cleanedParams.Count == 0) continue;
+
+            string id = string.IsNullOrWhiteSpace(item.Id) ? Guid.NewGuid().ToString("N")[..12] : item.Id.Trim();
+            string label = string.IsNullOrWhiteSpace(item.Label) ? item.EngineId.Trim() : item.Label.Trim();
+            string? folder = string.IsNullOrWhiteSpace(item.MatchGameFolder) ? null : item.MatchGameFolder.Trim();
+            valid.Add(new UserKeyOverride(id, label, item.EngineId.Trim(), folder, cleanedParams));
+        }
+
+        if (valid.Count == 0)
+        {
+            return Result<int>.Fail(DiagnosticCode.MalformedData, "未在 JSON 中找到有效的密钥条目（需要 engineId 和非空 parameters）。", jsonFilePath);
+        }
+
+        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var current = _snapshot;
+            var next = current.UserOverrides.ToList();
+            foreach (var entry in valid)
+            {
+                int idx = next.FindIndex(x =>
+                    string.Equals(x.Id, entry.Id, StringComparison.OrdinalIgnoreCase) ||
+                    (string.Equals(x.EngineId, entry.EngineId, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(x.MatchGameFolder ?? string.Empty, entry.MatchGameFolder ?? string.Empty, StringComparison.OrdinalIgnoreCase)));
+                if (idx >= 0) next[idx] = entry;
+                else next.Add(entry);
+            }
+
+            await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
+            _snapshot = new CatalogSnapshot(current.BuiltIn, next.ToArray());
+            return Result<int>.Ok(valid.Count);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async ValueTask<Result<int>> ExportUserOverridesAsync(string outputJsonPath, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(outputJsonPath))
+        {
+            return Result<int>.Fail(DiagnosticCode.IoError, "导出路径为空。");
+        }
+
+        var snapshot = _snapshot.UserOverrides;
+        string fullOut = Path.GetFullPath(outputJsonPath);
+        string? dir = Path.GetDirectoryName(fullOut);
+        string tempPath = fullOut + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+            await using (var fs = File.Create(tempPath))
+            {
+                await JsonSerializer.SerializeAsync(fs, snapshot, JsonOptions, cancellationToken).ConfigureAwait(false);
+                await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
+            }
+            File.Move(tempPath, fullOut, overwrite: true);
+            tempPath = string.Empty;
+            return Result<int>.Ok(snapshot.Length);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result<int>.Fail(DiagnosticCode.IoError, ex.Message, fullOut);
+        }
+        finally
+        {
+            if (!string.IsNullOrEmpty(tempPath) && File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+        }
+    }
+
     public IKeyMaterialProvider BuildKeyProvider(string? gameFolderPath = null, IKeyMaterialProvider? extraKeys = null)
     {
         var snapshot = _snapshot.UserOverrides;

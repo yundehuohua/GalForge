@@ -46,7 +46,8 @@ public sealed record SchemeCatalogEntry(
     IReadOnlyList<string> Extensions,
     IReadOnlyList<ProtectionParameterSpec> Parameters,
     string? Notes = null,
-    string? Provenance = null);
+    string? Provenance = null,
+    string? KeyGuide = null);
 
 public sealed record SchemeCatalogDocument(
     int SchemaVersion,
@@ -67,6 +68,8 @@ public interface ISchemeCatalog
     ValueTask ReloadAsync(CancellationToken cancellationToken = default);
     ValueTask SaveUserOverrideAsync(UserKeyOverride keyOverride, CancellationToken cancellationToken = default);
     ValueTask RemoveUserOverrideAsync(string overrideId, CancellationToken cancellationToken = default);
+    ValueTask<Result<int>> ImportUserOverridesAsync(string jsonFilePath, CancellationToken cancellationToken = default);
+    ValueTask<Result<int>> ExportUserOverridesAsync(string outputJsonPath, CancellationToken cancellationToken = default);
     IKeyMaterialProvider BuildKeyProvider(string? gameFolderPath = null, IKeyMaterialProvider? extraKeys = null);
 }
 

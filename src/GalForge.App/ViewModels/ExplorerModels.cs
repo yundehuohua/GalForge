@@ -45,10 +45,12 @@ public sealed record ProtectionHint(
     string Explanation,
     bool KeyAlreadyConfigured,
     string? SiblingSuggestion,
-    string? TechnicalDetail)
+    string? TechnicalDetail,
+    string? KeyGuide = null)
 {
     public bool HasSiblingSuggestion => !string.IsNullOrEmpty(SiblingSuggestion);
     public bool HasTechnicalDetail => !string.IsNullOrEmpty(TechnicalDetail);
+    public bool HasKeyGuide => !string.IsNullOrEmpty(KeyGuide);
     public bool CanRetry => NodeId is not null;
     public string RetryLabel => KeyAlreadyConfigured ? "已检测到保存的密钥，重试打开" : "已填写密钥，重试打开";
 }
