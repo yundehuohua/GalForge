@@ -4,7 +4,6 @@ namespace GalForge.Infrastructure.IO;
 
 /// <summary>
 /// Thread-safe read-only binary source backed by an in-memory buffer.
-/// Track A1 will harden and accompany this with RandomAccess FileBinarySource and leased SubBinarySource.
 /// </summary>
 public sealed class MemoryBinarySource : IBinarySource
 {
@@ -31,6 +30,7 @@ public sealed class MemoryBinarySource : IBinarySource
 
     public ValueTask<int> ReadAtAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken = default)
     {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         cancellationToken.ThrowIfCancellationRequested();
         return ValueTask.FromResult(ReadAt(offset, destination.Span));
     }
@@ -60,8 +60,7 @@ public sealed class MemoryBinarySource : IBinarySource
 }
 
 /// <summary>
-/// Baseline RandomAccess-backed read-only file binary source with ref-counted slice leasing.
-/// Track A1 owns hardening and >4 GiB sparse verification.
+/// RandomAccess-backed read-only file binary source with ref-counted slice leasing.
 /// </summary>
 public sealed class FileBinarySource : IBinarySource
 {
@@ -76,9 +75,10 @@ public sealed class FileBinarySource : IBinarySource
     public FileBinarySource(string path)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        _handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess);
+        _handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.RandomAccess | FileOptions.Asynchronous);
         _baseOffset = 0;
-        _length = RandomAccess.GetLength(_handle);
+        try { _length = RandomAccess.GetLength(_handle); }
+        catch { _handle.Dispose(); throw; }
         _lease = new SharedLease(_handle);
     }
 
@@ -97,18 +97,26 @@ public sealed class FileBinarySource : IBinarySource
         if (offset >= _length || destination.Length == 0) return 0;
 
         int toRead = (int)Math.Min(_length - offset, destination.Length);
-        return RandomAccess.Read(_handle, destination[..toRead], checked(_baseOffset + offset));
+        _lease.Retain();
+        try { return RandomAccess.Read(_handle, destination[..toRead], checked(_baseOffset + offset)); }
+        finally { _lease.Release(); }
     }
 
     public async ValueTask<int> ReadAtAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        cancellationToken.ThrowIfCancellationRequested();
         if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
         if (offset >= _length || destination.Length == 0) return 0;
 
         int toRead = (int)Math.Min(_length - offset, destination.Length);
-        return await RandomAccess.ReadAsync(_handle, destination[..toRead], checked(_baseOffset + offset), cancellationToken)
-            .ConfigureAwait(false);
+        _lease.Retain();
+        try
+        {
+            return await RandomAccess.ReadAsync(_handle, destination[..toRead], checked(_baseOffset + offset), cancellationToken)
+                .ConfigureAwait(false);
+        }
+        finally { _lease.Release(); }
     }
 
     public IBinarySource Slice(long offset, long length)
@@ -151,11 +159,12 @@ public sealed class FileBinarySource : IBinarySource
 
         public void Retain()
         {
-            if (Interlocked.Increment(ref _refCount) <= 1)
+            int count;
+            do
             {
-                Interlocked.Decrement(ref _refCount);
-                throw new ObjectDisposedException(nameof(FileBinarySource));
-            }
+                count = Volatile.Read(ref _refCount);
+                ObjectDisposedException.ThrowIf(count == 0, this);
+            } while (Interlocked.CompareExchange(ref _refCount, checked(count + 1), count) != count);
         }
 
         public void Release()
@@ -170,25 +179,28 @@ public sealed class FileBinarySource : IBinarySource
 
 public sealed class BinarySourceReadStream : Stream
 {
-    private readonly IBinarySource _source;
+    private IBinarySource? _lease;
+    private IBinarySource Source => _lease ?? throw new ObjectDisposedException(nameof(BinarySourceReadStream));
     private long _position;
 
     public BinarySourceReadStream(IBinarySource source)
     {
-        _source = source ?? throw new ArgumentNullException(nameof(source));
+        ArgumentNullException.ThrowIfNull(source);
+        _lease = source.Slice(0, source.Length);
     }
 
-    public override bool CanRead => true;
-    public override bool CanSeek => true;
+    public override bool CanRead => _lease is not null;
+    public override bool CanSeek => _lease is not null;
     public override bool CanWrite => false;
-    public override long Length => _source.Length;
+    public override long Length => Source.Length;
 
     public override long Position
     {
-        get => _position;
+        get { _ = Source; return _position; }
         set
         {
-            if (value < 0) throw new ArgumentOutOfRangeException(nameof(value));
+            _ = Source;
+            if (value < 0 || value > Length) throw new ArgumentOutOfRangeException(nameof(value));
             _position = value;
         }
     }
@@ -196,22 +208,22 @@ public sealed class BinarySourceReadStream : Stream
     public override int Read(byte[] buffer, int offset, int count)
     {
         ValidateBufferArguments(buffer, offset, count);
-        int read = _source.ReadAt(_position, buffer.AsSpan(offset, count));
-        _position += read;
+        int read = Source.ReadAt(_position, buffer.AsSpan(offset, count));
+        _position = checked(_position + read);
         return read;
     }
 
     public override int Read(Span<byte> buffer)
     {
-        int read = _source.ReadAt(_position, buffer);
-        _position += read;
+        int read = Source.ReadAt(_position, buffer);
+        _position = checked(_position + read);
         return read;
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        int read = await _source.ReadAtAsync(_position, buffer, cancellationToken).ConfigureAwait(false);
-        _position += read;
+        int read = await Source.ReadAtAsync(_position, buffer, cancellationToken).ConfigureAwait(false);
+        _position = checked(_position + read);
         return read;
     }
 
@@ -223,19 +235,26 @@ public sealed class BinarySourceReadStream : Stream
 
     public override long Seek(long offset, SeekOrigin origin)
     {
+        _ = Source;
         long target = origin switch
         {
             SeekOrigin.Begin => offset,
             SeekOrigin.Current => checked(_position + offset),
-            SeekOrigin.End => checked(_source.Length + offset),
+            SeekOrigin.End => checked(Source.Length + offset),
             _ => throw new ArgumentOutOfRangeException(nameof(origin))
         };
-        if (target < 0) throw new IOException("Attempted to seek before the beginning of the stream.");
+        if (target < 0 || target > Length) throw new IOException("Seek outside the binary source.");
         _position = target;
         return _position;
     }
 
-    public override void Flush() { }
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) Interlocked.Exchange(ref _lease, null)?.Dispose();
+        base.Dispose(disposing);
+    }
+
+    public override void Flush() => _ = Source;
     public override void SetLength(long value) => throw new NotSupportedException();
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 }
