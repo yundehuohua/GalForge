@@ -188,6 +188,70 @@ public sealed class ModernEnginesTests
         Assert.Equal(fileData, got);
     }
 
+    [Fact]
+    public void UnityBundleProbeDetectsValidShiftedAndTruncated()
+    {
+        var fmt = new UnityBundleArchiveFormat();
+
+        byte[] valid = [.. "UnityFS\0"u8.ToArray(), 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 0];
+        using (var src = new MemoryBinarySource(valid))
+        {
+            var probe = fmt.Probe("char.bundle", src, ResourceLimits.Default);
+            Assert.True(probe.IsMatch);
+            Assert.False(probe.IsProtected);
+        }
+
+        byte[] shifted = [.. new byte[12], .. "UnityFS\0"u8.ToArray(), 0, 0, 0, 7, 0, 0, 0, 0];
+        using (var src = new MemoryBinarySource(shifted))
+        {
+            var probe = fmt.Probe("obf.bundle", src, ResourceLimits.Default);
+            Assert.True(probe.IsMatch);
+            Assert.True(probe.IsProtected);
+        }
+
+        using (var tiny = new MemoryBinarySource(new byte[] { 1, 2, 3 }))
+        {
+            Assert.False(fmt.Probe("tiny.bundle", tiny, ResourceLimits.Default).IsMatch);
+        }
+    }
+
+    [Fact]
+    public async Task GodotPckFlagsEncryptedDirectoryAsProtected()
+    {
+        using var ms = new MemoryStream();
+        using var bw = new BinaryWriter(ms, Encoding.UTF8, leaveOpen: true);
+        bw.Write(0x43504447u); // GDPC
+        bw.Write(2u);
+        bw.Write(4u); bw.Write(3u); bw.Write(0u);
+        bw.Write(1u); // PACK_DIR_ENCRYPTED
+        bw.Write(0UL);
+        bw.Write(new byte[64]);
+        bw.Write(0u);
+
+        using var src = new MemoryBinarySource(ms.ToArray());
+        var fmt = new GodotPckArchiveFormat();
+        var probe = fmt.Probe("enc.pck", src, ResourceLimits.Default);
+        Assert.True(probe.IsMatch);
+        Assert.True(probe.IsProtected);
+
+        var open = await fmt.OpenAsync("enc.pck", src, OperationContext.Default);
+        Assert.False(open.IsSuccess);
+        Assert.Equal(DiagnosticCode.ProtectedResource, open.Error!.Code);
+    }
+
+    [Fact]
+    public void SafePickleReaderRejectsDangerousOpcodes()
+    {
+        // STACK_GLOBAL (0x93)
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([0x8C, 2, (byte)'o', (byte)'s', 0x8C, 6, (byte)'s', (byte)'y', (byte)'s', (byte)'t', (byte)'e', (byte)'m', 0x93, (byte)'.']));
+        // NEWOBJ (0x81)
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([0x81, (byte)'.']));
+        // BUILD ('b')
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([(byte)'}', (byte)'}', (byte)'b', (byte)'.']));
+        // REDUCE ('R')
+        Assert.Throws<InvalidDataException>(() => SafePickleReader.Load([0x29, 0x29, (byte)'R', (byte)'.']));
+    }
+
     private static async Task<ArchiveEntry> FirstEntryAsync(IArchiveSession session)
     {
         await foreach (var e in session.EnumerateEntriesAsync(OperationContext.Default)) return e;

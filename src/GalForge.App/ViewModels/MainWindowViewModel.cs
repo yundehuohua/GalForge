@@ -3,6 +3,7 @@ using System.Text;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using GalForge.App.Audio;
 using GalForge.Application;
 using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
@@ -27,6 +28,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private CancellationTokenSource? _activeCts;
     private string? _lastOpenedRoot;
     private string? _studioBaseDir;
+    private bool _suppressLayerRefresh;
+    private readonly AudioPreviewService _audioPlayer = new();
+    private byte[]? _currentAudioBytes;
+    private string? _currentAudioExt;
     private readonly Dictionary<string, byte[]> _studioImageCache = new(StringComparer.OrdinalIgnoreCase);
 
     [ObservableProperty] private int _selectedTabIndex;
@@ -45,6 +50,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _previewText = string.Empty;
     [ObservableProperty] private string _previewInfo = "选择左侧文件以预览";
     [ObservableProperty] private bool _decodeImagesOnExtract = true;
+    [ObservableProperty] private bool _hasAudioPreview;
+    [ObservableProperty] private string _audioStatus = string.Empty;
 
     public ObservableCollection<VfsTreeNodeViewModel> TreeRoots { get; } = [];
     public ObservableCollection<VfsNode> VisibleEntries { get; } = [];
@@ -253,6 +260,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         PreviewBitmap?.Dispose();
         PreviewBitmap = null;
         PreviewText = string.Empty;
+        _audioPlayer.Stop();
+        _currentAudioBytes = null;
+        _currentAudioExt = null;
+        HasAudioPreview = false;
+        AudioStatus = string.Empty;
         PreviewInfo = $"{node.Name} ({FormatSize(node.Size)}) · {node.FormatId ?? "原始文件"}";
 
         var ctx = BuildContext(_lastOpenedRoot, CancellationToken.None);
@@ -311,7 +323,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             }
         }
 
-        // 3. Text preview with Shift-JIS / UTF-8 / UTF-16 detection
+        // 3. Audio preview via custom decoder or standard Windows MediaFoundation formats
+        var audioDec = _registry.MatchAudio(node.Name, source, ctx.Limits);
+        if (audioDec is not null)
+        {
+            var adec = await audioDec.Value.Decoder.DecodeAsync(node.Name, source, nodeCtx);
+            if (adec.IsSuccess)
+            {
+                _currentAudioBytes = adec.Value.Data;
+                _currentAudioExt = adec.Value.SuggestedExtension ?? "." + adec.Value.ContainerFormat;
+                HasAudioPreview = true;
+                AudioStatus = $"已解码音频 ({adec.Value.ContainerFormat}) · {FormatSize(_currentAudioBytes.Length)}";
+                PreviewInfo = $"{node.Name} · {AudioStatus}";
+                return;
+            }
+            AddDiagnostic(adec.Error!);
+            PreviewInfo = $"音频解码提示: {adec.Error!.Message}";
+        }
+
+        if (ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" && source.Length <= 64L * 1024 * 1024)
+        {
+            _currentAudioBytes = await source.ReadAllBytesBoundedAsync(64L * 1024 * 1024);
+            _currentAudioExt = ext;
+            HasAudioPreview = true;
+            AudioStatus = $"可播放音频 ({ext}) · {FormatSize(_currentAudioBytes.Length)}";
+            PreviewInfo = $"{node.Name} · {AudioStatus}";
+            return;
+        }
+
+        // 4. Text preview with Shift-JIS / UTF-8 / UTF-16 detection
         if ((node.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 || ext is ".txt" or ".json" or ".ks" or ".xml" or ".ini" or ".ast" or ".ipt" or ".sinfo" or ".rpy")
         {
             long readLen = Math.Min(source.Length, 256 * 1024);
@@ -407,7 +447,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                     if (!enc.IsSuccess) continue;
                     string key = $"vfs:{node.Name}#{i}";
                     _studioImageCache[key] = enc.Value;
-                    StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
+                    StudioLayers.Add(CreateTrackedLayer(new SpriteLayerDefinition(
                         $"layer_{i}", img.Name ?? $"{node.Name}_{i}", key, img.OffsetX, img.OffsetY, i, true)));
                 }
                 StudioCanvasWidth = Math.Max(1, w);
@@ -429,7 +469,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             h = tmp.PixelSize.Height;
         }
 
-        StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
+        StudioLayers.Add(CreateTrackedLayer(new SpriteLayerDefinition(
             Guid.NewGuid().ToString("N")[..8], node.Name, singleKey, ox, oy, StudioLayers.Count, true)));
         StudioCanvasWidth = Math.Max(StudioCanvasWidth, w);
         StudioCanvasHeight = Math.Max(StudioCanvasHeight, h);
@@ -461,7 +501,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 StudioTitle = Path.GetFileNameWithoutExtension(fp);
             }
 
-            StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
+            StudioLayers.Add(CreateTrackedLayer(new SpriteLayerDefinition(
                 Guid.NewGuid().ToString("N")[..8],
                 Path.GetFileName(fp),
                 fp,
@@ -594,10 +634,70 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     }
 
     [RelayCommand]
+    private void PlayAudioPreview()
+    {
+        if (_currentAudioBytes is null || string.IsNullOrEmpty(_currentAudioExt)) return;
+        try
+        {
+            _audioPlayer.PlayBytes(_currentAudioBytes, _currentAudioExt);
+            AudioStatus = $"正在播放 ({_currentAudioExt})";
+        }
+        catch (Exception ex)
+        {
+            AudioStatus = $"播放失败（可尝试配置外部 vgmstream）: {ex.Message}";
+            AddDiagnostic(DiagnosticMessage.Warn(DiagnosticCode.UnsupportedVariant, AudioStatus, SelectedFileNode?.Name));
+        }
+    }
+
+    [RelayCommand]
+    private void StopAudioPreview()
+    {
+        _audioPlayer.Stop();
+        if (HasAudioPreview) AudioStatus = $"已停止 ({_currentAudioExt})";
+    }
+
+    [RelayCommand]
     private void ClearDiagnostics()
     {
         _diagSink.Clear();
         Diagnostics.Clear();
+    }
+
+    private void AttachLayerHandler(StudioLayerViewModel layer)
+    {
+        layer.PropertyChanged += (_, args) =>
+        {
+            if (_suppressLayerRefresh) return;
+            if (args.PropertyName == nameof(StudioLayerViewModel.Visible) &&
+                layer.Visible && layer.MutuallyExclusive && !string.IsNullOrEmpty(layer.GroupId))
+            {
+                _suppressLayerRefresh = true;
+                try
+                {
+                    foreach (var sibling in StudioLayers)
+                    {
+                        if (!ReferenceEquals(sibling, layer) &&
+                            string.Equals(sibling.GroupId, layer.GroupId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            sibling.Visible = false;
+                        }
+                    }
+                }
+                finally
+                {
+                    _suppressLayerRefresh = false;
+                }
+            }
+
+            if (args.PropertyName is nameof(StudioLayerViewModel.Visible) or
+                nameof(StudioLayerViewModel.OffsetX) or
+                nameof(StudioLayerViewModel.OffsetY) or
+                nameof(StudioLayerViewModel.Opacity) or
+                nameof(StudioLayerViewModel.BlendMode))
+            {
+                _ = RefreshStudioPreviewAsync();
+            }
+        };
     }
 
     private void LoadComposition(SpriteCompositionDefinition def, string? baseDir)
@@ -612,7 +712,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         StudioLayers.Clear();
         foreach (var l in def.Layers.OrderBy(x => x.ZIndex))
         {
-            StudioLayers.Add(new StudioLayerViewModel(l, l.GroupId is not null && exclSet.Contains(l.GroupId)));
+            var vm = new StudioLayerViewModel(l, l.GroupId is not null && exclSet.Contains(l.GroupId));
+            AttachLayerHandler(vm);
+            StudioLayers.Add(vm);
         }
         SelectedStudioLayer = StudioLayers.FirstOrDefault();
     }
@@ -736,8 +838,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         return $"{b:0.#} {units[u]}";
     }
 
+    private StudioLayerViewModel CreateTrackedLayer(SpriteLayerDefinition def, bool mutuallyExclusive = false)
+    {
+        var vm = new StudioLayerViewModel(def, mutuallyExclusive);
+        AttachLayerHandler(vm);
+        return vm;
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _audioPlayer.Dispose();
         PreviewBitmap?.Dispose();
         StudioPreviewBitmap?.Dispose();
         _activeCts?.Dispose();

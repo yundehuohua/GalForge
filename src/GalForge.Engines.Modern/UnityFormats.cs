@@ -271,14 +271,15 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                 string ext = classId switch
                 {
                     AssetClassID.TextAsset => ".txt",
-                    AssetClassID.Texture2D => ".tex2d.bin",
+                    AssetClassID.Texture2D => ".png",
+                    AssetClassID.Sprite => ".png",
                     AssetClassID.AudioClip => ".audio.bin",
                     _ => ".bin"
                 };
 
                 var caps = ArchiveEntryCapabilities.Extract;
                 if (classId == AssetClassID.TextAsset) caps |= ArchiveEntryCapabilities.PreviewText;
-                if (classId == AssetClassID.Texture2D) caps |= ArchiveEntryCapabilities.PreviewImage;
+                if (classId is AssetClassID.Texture2D or AssetClassID.Sprite) caps |= ArchiveEntryCapabilities.PreviewImage;
                 if (classId == AssetClassID.AudioClip) caps |= ArchiveEntryCapabilities.PreviewAudio;
 
                 string path = $"{classId}/{label}{ext}";
@@ -343,6 +344,30 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                     var script = baseField["m_Script"];
                     payload = script.IsDummy ? [] : (script.AsByteArray ?? Encoding.UTF8.GetBytes(script.AsString ?? ""));
                 }
+                else if (classId == AssetClassID.Texture2D && baseField is not null)
+                {
+                    var texResult = TryDecodeTexture2DToPng(baseField, afileInst, context.Limits);
+                    if (texResult.IsSuccess)
+                    {
+                        payload = texResult.Value;
+                    }
+                    else
+                    {
+                        return ValueTask.FromResult(texResult.MapFailure<IBinarySource>());
+                    }
+                }
+                else if (classId == AssetClassID.Sprite && baseField is not null)
+                {
+                    var spriteRes = TryDecodeSpriteToPng(manager, afileInst, baseField, context.Limits);
+                    if (spriteRes.IsSuccess)
+                    {
+                        payload = spriteRes.Value;
+                    }
+                    else
+                    {
+                        return ValueTask.FromResult(spriteRes.MapFailure<IBinarySource>());
+                    }
+                }
                 else
                 {
                     var reader = afileInst.file.Reader;
@@ -370,6 +395,105 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             return res.IsSuccess
                 ? Result<Stream>.Ok(res.Value.OpenRead())
                 : res.MapFailure<Stream>();
+        }
+
+        private static Result<byte[]> TryDecodeTexture2DToPng(
+            AssetTypeValueField baseField,
+            AssetsFileInstance afileInst,
+            ResourceLimits limits)
+        {
+            var tex = TextureFile.ReadTextureFile(baseField);
+            if (tex.m_Width <= 0 || tex.m_Height <= 0)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.MalformedData, "Unity Texture2D has invalid dimensions.");
+            }
+
+            if (tex.m_Width > limits.MaxImageDimension || tex.m_Height > limits.MaxImageDimension)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Unity Texture2D exceeds max image dimension.");
+            }
+
+            long rgbaBytes = checked((long)tex.m_Width * tex.m_Height * 4);
+            if (rgbaBytes > limits.MaxDecodedImageBytes)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Unity Texture2D exceeds max decoded byte budget.");
+            }
+
+            byte[] pictureData = tex.FillPictureData(afileInst);
+            if (pictureData is null || pictureData.Length == 0)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, "Unity Texture2D picture data is empty (external .resS file may be missing).");
+            }
+
+            byte[] rgba = tex.DecodeTextureRaw(pictureData, useBgra: false);
+            if (rgba is null || rgba.Length < rgbaBytes)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.UnsupportedVariant, $"Unsupported Unity TextureFormat {(TextureFormat)tex.m_TextureFormat}.");
+            }
+
+            byte[] topDown = TextureOperations.FlipRGBA32Vertically(rgba, tex.m_Width, tex.m_Height);
+            using var ms = new MemoryStream();
+            if (!TextureOperations.WriteRawImage(topDown, tex.m_Width, tex.m_Height, ms, ImageExportType.Png, 100))
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.IoError, "Failed to encode Unity Texture2D as PNG.");
+            }
+
+            return Result<byte[]>.Ok(ms.ToArray());
+        }
+
+        private static Result<byte[]> TryDecodeSpriteToPng(
+            AssetsManager manager,
+            AssetsFileInstance afileInst,
+            AssetTypeValueField spriteField,
+            ResourceLimits limits)
+        {
+            var rd = spriteField["m_RD"];
+            if (rd.IsDummy) return Result<byte[]>.Fail(DiagnosticCode.UnsupportedVariant, "Unity Sprite missing m_RD field.");
+
+            var texPtr = rd["texture"];
+            long texPathId = texPtr["m_PathID"].AsLong;
+            var texInfo = afileInst.file.GetAssetInfo(texPathId);
+            if (texInfo is null) return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, $"Parent Texture2D PathID={texPathId} not found in same assets file.");
+
+            var texBase = manager.GetBaseField(afileInst, texInfo);
+            var tex = TextureFile.ReadTextureFile(texBase);
+            if (tex.m_Width <= 0 || tex.m_Height <= 0 || tex.m_Width > limits.MaxImageDimension || tex.m_Height > limits.MaxImageDimension)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Parent Texture2D dimensions invalid or exceed limit.");
+            }
+
+            byte[] pictureData = tex.FillPictureData(afileInst);
+            if (pictureData is null || pictureData.Length == 0)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.MissingCompanion, "Parent Texture2D missing picture data (.resS).");
+            }
+
+            byte[] rgba = tex.DecodeTextureRaw(pictureData, useBgra: false);
+            if (rgba is null) return Result<byte[]>.Fail(DiagnosticCode.UnsupportedVariant, "Failed to decode parent Texture2D.");
+            byte[] topDown = TextureOperations.FlipRGBA32Vertically(rgba, tex.m_Width, tex.m_Height);
+
+            var rect = rd["textureRect"];
+            int rx = Math.Clamp((int)Math.Floor(rect["x"].AsFloat), 0, tex.m_Width - 1);
+            int ryBottom = Math.Clamp((int)Math.Floor(rect["y"].AsFloat), 0, tex.m_Height - 1);
+            int rw = Math.Clamp((int)Math.Ceiling(rect["width"].AsFloat), 1, tex.m_Width - rx);
+            int rh = Math.Clamp((int)Math.Ceiling(rect["height"].AsFloat), 1, tex.m_Height - ryBottom);
+            int ryTop = Math.Clamp(tex.m_Height - ryBottom - rh, 0, tex.m_Height - rh);
+
+            byte[] cropped = new byte[checked(rw * rh * 4)];
+            int srcStride = tex.m_Width * 4;
+            int dstStride = rw * 4;
+            for (int y = 0; y < rh; y++)
+            {
+                Buffer.BlockCopy(topDown, (ryTop + y) * srcStride + rx * 4, cropped, y * dstStride, dstStride);
+            }
+
+            using var ms = new MemoryStream();
+            if (!TextureOperations.WriteRawImage(cropped, rw, rh, ms, ImageExportType.Png, 100))
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.IoError, "Failed to encode cropped Unity Sprite as PNG.");
+            }
+
+            return Result<byte[]>.Ok(ms.ToArray());
         }
 
         public async ValueTask DisposeAsync()
