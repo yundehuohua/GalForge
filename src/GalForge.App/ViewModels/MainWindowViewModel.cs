@@ -430,10 +430,111 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             var metaRes = await metaMatch.Value.Reader.ReadAsync(node.Name, source, nodeCtx);
             if (metaRes.IsSuccess && metaRes.Value.Count > 0)
             {
-                LoadComposition(metaRes.Value[0], baseDir: null);
-                SelectedTabIndex = 1;
-                StudioHint = $"已加载元数据: {node.Name}（{StudioLayers.Count} 层）";
-                return;
+                var def = metaRes.Value[0];
+                _studioImageCache.Clear();
+                DecodedImageSet? selfDecodedSet = null;
+                try
+                {
+                    var imgMatch = _registry.MatchImage(node.Name, source, ctx.Limits);
+                    if (imgMatch is not null)
+                    {
+                        var selfDec = await imgMatch.Value.Decoder.DecodeAsync(node.Name, source, nodeCtx);
+                        if (selfDec.IsSuccess) selfDecodedSet = selfDec.Value;
+                    }
+
+                    int cachedCount = 0;
+                    foreach (var layer in def.Layers)
+                    {
+                        if (string.IsNullOrEmpty(layer.SourceRef) || _studioImageCache.ContainsKey(layer.SourceRef))
+                        {
+                            continue;
+                        }
+
+                        // Sub-image reference back to the metadata file itself (e.g., G00/HG3/PNA multi-layer image).
+                        if (selfDecodedSet is not null &&
+                            layer.SubImageIndex is >= 0 && layer.SubImageIndex < selfDecodedSet.Images.Count &&
+                            (string.Equals(layer.SourceRef, node.Name, StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(Path.GetFileName(layer.SourceRef), node.Name, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var enc = _compositor.EncodePng(selfDecodedSet.Images[layer.SubImageIndex.Value]);
+                            if (enc.IsSuccess)
+                            {
+                                _studioImageCache[layer.SourceRef] = enc.Value;
+                                cachedCount++;
+                            }
+                            continue;
+                        }
+
+                        if (nodeCtx.CompanionResolver is null) continue;
+                        var compOpen = await nodeCtx.CompanionResolver.TryOpenCompanionAsync(layer.SourceRef, nodeCtx);
+                        if (!compOpen.IsSuccess)
+                        {
+                            AddDiagnostic(DiagnosticMessage.Warn(
+                                DiagnosticCode.MissingCompanion,
+                                $"立绘元数据引用的图层未能解析: {layer.SourceRef}",
+                                node.Name));
+                            continue;
+                        }
+
+                        await using var compSrc = compOpen.Value;
+                        var compImgMatch = _registry.MatchImage(layer.SourceRef, compSrc, ctx.Limits);
+                        if (compImgMatch is not null)
+                        {
+                            var compDec = await compImgMatch.Value.Decoder.DecodeAsync(layer.SourceRef, compSrc, nodeCtx);
+                            if (compDec.IsSuccess)
+                            {
+                                using var compSet = compDec.Value;
+                                int subIdx = layer.SubImageIndex is >= 0 && layer.SubImageIndex < compSet.Images.Count ? layer.SubImageIndex.Value : 0;
+                                var enc = _compositor.EncodePng(compSet.Images[subIdx]);
+                                if (enc.IsSuccess)
+                                {
+                                    _studioImageCache[layer.SourceRef] = enc.Value;
+                                    cachedCount++;
+                                }
+                                continue;
+                            }
+                        }
+
+                        if (compSrc.Length <= 64L * 1024 * 1024)
+                        {
+                            _studioImageCache[layer.SourceRef] = await compSrc.ReadAllBytesBoundedAsync(64L * 1024 * 1024);
+                            cachedCount++;
+                        }
+                    }
+
+                    // Rewrite cache keys for self-referenced multi-layer entries with distinct SubImageIndex values.
+                    var rewrittenLayers = new List<SpriteLayerDefinition>(def.Layers.Count);
+                    foreach (var layer in def.Layers)
+                    {
+                        if (selfDecodedSet is not null &&
+                            layer.SubImageIndex is >= 0 && layer.SubImageIndex < selfDecodedSet.Images.Count &&
+                            (string.Equals(layer.SourceRef, node.Name, StringComparison.OrdinalIgnoreCase) ||
+                             string.Equals(Path.GetFileName(layer.SourceRef), node.Name, StringComparison.OrdinalIgnoreCase)))
+                        {
+                            string uniqueKey = $"vfs:{node.Name}#{layer.SubImageIndex.Value}";
+                            if (!_studioImageCache.ContainsKey(uniqueKey))
+                            {
+                                var enc = _compositor.EncodePng(selfDecodedSet.Images[layer.SubImageIndex.Value]);
+                                if (enc.IsSuccess) _studioImageCache[uniqueKey] = enc.Value;
+                            }
+                            rewrittenLayers.Add(layer with { SourceRef = uniqueKey });
+                        }
+                        else
+                        {
+                            rewrittenLayers.Add(layer);
+                        }
+                    }
+
+                    LoadComposition(def with { Layers = rewrittenLayers }, baseDir: null);
+                    SelectedTabIndex = 1;
+                    StudioHint = $"已加载元数据: {node.Name}（{StudioLayers.Count} 层，已解析 {cachedCount} 张贴图）";
+                    await RefreshStudioPreviewAsync();
+                    return;
+                }
+                finally
+                {
+                    selfDecodedSet?.Dispose();
+                }
             }
         }
 
