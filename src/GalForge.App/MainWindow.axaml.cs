@@ -82,6 +82,79 @@ public sealed partial class MainWindow : Window
         await Vm.ImportStudioImagesAsync(paths);
     }
 
+    private async void OnImportStudioFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择散图立绘目录（自动智能分组）",
+            AllowMultiple = false
+        });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.ImportStudioFolderAsync(local);
+        }
+    }
+
+    private async void OnOpenStudioProjectClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "打开立绘项目 JSON",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("GalForge Project") { Patterns = ["*.json"] }]
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.LoadStudioProjectAsync(local);
+        }
+    }
+
+    private async void OnSaveStudioProjectClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "保存立绘项目 JSON",
+            DefaultExtension = "json",
+            SuggestedFileName = "sprite.galproj.json"
+        });
+        if (file?.TryGetLocalPath() is { } local)
+        {
+            await Vm.SaveStudioProjectAsync(local);
+        }
+    }
+
+    private async void OnExportStudioPsdClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出分层 PSD (PackBits RLE)",
+            DefaultExtension = "psd",
+            SuggestedFileName = "sprite.psd"
+        });
+        if (file?.TryGetLocalPath() is { } local)
+        {
+            await Vm.ExportStudioPsdAsync(local);
+        }
+    }
+
+    private async void OnBatchExportStudioClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择批量差分导出目录",
+            AllowMultiple = false
+        });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.BatchExportStudioAsync(local, webp: false);
+        }
+    }
+
     private async void OnExportStudioPngClick(object? sender, RoutedEventArgs e)
     {
         if (Vm is null) return;

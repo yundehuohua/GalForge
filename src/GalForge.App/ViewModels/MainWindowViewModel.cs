@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Runtime.InteropServices;
 using System.Text;
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -12,6 +13,8 @@ using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
 using GalForge.Core.Vfs;
+using GalForge.Studio;
+using SkiaSharp;
 
 namespace GalForge.App.ViewModels;
 
@@ -20,6 +23,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly FormatRegistry _registry;
     private readonly EngineDetector _detector;
     private readonly ExtractionOrchestrator _extractor;
+    private readonly IExtractionService _extractionService;
     private readonly ISchemeCatalog _catalog;
     private readonly ISpriteCompositor _compositor;
     private readonly ListDiagnosticSink _diagSink = new();
@@ -67,7 +71,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _trimOnExport = true;
     [ObservableProperty] private double _studioZoom = 1.0;
     [ObservableProperty] private bool _showCheckerboard = true;
-    [ObservableProperty] private string _studioHint = "可从资源浏览器点击「送入立绘合成」，或直接导入多张 PNG 图层";
+    [ObservableProperty] private string _studioHint = "可从资源浏览器点击「送入立绘合成」，或导入 PNG 图层 / 目录(智能分组)";
+    [ObservableProperty] private string _batchTemplate = "{name}_{index:D4}.png";
+    [ObservableProperty] private bool _hasPendingAlign;
+    [ObservableProperty] private string _alignResultText = string.Empty;
+    private (StudioLayerViewModel Layer, int PrevX, int PrevY, int NewX, int NewY)? _pendingAlign;
+    public IReadOnlyList<SpriteBlendMode> BlendModes { get; } = Enum.GetValues<SpriteBlendMode>();
     public ObservableCollection<StudioLayerViewModel> StudioLayers { get; } = [];
     public ObservableCollection<SpriteGroupDefinition> StudioGroups { get; } = [];
 
@@ -93,12 +102,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         FormatRegistry registry,
         EngineDetector detector,
         ExtractionOrchestrator extractor,
+        IExtractionService extractionService,
         ISchemeCatalog catalog,
         ISpriteCompositor compositor)
     {
         _registry = registry;
         _detector = detector;
         _extractor = extractor;
+        _extractionService = extractionService;
         _catalog = catalog;
         _compositor = compositor;
     }
@@ -516,6 +527,217 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         await RefreshStudioPreviewAsync();
     }
 
+    public async Task ImportStudioFolderAsync(string folderPath)
+    {
+        if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath)) return;
+        var imgFiles = Directory.EnumerateFiles(folderPath)
+            .Where(static f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".webp" or ".bmp" or ".jpg" or ".jpeg")
+            .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase)
+            .Select(f =>
+            {
+                using var codec = SKCodec.Create(f);
+                return codec is null ? (FilePath: f, Width: 0, Height: 0) : (FilePath: f, codec.Info.Width, codec.Info.Height);
+            })
+            .Where(static x => x.Width > 0 && x.Height > 0)
+            .ToArray();
+
+        if (imgFiles.Length == 0)
+        {
+            StudioHint = "所选目录中没有可解码的图片文件";
+            return;
+        }
+
+        // Check shared canvas dimensions for SmartFilenameGrouper; fall back to manual import if sizes differ.
+        bool sameCanvas = imgFiles.All(f => f.Width == imgFiles[0].Width && f.Height == imgFiles[0].Height);
+        if (!sameCanvas)
+        {
+            await ImportStudioImagesAsync(imgFiles.Select(f => f.FilePath).ToArray());
+            StudioHint = "图片画布尺寸不一致，已按普通图层导入（可使用自动对齐）。";
+            return;
+        }
+
+        _studioImageCache.Clear();
+        foreach (var item in imgFiles)
+        {
+            _studioImageCache[item.FilePath] = await File.ReadAllBytesAsync(item.FilePath);
+        }
+
+        string name = Path.GetFileName(folderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var def = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(name) ? "sprite" : name, imgFiles);
+        LoadComposition(def, folderPath);
+        await RefreshStudioPreviewAsync();
+        StudioHint = $"智能分组完成：{def.Groups.Count} 组，{def.Layers.Count} 层";
+    }
+
+    public async Task SaveStudioProjectAsync(string outputPath)
+    {
+        if (StudioLayers.Count == 0) return;
+        await SpriteProjectSerializer.SaveToFileAsync(outputPath, BuildCurrentComposition());
+        StatusText = $"项目已保存: {outputPath}";
+    }
+
+    public async Task LoadStudioProjectAsync(string projectPath)
+    {
+        var loaded = await SpriteProjectSerializer.LoadFromFileAsync(projectPath);
+        if (!loaded.IsSuccess)
+        {
+            AddDiagnostic(loaded.Error!);
+            StatusText = $"打开项目失败: {loaded.Error!.Message}";
+            return;
+        }
+
+        _studioImageCache.Clear();
+        LoadComposition(loaded.Value, Path.GetDirectoryName(projectPath));
+        await RefreshStudioPreviewAsync();
+        StatusText = $"已打开项目: {loaded.Value.Name}";
+    }
+
+    public async Task ExportStudioPsdAsync(string outputPath)
+    {
+        if (StudioLayers.Count == 0) return;
+        var comp = BuildCurrentComposition();
+        var mergedRes = await _compositor.RenderAsync(comp, ResolveStudioLayerImageAsync, new SpriteRenderOptions(TrimTransparent: false));
+        if (!mergedRes.IsSuccess)
+        {
+            AddDiagnostic(mergedRes.Error!);
+            StatusText = $"PSD 合并渲染失败: {mergedRes.Error!.Message}";
+            return;
+        }
+
+        using var merged = mergedRes.Value;
+        var resolved = new List<(SpriteLayerDefinition Layer, DecodedImage Image)>();
+        try
+        {
+            foreach (var layer in comp.Layers)
+            {
+                var r = await ResolveStudioLayerImageAsync(layer, CancellationToken.None);
+                if (!r.IsSuccess)
+                {
+                    AddDiagnostic(r.Error!);
+                    StatusText = $"PSD 图层读取失败: {r.Error!.Message}";
+                    return;
+                }
+                resolved.Add((layer, r.Value));
+            }
+
+            var psd = PsdWriter.WritePsd(comp, resolved, merged, usePackBitsRle: true);
+            if (!psd.IsSuccess)
+            {
+                AddDiagnostic(psd.Error!);
+                StatusText = $"PSD 导出失败: {psd.Error!.Message}";
+                return;
+            }
+
+            await File.WriteAllBytesAsync(outputPath, psd.Value);
+            StatusText = $"分层 PSD 已导出: {outputPath}（{resolved.Count} 层，{FormatSize(psd.Value.Length)}）";
+        }
+        finally
+        {
+            foreach (var (_, img) in resolved) img.Dispose();
+        }
+    }
+
+    public async Task BatchExportStudioAsync(string outputDirectory, bool webp)
+    {
+        if (StudioLayers.Count == 0) return;
+        var comp = BuildCurrentComposition();
+        string tpl = string.IsNullOrWhiteSpace(BatchTemplate) ? (webp ? "{name}_{index:D4}.webp" : "{name}_{index:D4}.png") : BatchTemplate.Trim();
+        var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ResourceLimits.Default);
+
+        if (plan.ExceedsLimit)
+        {
+            StatusText = $"批量组合数 ({plan.TotalCombinations}) 超出上限 ({ResourceLimits.Default.MaxBatchCombinations})";
+            return;
+        }
+        if (plan.CollisionPaths.Count > 0)
+        {
+            StatusText = $"检测到文件名冲突（请调整模板）: {string.Join(", ", plan.CollisionPaths.Take(5))}";
+            return;
+        }
+
+        CancelActiveOperation();
+        _activeCts = new CancellationTokenSource();
+        IsBusy = true;
+        ProgressValue = 0;
+
+        try
+        {
+            var progress = new Progress<OperationProgress>(p =>
+            {
+                ProgressValue = (p.Fraction ?? 0) * 100.0;
+                StatusText = $"批量导出 {p.Completed}/{p.Total}: {p.CurrentItem}";
+            });
+            var ctx = BuildContext(_lastOpenedRoot, _activeCts.Token, progress);
+            var res = await BatchSpriteExporter.ExecuteAsync(
+                comp, plan, outputDirectory, ResolveStudioLayerImageAsync,
+                _compositor, _extractionService, new SpriteRenderOptions(TrimTransparent: TrimOnExport),
+                webp: webp, context: ctx);
+
+            foreach (var d in res.Diagnostics) AddDiagnostic(d);
+            StatusText = res.Cancelled
+                ? $"批量导出已取消（已完成 {res.Succeeded}）"
+                : $"批量导出完成: 成功 {res.Succeeded}/{plan.TotalCombinations}, 失败 {res.Failed}";
+            ProgressValue = 100;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    [RelayCommand]
+    private async Task AutoAlignSelectedLayerAsync()
+    {
+        if (SelectedStudioLayer is null || StudioLayers.Count < 2)
+        {
+            AlignResultText = "需要至少 2 个图层并选中待对齐图层";
+            return;
+        }
+
+        var baseLayer = StudioLayers.OrderBy(l => l.ZIndex).FirstOrDefault(l => !ReferenceEquals(l, SelectedStudioLayer));
+        if (baseLayer is null) return;
+
+        var baseRes = await ResolveStudioLayerImageAsync(baseLayer.ToDefinition(), CancellationToken.None);
+        var ovRes = await ResolveStudioLayerImageAsync(SelectedStudioLayer.ToDefinition(), CancellationToken.None);
+        if (!baseRes.IsSuccess || !ovRes.IsSuccess)
+        {
+            AlignResultText = "无法读取基准层或目标层像素";
+            return;
+        }
+
+        using var baseImg = baseRes.Value;
+        using var ovImg = ovRes.Value;
+        var res = AlphaEdgeAutoAligner.Align(baseImg, ovImg);
+        _pendingAlign = (SelectedStudioLayer, SelectedStudioLayer.OffsetX, SelectedStudioLayer.OffsetY, res.OffsetX, res.OffsetY);
+        HasPendingAlign = true;
+        AlignResultText = res.IsAmbiguous
+            ? $"歧义/低置信度 ({res.Confidence:F2}): 建议 ({res.OffsetX},{res.OffsetY}) — {res.DiagnosticNote}（未自动应用）"
+            : $"建议偏移 ({res.OffsetX},{res.OffsetY}) · 置信度 {res.Confidence:F2} — 点击「应用对齐」确认";
+    }
+
+    [RelayCommand]
+    private async Task ApplyPendingAlignAsync()
+    {
+        if (_pendingAlign is not { } p) return;
+        p.Layer.OffsetX = p.NewX;
+        p.Layer.OffsetY = p.NewY;
+        HasPendingAlign = false;
+        AlignResultText = $"已应用偏移 ({p.NewX},{p.NewY})";
+        await RefreshStudioPreviewAsync();
+    }
+
+    [RelayCommand]
+    private async Task RevertPendingAlignAsync()
+    {
+        if (_pendingAlign is not { } p) return;
+        p.Layer.OffsetX = p.PrevX;
+        p.Layer.OffsetY = p.PrevY;
+        _pendingAlign = null;
+        HasPendingAlign = false;
+        AlignResultText = "已撤销对齐";
+        await RefreshStudioPreviewAsync();
+    }
+
     [RelayCommand]
     public async Task RefreshStudioPreviewAsync()
     {
@@ -752,20 +974,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
                 DiagnosticCode.MissingCompanion, $"找不到图层图像: {layer.SourceRef}", layer.LayerId));
         }
 
-        using var bmp = SkiaSharp.SKBitmap.Decode(bytes);
+        using var bmp = SKBitmap.Decode(bytes);
         if (bmp is null)
         {
             return ValueTask.FromResult(Result<DecodedImage>.Fail(
                 DiagnosticCode.MalformedData, $"无法解码图层图像: {layer.SourceRef}", layer.LayerId));
         }
 
-        using var rgba = bmp.ColorType == SkiaSharp.SKColorType.Rgba8888 && bmp.AlphaType == SkiaSharp.SKAlphaType.Unpremul
-            ? null
-            : bmp.Copy(SkiaSharp.SKColorType.Rgba8888);
-        var src = rgba ?? bmp;
-        byte[] pixels = new byte[src.ByteCount];
-        System.Runtime.InteropServices.Marshal.Copy(src.GetPixels(), pixels, 0, pixels.Length);
-        return ValueTask.FromResult(Result<DecodedImage>.Ok(new DecodedImage(src.Width, src.Height, pixels, src.RowBytes)));
+        var dstInfo = new SKImageInfo(bmp.Width, bmp.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+        using var dst = new SKBitmap(dstInfo);
+        using var srcPixmap = bmp.PeekPixels();
+        using var dstPixmap = dst.PeekPixels();
+        if (srcPixmap is null || dstPixmap is null || !srcPixmap.ReadPixels(dstPixmap, 0, 0))
+        {
+            return ValueTask.FromResult(Result<DecodedImage>.Fail(
+                DiagnosticCode.MalformedData, $"无法转换为直通 Alpha RGBA8888: {layer.SourceRef}", layer.LayerId));
+        }
+
+        byte[] pixels = new byte[dst.ByteCount];
+        Marshal.Copy(dst.GetPixels(), pixels, 0, pixels.Length);
+        return ValueTask.FromResult(Result<DecodedImage>.Ok(new DecodedImage(dst.Width, dst.Height, pixels, dst.RowBytes)));
     }
 
     private void ReindexLayers()

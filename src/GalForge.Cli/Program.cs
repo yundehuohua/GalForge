@@ -1,11 +1,15 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Application;
 using GalForge.Core.Catalog;
+using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
 using GalForge.Core.Vfs;
+using GalForge.Studio;
 using Microsoft.Extensions.DependencyInjection;
+using SkiaSharp;
 
 GalForgeServices.EnsureCodePagesRegistered();
 
@@ -31,6 +35,7 @@ await catalog.ReloadAsync();
 var registry = sp.GetRequiredService<FormatRegistry>();
 var detector = sp.GetRequiredService<EngineDetector>();
 var extractor = sp.GetRequiredService<ExtractionOrchestrator>();
+var extractionService = sp.GetRequiredService<IExtractionService>();
 var compositor = sp.GetRequiredService<ISpriteCompositor>();
 
 var extraKeys = new DictionaryKeyMaterialProvider();
@@ -56,7 +61,7 @@ try
         "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
         "list" => await RunListAsync(parsed, registry, ctx, jsonOptions),
         "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, jsonOptions),
-        "compose" => await RunComposeAsync(parsed, compositor, jsonOptions),
+        "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, jsonOptions),
         _ => UnknownCommand(command)
     };
 }
@@ -218,61 +223,184 @@ static async Task<int> RunExtractAsync(
     return summary.Failed == 0 ? 0 : 1;
 }
 
-static async Task<int> RunComposeAsync(CliArgs cli, ISpriteCompositor compositor, JsonSerializerOptions jsonOptions)
+static async Task<int> RunComposeAsync(
+    CliArgs cli,
+    ISpriteCompositor compositor,
+    IExtractionService extractionService,
+    OperationContext ctx,
+    JsonSerializerOptions jsonOptions)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        Console.Error.WriteLine("Usage: galforge compose <project.json> --output <out.png|out.webp> [--format png|webp] [--trim] [--json]");
+        Console.Error.WriteLine("Usage: galforge compose <project.json|folder> --output <file|dir> [--format png|webp|psd] [--trim] [--rle] [--batch] [--template ...] [--auto-align] [--json]");
         return 2;
     }
 
-    string projPath = Path.GetFullPath(cli.Positionals[0]);
-    if (!File.Exists(projPath))
-    {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Project file not found: {projPath}"), cli.Json, jsonOptions);
-        return 1;
-    }
+    string inputPath = Path.GetFullPath(cli.Positionals[0]);
+    SpriteCompositionDefinition comp;
+    string baseDir;
 
-    string json = await File.ReadAllTextAsync(projPath);
-    var comp = JsonSerializer.Deserialize<SpriteCompositionDefinition>(json, jsonOptions);
-    if (comp is null)
+    if (Directory.Exists(inputPath))
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, "Failed to deserialize sprite composition JSON."), cli.Json, jsonOptions);
-        return 1;
-    }
+        baseDir = inputPath;
+        var imgFiles = Directory.EnumerateFiles(inputPath)
+            .Where(static f => Path.GetExtension(f).ToLowerInvariant() is ".png" or ".webp" or ".bmp" or ".jpg" or ".jpeg")
+            .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase)
+            .Select(f =>
+            {
+                using var info = SKCodec.Create(f);
+                return info is null ? (FilePath: f, Width: 0, Height: 0) : (FilePath: f, info.Info.Width, info.Info.Height);
+            })
+            .Where(static x => x.Width > 0 && x.Height > 0)
+            .ToArray();
 
-    string baseDir = Path.GetDirectoryName(projPath) ?? Environment.CurrentDirectory;
-    var renderRes = await compositor.RenderAsync(
-        comp,
-        (layer, ct) =>
+        if (imgFiles.Length == 0)
         {
-            string full = Path.IsPathRooted(layer.SourceRef)
-                ? layer.SourceRef
-                : Path.Combine(baseDir, layer.SourceRef);
-            if (!File.Exists(full))
+            OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"No decodable images found in {inputPath}."), cli.Json, jsonOptions);
+            return 1;
+        }
+
+        string groupName = Path.GetFileName(inputPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        comp = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(groupName) ? "sprite" : groupName, imgFiles);
+    }
+    else if (File.Exists(inputPath))
+    {
+        baseDir = Path.GetDirectoryName(inputPath) ?? Environment.CurrentDirectory;
+        var loaded = await SpriteProjectSerializer.LoadFromFileAsync(inputPath, ctx.CancellationToken);
+        if (!loaded.IsSuccess)
+        {
+            OutputError(loaded.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+        comp = loaded.Value;
+    }
+    else
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Input path not found: {inputPath}"), cli.Json, jsonOptions);
+        return 1;
+    }
+
+    ValueTask<Result<DecodedImage>> ResolveLayer(SpriteLayerDefinition layer, CancellationToken ct)
+    {
+        string full = Path.IsPathRooted(layer.SourceRef) ? layer.SourceRef : Path.Combine(baseDir, layer.SourceRef);
+        return ValueTask.FromResult(DecodeStraightRgbaFile(full, layer.LayerId));
+    }
+
+    // Optional edge-based auto-alignment against the bottom-most layer.
+    if (cli.AutoAlign && comp.Layers.Count > 1)
+    {
+        var ordered = comp.Layers.OrderBy(l => l.ZIndex).ToList();
+        var baseRes = await ResolveLayer(ordered[0], ctx.CancellationToken);
+        if (baseRes.IsSuccess)
+        {
+            using var baseImg = baseRes.Value;
+            var updated = new List<SpriteLayerDefinition>(ordered.Count) { ordered[0] };
+            for (int i = 1; i < ordered.Count; i++)
             {
-                return ValueTask.FromResult(Result<GalForge.Core.Media.DecodedImage>.Fail(
-                    DiagnosticCode.MissingCompanion, $"Layer image not found: {full}", layer.LayerId));
+                var ovRes = await ResolveLayer(ordered[i], ctx.CancellationToken);
+                if (!ovRes.IsSuccess) { updated.Add(ordered[i]); continue; }
+                using var ovImg = ovRes.Value;
+                var align = AlphaEdgeAutoAligner.Align(baseImg, ovImg);
+                if (!align.IsAmbiguous)
+                {
+                    updated.Add(ordered[i] with { OffsetX = align.OffsetX, OffsetY = align.OffsetY });
+                }
+                else
+                {
+                    ctx.Diagnostics.Report(DiagnosticMessage.Warn(
+                        DiagnosticCode.AmbiguousMatch,
+                        $"Auto-align skipped ambiguous layer '{ordered[i].DisplayName}': {align.DiagnosticNote} (conf={align.Confidence:F2})",
+                        ordered[i].LayerId));
+                    updated.Add(ordered[i]);
+                }
+            }
+            comp = comp with { Layers = updated };
+        }
+    }
+
+    string fmt = (cli.Format ?? (cli.Batch ? "png" : Path.GetExtension(cli.Output!).TrimStart('.'))).ToLowerInvariant();
+    var renderOpts = new SpriteRenderOptions(TrimTransparent: cli.Trim);
+
+    if (cli.Batch)
+    {
+        string ext = fmt == "webp" ? "webp" : "png";
+        string tpl = string.IsNullOrWhiteSpace(cli.Template) ? $"{{name}}_{{index:D4}}.{ext}" : cli.Template!;
+        var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits);
+        if (plan.ExceedsLimit || plan.CollisionPaths.Count > 0)
+        {
+            OutputError(DiagnosticMessage.Error(
+                plan.ExceedsLimit ? DiagnosticCode.ResourceLimitExceeded : DiagnosticCode.CollisionDetected,
+                plan.ExceedsLimit
+                    ? $"Batch combination count ({plan.TotalCombinations}) exceeds limit ({ctx.Limits.MaxBatchCombinations})."
+                    : $"Batch output collisions detected: {string.Join(", ", plan.CollisionPaths)}"),
+                cli.Json, jsonOptions);
+            return 1;
+        }
+
+        var batchResult = await BatchSpriteExporter.ExecuteAsync(
+            comp, plan, cli.Output!, ResolveLayer, compositor, extractionService, renderOpts, webp: fmt == "webp", context: ctx);
+
+        if (cli.Json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(batchResult, jsonOptions));
+        }
+        else
+        {
+            Console.WriteLine($"Batch exported {batchResult.Succeeded}/{plan.TotalCombinations} ({batchResult.Failed} failed) -> {cli.Output}");
+            foreach (var d in batchResult.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+        }
+        return batchResult.Failed == 0 && !batchResult.Cancelled ? 0 : 1;
+    }
+
+    string outFull = Path.GetFullPath(cli.Output!);
+    string? outDir = Path.GetDirectoryName(outFull);
+    if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+    if (fmt == "psd")
+    {
+        var mergedRes = await compositor.RenderAsync(comp, ResolveLayer, new SpriteRenderOptions(TrimTransparent: false), ctx.CancellationToken);
+        if (!mergedRes.IsSuccess)
+        {
+            OutputError(mergedRes.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+
+        using var merged = mergedRes.Value;
+        var resolved = new List<(SpriteLayerDefinition Layer, DecodedImage Image)>();
+        try
+        {
+            foreach (var layer in comp.Layers)
+            {
+                var r = await ResolveLayer(layer, ctx.CancellationToken);
+                if (!r.IsSuccess)
+                {
+                    OutputError(r.Error!, cli.Json, jsonOptions);
+                    return 1;
+                }
+                resolved.Add((layer, r.Value));
             }
 
-            using var bmp = SkiaSharp.SKBitmap.Decode(full);
-            if (bmp is null)
+            var psdRes = PsdWriter.WritePsd(comp, resolved, merged, usePackBitsRle: cli.Rle);
+            if (!psdRes.IsSuccess)
             {
-                return ValueTask.FromResult(Result<GalForge.Core.Media.DecodedImage>.Fail(
-                    DiagnosticCode.MalformedData, $"Failed to decode image: {full}", layer.LayerId));
+                OutputError(psdRes.Error!, cli.Json, jsonOptions);
+                return 1;
             }
 
-            using var rgba = bmp.ColorType == SkiaSharp.SKColorType.Rgba8888 && bmp.AlphaType == SkiaSharp.SKAlphaType.Unpremul
-                ? null
-                : bmp.Copy(SkiaSharp.SKColorType.Rgba8888);
-            var srcBmp = rgba ?? bmp;
-            byte[] pixels = new byte[srcBmp.ByteCount];
-            System.Runtime.InteropServices.Marshal.Copy(srcBmp.GetPixels(), pixels, 0, pixels.Length);
-            return ValueTask.FromResult(Result<GalForge.Core.Media.DecodedImage>.Ok(
-                new GalForge.Core.Media.DecodedImage(srcBmp.Width, srcBmp.Height, pixels, srcBmp.RowBytes)));
-        },
-        new SpriteRenderOptions(TrimTransparent: cli.Trim));
+            await File.WriteAllBytesAsync(outFull, psdRes.Value, ctx.CancellationToken);
+            if (cli.Json)
+                Console.WriteLine(JsonSerializer.Serialize(new { ok = true, output = outFull, format = "psd", layers = resolved.Count, bytes = psdRes.Value.Length }, jsonOptions));
+            else
+                Console.WriteLine($"Composed PSD ({resolved.Count} layers, {psdRes.Value.Length} bytes, rle={cli.Rle}) -> {outFull}");
+            return 0;
+        }
+        finally
+        {
+            foreach (var (_, img) in resolved) img.Dispose();
+        }
+    }
 
+    var renderRes = await compositor.RenderAsync(comp, ResolveLayer, renderOpts, ctx.CancellationToken);
     if (!renderRes.IsSuccess)
     {
         OutputError(renderRes.Error!, cli.Json, jsonOptions);
@@ -280,7 +408,6 @@ static async Task<int> RunComposeAsync(CliArgs cli, ISpriteCompositor compositor
     }
 
     using var rendered = renderRes.Value;
-    string fmt = (cli.Format ?? Path.GetExtension(cli.Output!).TrimStart('.')).ToLowerInvariant();
     var encoded = fmt == "webp" ? compositor.EncodeWebP(rendered) : compositor.EncodePng(rendered);
     if (!encoded.IsSuccess)
     {
@@ -288,20 +415,43 @@ static async Task<int> RunComposeAsync(CliArgs cli, ISpriteCompositor compositor
         return 1;
     }
 
-    string outFull = Path.GetFullPath(cli.Output!);
-    string? outDir = Path.GetDirectoryName(outFull);
-    if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-    await File.WriteAllBytesAsync(outFull, encoded.Value);
-
+    await File.WriteAllBytesAsync(outFull, encoded.Value, ctx.CancellationToken);
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height }, jsonOptions));
+        Console.WriteLine(JsonSerializer.Serialize(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height, format = fmt }, jsonOptions));
     }
     else
     {
         Console.WriteLine($"Composed {rendered.Width}x{rendered.Height} -> {outFull}");
     }
     return 0;
+}
+
+static Result<DecodedImage> DecodeStraightRgbaFile(string fullPath, string sourceId)
+{
+    if (!File.Exists(fullPath))
+    {
+        return Result<DecodedImage>.Fail(DiagnosticCode.MissingCompanion, $"Layer image not found: {fullPath}", sourceId);
+    }
+
+    using var bmp = SKBitmap.Decode(fullPath);
+    if (bmp is null)
+    {
+        return Result<DecodedImage>.Fail(DiagnosticCode.MalformedData, $"Failed to decode image: {fullPath}", sourceId);
+    }
+
+    var dstInfo = new SKImageInfo(bmp.Width, bmp.Height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
+    using var dst = new SKBitmap(dstInfo);
+    using var srcPixmap = bmp.PeekPixels();
+    using var dstPixmap = dst.PeekPixels();
+    if (srcPixmap is null || dstPixmap is null || !srcPixmap.ReadPixels(dstPixmap, 0, 0))
+    {
+        return Result<DecodedImage>.Fail(DiagnosticCode.MalformedData, $"Failed to convert image to straight RGBA8888: {fullPath}", sourceId);
+    }
+
+    byte[] pixels = new byte[dst.ByteCount];
+    Marshal.Copy(dst.GetPixels(), pixels, 0, pixels.Length);
+    return Result<DecodedImage>.Ok(new DecodedImage(dst.Width, dst.Height, pixels, dst.RowBytes));
 }
 
 static async Task<Result> CollectNodesAsync(
@@ -349,20 +499,24 @@ static void PrintHelp()
         GalForge CLI — Universal Galgame Resource Unpacker & Sprite Compositor
 
         Commands:
-          schemes                                  List built-in engine format schemes
-          detect <path> [--json]                   Inspect a game folder or archive
-          list <path> [--json] [--key k=v]         List files/entries via VFS
-          extract <path> --output <dir> [options]  Extract files safely
-          compose <project.json> --output <file>   Render a sprite composition JSON
+          schemes                                           List built-in engine format schemes
+          detect <path> [--json]                            Inspect a game folder or archive
+          list <path> [--json] [--key k=v]                  List files/entries via VFS
+          extract <path> --output <dir> [options]           Extract files safely
+          compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants
 
         Options:
-          --json            Emit machine-readable JSON output
-          --output, -o      Output file or directory
-          --key k=v         Repeatable key material (or engineId:keyName=value)
-          --decode-images   Auto-decode supported images to PNG during extract
-          --flat            Do not preserve archive subdirectories
-          --format png|webp Output image format for compose
-          --trim            Trim transparent margins on compose
+          --json                 Emit machine-readable JSON output
+          --output, -o           Output file or directory
+          --key, -k k=v          Repeatable key material (or engineId:keyName=value)
+          --decode-images        Auto-decode supported images to PNG during extract
+          --flat                 Do not preserve archive subdirectories
+          --format, -f png|webp|psd  Output format for compose
+          --trim                 Trim transparent margins on compose
+          --rle                  Use PackBits RLE compression for PSD output
+          --batch                Export all mutually-exclusive combinations
+          --template <pattern>   Filename template for --batch (default: {name}_{index:D4}.png)
+          --auto-align           Auto-align unambiguous overlay layers against layer 0
         """);
 }
 
@@ -372,10 +526,14 @@ internal sealed class CliArgs
     public Dictionary<string, string> Keys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string? Output { get; private set; }
     public string? Format { get; private set; }
+    public string? Template { get; private set; }
     public bool Json { get; private set; }
     public bool DecodeImages { get; private set; }
     public bool Flat { get; private set; }
     public bool Trim { get; private set; }
+    public bool Rle { get; private set; }
+    public bool Batch { get; private set; }
+    public bool AutoAlign { get; private set; }
 
     public static CliArgs Parse(string[] args)
     {
@@ -389,8 +547,12 @@ internal sealed class CliArgs
                 case "--decode-images": r.DecodeImages = true; break;
                 case "--flat": r.Flat = true; break;
                 case "--trim": r.Trim = true; break;
+                case "--rle": r.Rle = true; break;
+                case "--batch": r.Batch = true; break;
+                case "--auto-align": r.AutoAlign = true; break;
                 case "--output" or "-o" when i + 1 < args.Length: r.Output = args[++i]; break;
                 case "--format" or "-f" when i + 1 < args.Length: r.Format = args[++i]; break;
+                case "--template" when i + 1 < args.Length: r.Template = args[++i]; break;
                 case "--key" or "-k" when i + 1 < args.Length:
                 {
                     string kv = args[++i];

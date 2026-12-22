@@ -167,18 +167,23 @@
         <TabItem Header="Studio">
           <Grid RowDefinitions="Auto,*" Margin="10">
             <Border Grid.Row="0" Padding="10,8" CornerRadius="8" Background="#1E232E" Margin="0,0,0,8">
-              <Grid ColumnDefinitions="*,Auto">
+              <DockPanel>
+                <WrapPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                  <Button Content="导入图层" Click="OnImportStudioImagesClick" Margin="0,0,6,0" />
+                  <Button Content="智能分组目录" Click="OnImportStudioFolderClick" Margin="0,0,6,0" />
+                  <Button Content="打开项目" Click="OnOpenStudioProjectClick" Margin="0,0,6,0" />
+                  <Button Content="保存项目" Click="OnSaveStudioProjectClick" Margin="0,0,6,0" />
+                  <CheckBox Content="裁透明边" IsChecked="{Binding TrimOnExport}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                  <Button Content="导出 PNG" Click="OnExportStudioPngClick" Margin="0,0,6,0" />
+                  <Button Content="导出 WebP" Click="OnExportStudioWebpClick" Margin="0,0,6,0" />
+                  <Button Content="导出 PSD" Click="OnExportStudioPsdClick" Margin="0,0,6,0" />
+                  <Button Content="批量导出" Click="OnBatchExportStudioClick" />
+                </WrapPanel>
                 <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
                   <TextBlock Text="{Binding StudioTitle}" FontWeight="SemiBold" FontSize="14" />
-                  <TextBlock Text="{Binding StudioHint}" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding StudioHint}" FontSize="12" Opacity="0.7" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                  <Button Content="导入 PNG 图层" Click="OnImportStudioImagesClick" />
-                  <CheckBox Content="导出裁透明边" IsChecked="{Binding TrimOnExport}" VerticalAlignment="Center" />
-                  <Button Content="导出 PNG" Click="OnExportStudioPngClick" />
-                  <Button Content="导出 WebP" Click="OnExportStudioWebpClick" />
-                </StackPanel>
-              </Grid>
+              </DockPanel>
             </Border>
 
             <Grid Grid.Row="1" ColumnDefinitions="300,*,240">
@@ -233,6 +238,17 @@
                     <TextBox Text="{Binding SelectedStudioLayer.OffsetY}" />
                     <TextBlock Text="不透明度 (0~1)" FontSize="11" Opacity="0.7" />
                     <Slider Minimum="0" Maximum="1" Value="{Binding SelectedStudioLayer.Opacity}" />
+                    <TextBlock Text="混合模式" FontSize="11" Opacity="0.7" />
+                    <ComboBox ItemsSource="{Binding BlendModes}" SelectedItem="{Binding SelectedStudioLayer.BlendMode}" HorizontalAlignment="Stretch" />
+                    <Button Content="自动对齐选中层" Command="{Binding AutoAlignSelectedLayerCommand}" HorizontalAlignment="Stretch" />
+                    <TextBlock Text="{Binding AlignResultText}" FontSize="11" TextWrapping="Wrap" Opacity="0.8" />
+                    <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasPendingAlign}">
+                      <Button Content="应用对齐" Command="{Binding ApplyPendingAlignCommand}" />
+                      <Button Content="撤销" Command="{Binding RevertPendingAlignCommand}" />
+                    </StackPanel>
+                    <Separator />
+                    <TextBlock Text="批量导出模板" FontSize="11" Opacity="0.7" />
+                    <TextBox Text="{Binding BatchTemplate}" PlaceholderText="{}{name}_{index:D4}.png" />
                     <TextBlock Text="提示：选中窗口后可用方向键微调 1px，Shift+方向键微调 10px" FontSize="11" TextWrapping="Wrap" Opacity="0.65" />
                   </StackPanel>
                 </StackPanel>
