@@ -1,0 +1,148 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using GalForge.App.ViewModels;
+
+namespace GalForge.App;
+
+public sealed partial class MainWindow : Window
+{
+    public MainWindow()
+    {
+        InitializeComponent();
+        AddHandler(DragDrop.DropEvent, OnDropAsync);
+        KeyDown += OnWindowKeyDownAsync;
+    }
+
+    private MainWindowViewModel? Vm => DataContext as MainWindowViewModel;
+
+    private async void OnOpenFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择游戏目录",
+            AllowMultiple = false
+        });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.OpenPathAsync(local);
+        }
+    }
+
+    private async void OnOpenArchiveClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择资源包或元数据文件",
+            AllowMultiple = false
+        });
+        if (files.Count > 0 && files[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.OpenPathAsync(local);
+        }
+    }
+
+    private async void OnExtractListClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择解包输出目录",
+            AllowMultiple = false
+        });
+        if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+        {
+            await Vm.ExtractCurrentListAsync(local);
+        }
+    }
+
+    private async void OnSendToStudioClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        await Vm.SendSelectedToStudioAsync();
+    }
+
+    private async void OnImportStudioImagesClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "导入立绘 PNG/WebP 图层",
+            AllowMultiple = true,
+            FileTypeFilter =
+            [
+                new FilePickerFileType("Images") { Patterns = ["*.png", "*.webp", "*.bmp", "*.jpg"] }
+            ]
+        });
+        var paths = files.Select(f => f.TryGetLocalPath()).Where(p => !string.IsNullOrEmpty(p)).Cast<string>().ToArray();
+        await Vm.ImportStudioImagesAsync(paths);
+    }
+
+    private async void OnExportStudioPngClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出合成 PNG",
+            DefaultExtension = "png",
+            SuggestedFileName = "sprite.png"
+        });
+        if (file?.TryGetLocalPath() is { } local)
+        {
+            await Vm.ExportStudioImageAsync(local, webp: false);
+        }
+    }
+
+    private async void OnExportStudioWebpClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is null) return;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出合成 WebP",
+            DefaultExtension = "webp",
+            SuggestedFileName = "sprite.webp"
+        });
+        if (file?.TryGetLocalPath() is { } local)
+        {
+            await Vm.ExportStudioImageAsync(local, webp: true);
+        }
+    }
+
+    private void OnToggleThemeClick(object? sender, RoutedEventArgs e)
+    {
+        if (global::Avalonia.Application.Current is null) return;
+        bool currentlyDark = global::Avalonia.Application.Current.ActualThemeVariant == ThemeVariant.Dark;
+        global::Avalonia.Application.Current.RequestedThemeVariant = currentlyDark ? ThemeVariant.Light : ThemeVariant.Dark;
+    }
+
+    private async void OnDropAsync(object? sender, DragEventArgs e)
+    {
+        if (Vm is null) return;
+        var items = e.DataTransfer.TryGetFiles();
+        if (items is null) return;
+        var first = items.FirstOrDefault()?.TryGetLocalPath();
+        if (!string.IsNullOrEmpty(first))
+        {
+            await Vm.OpenPathAsync(first);
+        }
+    }
+
+    private async void OnWindowKeyDownAsync(object? sender, KeyEventArgs e)
+    {
+        if (Vm is null || Vm.SelectedTabIndex != 1 || Vm.SelectedStudioLayer is null) return;
+        if (FocusManager?.GetFocusedElement() is TextBox) return;
+
+        int step = e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? 10 : 1;
+        switch (e.Key)
+        {
+            case Key.Left: await Vm.NudgeSelectedLayerAsync(-step, 0); e.Handled = true; break;
+            case Key.Right: await Vm.NudgeSelectedLayerAsync(step, 0); e.Handled = true; break;
+            case Key.Up: await Vm.NudgeSelectedLayerAsync(0, -step); e.Handled = true; break;
+            case Key.Down: await Vm.NudgeSelectedLayerAsync(0, step); e.Handled = true; break;
+        }
+    }
+}

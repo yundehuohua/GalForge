@@ -1,0 +1,199 @@
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-23",
+  "schemes": [
+    {
+      "schemeId": "kirikiri.xp3",
+      "engineFamily": "Kirikiri",
+      "formatId": "archive.xp3",
+      "displayName": "Kirikiri 2/Z XP3 Archive",
+      "defaultStatus": "supported",
+      "extensions": [ ".xp3" ],
+      "parameters": [
+        {
+          "keyName": "xp3_xor_key",
+          "displayName": "Simple XOR Key (Hex)",
+          "description": "Optional single-byte or hex key for simple XOR-transformed XP3 archives.",
+          "isSecret": true,
+          "formatHint": "0xAB or AABBCCDD"
+        },
+        {
+          "keyName": "xp3_cxdec_scheme",
+          "displayName": "Cxdec Scheme JSON",
+          "description": "Optional documented Cxdec key/control-block parameters (JSON).",
+          "isSecret": true,
+          "formatHint": "{\"mask\":...,\"offset\":...}"
+        }
+      ],
+      "notes": "Supports standard unprotected XP3 v1/v2 archives and user-supplied simple XOR / documented Cxdec scheme parameters.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "kirikiri.tlg",
+      "engineFamily": "Kirikiri",
+      "formatId": "image.tlg",
+      "displayName": "Kirikiri TLG0/TLG5/TLG6 Image",
+      "defaultStatus": "supported",
+      "extensions": [ ".tlg" ],
+      "parameters": [],
+      "notes": "Extracts TLG0 embedded metadata tags and decodes TLG5/TLG6 to straight-alpha RGBA8888.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "siglus.g00",
+      "engineFamily": "SiglusEngine",
+      "formatId": "image.g00",
+      "displayName": "SiglusEngine / RealLive G00 Image",
+      "defaultStatus": "supported",
+      "extensions": [ ".g00" ],
+      "parameters": [],
+      "notes": "Supports Type 0 (24-bit), Type 1 (8-bit paletted), and Type 2 (multi-cut layers with signed offsets).",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "siglus.pck",
+      "engineFamily": "SiglusEngine",
+      "formatId": "archive.siglus.pck",
+      "displayName": "SiglusEngine PCK / OVK Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".pck", ".ovk" ],
+      "parameters": [
+        {
+          "keyName": "siglus_key",
+          "displayName": "Siglus 16-byte Key (Hex)",
+          "description": "Optional 16-byte hexadecimal key for encrypted SiglusEngine archives.",
+          "isSecret": true,
+          "formatHint": "32 hex characters"
+        }
+      ],
+      "notes": "Standard unencrypted and user-keyed PCK/OVK containers.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "artemis.pfs",
+      "engineFamily": "Artemis",
+      "formatId": "archive.artemis.pfs",
+      "displayName": "Artemis PFS Archive (v2/v6/v8)",
+      "defaultStatus": "supported",
+      "extensions": [ ".pfs" ],
+      "parameters": [],
+      "notes": "Supports standard PFS v2, v6, and v8 (SHA-1 rolling XOR from index block).",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "bgi.arc",
+      "engineFamily": "BGI / Ethornell",
+      "formatId": "archive.bgi.arc",
+      "displayName": "BGI / Ethornell ARC Archive",
+      "defaultStatus": "supported",
+      "extensions": [ ".arc" ],
+      "parameters": [],
+      "notes": "Supports PackFile (v1) and BURIKO ARC20 (v2) archives.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "advhd.arc",
+      "engineFamily": "AdvHD / WillPlus",
+      "formatId": "archive.advhd.arc",
+      "displayName": "AdvHD / WillPlus ARC Archive",
+      "defaultStatus": "supported",
+      "extensions": [ ".arc" ],
+      "parameters": [],
+      "notes": "Supports ARC v1/v2, WIP+MSK companion alpha merging, and PNA multi-layer images.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "catsystem2.int",
+      "engineFamily": "CatSystem2",
+      "formatId": "archive.catsystem2.int",
+      "displayName": "CatSystem2 INT Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".int" ],
+      "parameters": [
+        {
+          "keyName": "v_code2",
+          "displayName": "v_code2 Key",
+          "description": "User-supplied CatSystem2 v_code2 passphrase for Blowfish-protected INT archives.",
+          "isSecret": true,
+          "formatHint": "String passphrase"
+        }
+      ],
+      "notes": "Supports unencrypted INT archives and Blowfish decryption when v_code2 is provided.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "psb.mdf",
+      "engineFamily": "M2 PSB / E-mote",
+      "formatId": "metadata.psb.pimg",
+      "displayName": "PSB / MDF / PIMG Layered Image Metadata",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".pimg", ".psb", ".mdf" ],
+      "parameters": [],
+      "notes": "Clean-room MIT parser for standard unencrypted PSB v2-v4 and MDF zlib wrappers. Does not include FreeMote.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "unity.assets",
+      "engineFamily": "Unity",
+      "formatId": "archive.unity.assets",
+      "displayName": "Unity Serialized Assets & AssetBundle",
+      "defaultStatus": "supported",
+      "extensions": [ ".assets", ".bundle", ".unity3d" ],
+      "parameters": [],
+      "notes": "Powered by AssetsTools.NET (MIT). Supports standard unprotected LZ4/LZMA UnityFS bundles and Texture2D/Sprite/TextAsset/AudioClip extraction.",
+      "provenance": "AssetsTools.NET 3.0.6 (MIT)"
+    },
+    {
+      "schemeId": "electron.asar",
+      "engineFamily": "Electron / TyranoScript",
+      "formatId": "archive.asar",
+      "displayName": "Chromium ASAR Archive",
+      "defaultStatus": "supported",
+      "extensions": [ ".asar" ],
+      "parameters": [],
+      "notes": "Standard pickle-framed JSON header ASAR archives.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "rpgmaker.mvmz",
+      "engineFamily": "RPG Maker MV/MZ",
+      "formatId": "media.rpgmaker",
+      "displayName": "RPG Maker MV/MZ Protected Media",
+      "defaultStatus": "supported",
+      "extensions": [ ".rpgmvp", ".rpgmvo", ".rpgmvm", ".png_", ".ogg_", ".m4a_" ],
+      "parameters": [
+        {
+          "keyName": "encryptionKey",
+          "displayName": "System.json encryptionKey",
+          "description": "32-hex-character key from data/System.json (auto-loaded when companion System.json exists).",
+          "isSecret": false,
+          "formatHint": "32 hex characters"
+        }
+      ],
+      "notes": "Auto-reads companion System.json or accepts explicit encryptionKey.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "renpy.rpa",
+      "engineFamily": "Ren'Py",
+      "formatId": "archive.renpy.rpa",
+      "displayName": "Ren'Py RPA Archive (v2.0 / v3.0)",
+      "defaultStatus": "supported",
+      "extensions": [ ".rpa" ],
+      "parameters": [],
+      "notes": "Uses a restricted non-executing C# pickle primitive reader; rejects all callable/global opcodes.",
+      "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "godot.pck",
+      "engineFamily": "Godot",
+      "formatId": "archive.godot.pck",
+      "displayName": "Godot PCK Archive (v1 / v2 / v3)",
+      "defaultStatus": "supported",
+      "extensions": [ ".pck" ],
+      "parameters": [],
+      "notes": "Supports standard GDPC containers and embedded PNG/WebP texture extraction.",
+      "provenance": "GalForge clean-room MIT specification"
+    }
+  ]
+}

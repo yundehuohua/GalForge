@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\GalForge.Core\GalForge.Core.csproj" />
+    <ProjectReference Include="..\GalForge.Infrastructure\GalForge.Infrastructure.csproj" />
+    <ProjectReference Include="..\GalForge.Engines.Classic\GalForge.Engines.Classic.csproj" />
+    <ProjectReference Include="..\GalForge.Engines.Modern\GalForge.Engines.Modern.csproj" />
+    <ProjectReference Include="..\GalForge.Studio\GalForge.Studio.csproj" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="..\..\data\schemes.builtin.json" Link="data\schemes.builtin.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

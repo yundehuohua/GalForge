@@ -1,0 +1,58 @@
+using System.Text;
+using GalForge.Core.Catalog;
+using GalForge.Core.Studio;
+using GalForge.Engines.Classic;
+using GalForge.Engines.Modern;
+using GalForge.Infrastructure.Catalog;
+using GalForge.Infrastructure.Extraction;
+using GalForge.Infrastructure.Tools;
+using GalForge.Studio;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace GalForge.Application;
+
+public static class GalForgeServices
+{
+    private static int _encodingRegistered;
+
+    public static void EnsureCodePagesRegistered()
+    {
+        if (Interlocked.Exchange(ref _encodingRegistered, 1) == 0)
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        }
+    }
+
+    public static IServiceCollection AddGalForge(this IServiceCollection services)
+    {
+        EnsureCodePagesRegistered();
+
+        services.AddSingleton<ISchemeCatalog, JsonSchemeCatalog>();
+        services.AddSingleton<IExtractionService, AtomicFileExtractionService>();
+        services.AddSingleton<IExternalToolRunner, ExternalToolRunner>();
+        services.AddSingleton<FormatRegistry>(_ =>
+        {
+            var registry = new FormatRegistry();
+            ClassicEngineRegistration.Register(
+                f => registry.AddArchiveFormat(f),
+                d => registry.AddImageDecoder(d),
+                m => registry.AddSpriteMetadataReader(m));
+            ModernEngineRegistration.Register(
+                f => registry.AddArchiveFormat(f),
+                d => registry.AddImageDecoder(d),
+                a => registry.AddAudioDecoder(a));
+            return registry;
+        });
+        services.AddSingleton<EngineDetector>();
+        services.AddSingleton<ISpriteCompositor>(_ => StudioRegistration.CreateCompositor());
+        services.AddSingleton<ExtractionOrchestrator>();
+        return services;
+    }
+
+    public static ServiceProvider BuildServiceProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddGalForge();
+        return services.BuildServiceProvider();
+    }
+}

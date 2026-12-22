@@ -1,0 +1,182 @@
+using GalForge.Core.Operations;
+
+namespace GalForge.Infrastructure.Security;
+
+public static class SafePathValidator
+{
+    private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+    };
+
+    private static readonly char[] InvalidSegmentChars = ['<', '>', ':', '"', '|', '?', '*'];
+
+    public static Result<string> NormalizeRelativePath(string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(relativePath))
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Relative path is empty.");
+        }
+
+        if (relativePath.Contains('\0'))
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Path contains null byte.", relativePath);
+        }
+
+        // Reject drive prefixes, UNC paths, rooted paths, and alternate data streams.
+        if (Path.IsPathRooted(relativePath) ||
+            relativePath.StartsWith('/') ||
+            relativePath.StartsWith('\\') ||
+            relativePath.Contains(':'))
+        {
+            return Result<string>.Fail(
+                DiagnosticCode.PathValidationFailed,
+                "Path must be relative and must not contain drive letters, UNC prefixes, or alternate data streams.",
+                relativePath);
+        }
+
+        string unified = relativePath.Replace('\\', '/');
+        string[] rawSegments = unified.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (rawSegments.Length == 0)
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Path has no valid segments.", relativePath);
+        }
+
+        var normalized = new List<string>(rawSegments.Length);
+        foreach (string seg in rawSegments)
+        {
+            if (seg == ".") continue;
+            if (seg == "..")
+            {
+                return Result<string>.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    "Path traversal segment '..' is not allowed.",
+                    relativePath);
+            }
+
+            if (seg.EndsWith('.') || seg.EndsWith(' '))
+            {
+                return Result<string>.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Path segment '{seg}' ends with a trailing dot or space, which is unsafe on Windows.",
+                    relativePath);
+            }
+
+            if (seg.Any(c => c < 0x20 || InvalidSegmentChars.Contains(c)))
+            {
+                return Result<string>.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Path segment '{seg}' contains invalid Windows characters.",
+                    relativePath);
+            }
+
+            string stem = seg.Split('.')[0];
+            if (ReservedDeviceNames.Contains(stem))
+            {
+                return Result<string>.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Path segment '{seg}' uses a reserved Windows device name.",
+                    relativePath);
+            }
+
+            normalized.Add(seg);
+        }
+
+        if (normalized.Count == 0)
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Path resolves to empty after normalization.", relativePath);
+        }
+
+        return Result<string>.Ok(string.Join('/', normalized));
+    }
+
+    public static Result<string> ResolveSafeFullPath(string rootDirectory, string relativePath)
+    {
+        if (string.IsNullOrWhiteSpace(rootDirectory))
+        {
+            return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Root directory is empty.");
+        }
+
+        var relResult = NormalizeRelativePath(relativePath);
+        if (!relResult.IsSuccess)
+        {
+            return relResult;
+        }
+
+        string fullRoot = EnsureTrailingSeparator(Path.GetFullPath(rootDirectory));
+        string combined = Path.GetFullPath(Path.Combine(fullRoot, relResult.Value.Replace('/', Path.DirectorySeparatorChar)));
+
+        if (!combined.StartsWith(fullRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<string>.Fail(
+                DiagnosticCode.PathValidationFailed,
+                "Resolved destination path escapes the authorized root directory.",
+                relativePath);
+        }
+
+        // Verify no existing ancestor directory or target file is a symlink/reparse point escaping root.
+        var reparseCheck = CheckNoEscapingReparsePoint(fullRoot, combined);
+        if (!reparseCheck.IsSuccess)
+        {
+            return reparseCheck.MapFailure<string>();
+        }
+
+        return Result<string>.Ok(combined);
+    }
+
+    public static IReadOnlyList<string> DetectCaseInsensitiveCollisions(IEnumerable<string> relativePaths)
+    {
+        var seen = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var collisions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string raw in relativePaths)
+        {
+            var norm = NormalizeRelativePath(raw);
+            string key = norm.IsSuccess ? norm.Value : raw;
+            if (!seen.TryAdd(key, raw))
+            {
+                collisions.Add(key);
+            }
+        }
+
+        return collisions.OrderBy(static p => p, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static Result CheckNoEscapingReparsePoint(string fullRootWithSep, string combinedFullPath)
+    {
+        string? current = fullRootWithSep.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string relative = combinedFullPath[fullRootWithSep.Length..];
+        if (string.IsNullOrEmpty(relative)) return Result.Ok();
+
+        string[] parts = relative.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+        foreach (string part in parts)
+        {
+            current = Path.Combine(current, part);
+            if (!File.Exists(current) && !Directory.Exists(current))
+            {
+                // Remaining path components do not exist yet.
+                return Result.Ok();
+            }
+
+            FileAttributes attrs = File.GetAttributes(current);
+            if ((attrs & FileAttributes.ReparsePoint) != 0)
+            {
+                return Result.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Destination path crosses a reparse point or symlink: {current}",
+                    combinedFullPath);
+            }
+        }
+
+        return Result.Ok();
+    }
+
+    private static string EnsureTrailingSeparator(string path)
+    {
+        return path.EndsWith(Path.DirectorySeparatorChar)
+            ? path
+            : path + Path.DirectorySeparatorChar;
+    }
+}

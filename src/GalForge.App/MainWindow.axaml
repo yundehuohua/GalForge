@@ -1,0 +1,346 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:GalForge.App.ViewModels"
+        xmlns:coreVfs="using:GalForge.Core.Vfs"
+        xmlns:coreCat="using:GalForge.Core.Catalog"
+        xmlns:coreOps="using:GalForge.Core.Operations"
+        x:Class="GalForge.App.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="GalForge — 通用 Galgame 解包与立绘合成工作台"
+        Width="1360" Height="860"
+        MinWidth="980" MinHeight="640"
+        DragDrop.AllowDrop="True">
+
+  <Grid RowDefinitions="Auto,*,Auto">
+    <!-- Top Header Toolbar -->
+    <Border Grid.Row="0" Padding="14,10" BorderThickness="0,0,0,1" BorderBrush="#2A2F3A" Background="#171A21">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+          <Border CornerRadius="6" Padding="8,4" Background="#4F46E5">
+            <TextBlock Text="GF" FontWeight="Bold" Foreground="White" FontSize="13" />
+          </Border>
+          <StackPanel>
+            <TextBlock Text="GalForge" FontSize="16" FontWeight="SemiBold" />
+            <TextBlock Text="通用 Galgame 解包与立绘合成工具 · MIT" FontSize="11" Opacity="0.65" />
+          </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" VerticalAlignment="Center">
+          <Button Content="打开游戏目录" Click="OnOpenFolderClick" />
+          <Button Content="打开资源包" Click="OnOpenArchiveClick" />
+          <Button Content="批量解包当前列表" Click="OnExtractListClick" />
+          <Button Content="取消任务" Command="{Binding CancelActiveOperationCommand}" IsEnabled="{Binding IsBusy}" />
+        </StackPanel>
+
+        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Content="切换明/暗主题" Click="OnToggleThemeClick" />
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- Main Body: Left Rail + Content Pages -->
+    <Grid Grid.Row="1" ColumnDefinitions="188,*">
+      <Border Grid.Column="0" BorderThickness="0,0,1,0" BorderBrush="#2A2F3A" Background="#14171D" Padding="8">
+        <ListBox SelectedIndex="{Binding SelectedTabIndex}" Background="Transparent">
+          <ListBoxItem Padding="12,10" Content="📦  资源解包" />
+          <ListBoxItem Padding="12,10" Content="🎨  立绘合成" />
+          <ListBoxItem Padding="12,10" Content="🔑  密钥与方案" />
+          <ListBoxItem Padding="12,10" Content="🛠️  外部工具" />
+          <ListBoxItem Padding="12,10" Content="📋  诊断日志" />
+        </ListBox>
+      </Border>
+
+      <!-- Tab Pages -->
+      <TabControl Grid.Column="1" SelectedIndex="{Binding SelectedTabIndex}" Padding="0">
+        <TabControl.Styles>
+          <Style Selector="TabItem">
+            <Setter Property="IsVisible" Value="False" />
+          </Style>
+        </TabControl.Styles>
+
+        <!-- Page 0: Explorer -->
+        <TabItem Header="Explorer">
+          <Grid RowDefinitions="Auto,*" Margin="10">
+            <Border Grid.Row="0" Padding="12,8" CornerRadius="8" Background="#1E232E" Margin="0,0,0,8">
+              <StackPanel Spacing="6">
+                <TextBlock Text="{Binding InspectionSummary}" FontWeight="Medium" FontSize="13" />
+                <ItemsControl ItemsSource="{Binding DetectedEngines}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="coreCat:EngineInspectionItem">
+                      <Border CornerRadius="4" Padding="8,3" Margin="0,0,6,4" Background="#2B3447">
+                        <TextBlock FontSize="11">
+                          <Run Text="{Binding EngineFamily}" FontWeight="SemiBold" />
+                          <Run Text=" · " />
+                          <Run Text="{Binding FormatId}" />
+                          <Run Text=" [" />
+                          <Run Text="{Binding Status}" />
+                          <Run Text="]" />
+                        </TextBlock>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </Border>
+
+            <Grid Grid.Row="1" ColumnDefinitions="260,*,360">
+              <!-- VFS Tree -->
+              <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="6" Margin="0,0,8,0">
+                <DockPanel>
+                  <TextBlock DockPanel.Dock="Top" Text="目录与嵌套包 (VFS)" FontSize="12" FontWeight="SemiBold" Margin="4,2,4,6" Opacity="0.8" />
+                  <TreeView ItemsSource="{Binding TreeRoots}" SelectedItem="{Binding SelectedTreeNode}">
+                    <TreeView.ItemTemplate>
+                      <TreeDataTemplate x:DataType="vm:VfsTreeNodeViewModel" ItemsSource="{Binding Children}">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <TextBlock Text="{Binding KindLabel}" FontSize="10" Opacity="0.6" VerticalAlignment="Center" />
+                          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" />
+                        </StackPanel>
+                      </TreeDataTemplate>
+                    </TreeView.ItemTemplate>
+                  </TreeView>
+                </DockPanel>
+              </Border>
+
+              <!-- Entry List -->
+              <Border Grid.Column="1" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="8" Margin="0,0,8,0">
+                <DockPanel>
+                  <Grid DockPanel.Dock="Top" ColumnDefinitions="*,140" Margin="0,0,0,8">
+                    <TextBox PlaceholderText="搜索文件名或路径..." Text="{Binding SearchQuery}" Margin="0,0,8,0" />
+                    <ComboBox Grid.Column="1" SelectedIndex="{Binding MediaFilterIndex}" HorizontalAlignment="Stretch">
+                      <ComboBoxItem Content="全部类型" />
+                      <ComboBoxItem Content="图像" />
+                      <ComboBoxItem Content="音频" />
+                      <ComboBoxItem Content="文本/脚本" />
+                      <ComboBoxItem Content="立绘元数据" />
+                      <ComboBoxItem Content="压缩包" />
+                    </ComboBox>
+                  </Grid>
+                  <CheckBox DockPanel.Dock="Bottom" Content="解包时自动将私有图像转为 PNG" IsChecked="{Binding DecodeImagesOnExtract}" Margin="0,6,0,0" />
+                  <ListBox ItemsSource="{Binding VisibleEntries}" SelectedItem="{Binding SelectedFileNode}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="coreVfs:VfsNode">
+                        <Grid ColumnDefinitions="*,Auto,Auto" Margin="2">
+                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="1" Text="{Binding FormatId}" FontSize="11" Opacity="0.55" Margin="8,0" />
+                          <TextBlock Grid.Column="2" Text="{Binding Size}" FontSize="11" Opacity="0.65" />
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </DockPanel>
+              </Border>
+
+              <!-- Preview Pane -->
+              <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="10">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
+                    <TextBlock Text="资源预览" FontSize="12" FontWeight="SemiBold" Opacity="0.8" />
+                    <TextBlock Text="{Binding PreviewInfo}" FontSize="12" TextWrapping="Wrap" Opacity="0.85" />
+                    <Button Content="送入立绘合成 (Send to Studio)" Click="OnSendToStudioClick" HorizontalAlignment="Stretch" />
+                  </StackPanel>
+                  <Grid>
+                    <Border Background="#12151B" CornerRadius="6" Padding="6"
+                            IsVisible="{Binding PreviewBitmap, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <Image Source="{Binding PreviewBitmap}" Stretch="Uniform" />
+                    </Border>
+                    <TextBox Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
+                             TextWrapping="Wrap" FontFamily="Consolas,Microsoft YaHei UI" FontSize="12"
+                             IsVisible="{Binding PreviewBitmap, Converter={x:Static ObjectConverters.IsNull}}" />
+                  </Grid>
+                </DockPanel>
+              </Border>
+            </Grid>
+          </Grid>
+        </TabItem>
+
+        <!-- Page 1: Sprite Studio -->
+        <TabItem Header="Studio">
+          <Grid RowDefinitions="Auto,*" Margin="10">
+            <Border Grid.Row="0" Padding="10,8" CornerRadius="8" Background="#1E232E" Margin="0,0,0,8">
+              <Grid ColumnDefinitions="*,Auto">
+                <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding StudioTitle}" FontWeight="SemiBold" FontSize="14" />
+                  <TextBlock Text="{Binding StudioHint}" FontSize="12" Opacity="0.7" VerticalAlignment="Center" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                  <Button Content="导入 PNG 图层" Click="OnImportStudioImagesClick" />
+                  <CheckBox Content="导出裁透明边" IsChecked="{Binding TrimOnExport}" VerticalAlignment="Center" />
+                  <Button Content="导出 PNG" Click="OnExportStudioPngClick" />
+                  <Button Content="导出 WebP" Click="OnExportStudioWebpClick" />
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <Grid Grid.Row="1" ColumnDefinitions="300,*,240">
+              <!-- Layer List -->
+              <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="8" Margin="0,0,8,0">
+                <DockPanel>
+                  <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Spacing="6" Margin="0,6,0,0">
+                    <Button Content="上移" Command="{Binding MoveSelectedLayerUpCommand}" />
+                    <Button Content="下移" Command="{Binding MoveSelectedLayerDownCommand}" />
+                    <Button Content="刷新预览" Command="{Binding RefreshStudioPreviewCommand}" />
+                  </StackPanel>
+                  <TextBlock DockPanel.Dock="Top" Text="图层列表 (按 ZIndex 叠加)" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6" />
+                  <ListBox ItemsSource="{Binding StudioLayers}" SelectedItem="{Binding SelectedStudioLayer}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:StudioLayerViewModel">
+                        <Grid ColumnDefinitions="Auto,*,Auto" Margin="2">
+                          <CheckBox IsChecked="{Binding Visible}" Margin="0,0,6,0" />
+                          <TextBlock Grid.Column="1" Text="{Binding DisplayName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Grid.Column="2" FontSize="11" Opacity="0.6" VerticalAlignment="Center" Margin="6,0,0,0">
+                            <Run Text="{Binding OffsetX}" />
+                            <Run Text="," />
+                            <Run Text="{Binding OffsetY}" />
+                          </TextBlock>
+                        </Grid>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+                </DockPanel>
+              </Border>
+
+              <!-- Interactive Canvas -->
+              <Border Grid.Column="1" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Background="#12151B" Padding="10" Margin="0,0,8,0">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                  <Image Source="{Binding StudioPreviewBitmap}" Stretch="Uniform" />
+                </ScrollViewer>
+              </Border>
+
+              <!-- Layer Inspector -->
+              <Border Grid.Column="2" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="10">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="图层属性与微调" FontSize="12" FontWeight="SemiBold" />
+                  <TextBlock Text="画布宽度" FontSize="11" Opacity="0.7" />
+                  <TextBox Text="{Binding StudioCanvasWidth}" />
+                  <TextBlock Text="画布高度" FontSize="11" Opacity="0.7" />
+                  <TextBox Text="{Binding StudioCanvasHeight}" />
+                  <Separator />
+                  <StackPanel Spacing="6" IsEnabled="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
+                    <TextBlock Text="{Binding SelectedStudioLayer.DisplayName}" FontWeight="Medium" TextWrapping="Wrap" />
+                    <TextBlock Text="偏移 X (px)" FontSize="11" Opacity="0.7" />
+                    <TextBox Text="{Binding SelectedStudioLayer.OffsetX}" />
+                    <TextBlock Text="偏移 Y (px)" FontSize="11" Opacity="0.7" />
+                    <TextBox Text="{Binding SelectedStudioLayer.OffsetY}" />
+                    <TextBlock Text="不透明度 (0~1)" FontSize="11" Opacity="0.7" />
+                    <Slider Minimum="0" Maximum="1" Value="{Binding SelectedStudioLayer.Opacity}" />
+                    <TextBlock Text="提示：选中窗口后可用方向键微调 1px，Shift+方向键微调 10px" FontSize="11" TextWrapping="Wrap" Opacity="0.65" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </Grid>
+          </Grid>
+        </TabItem>
+
+        <!-- Page 2: Schemes & Keys -->
+        <TabItem Header="Schemes">
+          <Grid ColumnDefinitions="*,360" Margin="10">
+            <Border Grid.Column="0" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="10" Margin="0,0,8,0">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="内置格式方案目录 (JSON，无 BinaryFormatter)" FontWeight="SemiBold" Margin="0,0,0,8" />
+                <ListBox ItemsSource="{Binding BuiltInSchemes}">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="coreCat:SchemeCatalogEntry">
+                      <StackPanel Margin="4" Spacing="2">
+                        <TextBlock>
+                          <Run Text="{Binding DisplayName}" FontWeight="SemiBold" />
+                          <Run Text="  [" />
+                          <Run Text="{Binding DefaultStatus}" />
+                          <Run Text="]" />
+                        </TextBlock>
+                        <TextBlock Text="{Binding FormatId}" FontSize="11" Opacity="0.7" />
+                        <TextBlock Text="{Binding Notes}" FontSize="11" Opacity="0.6" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </DockPanel>
+            </Border>
+
+            <Border Grid.Column="1" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="12">
+              <StackPanel Spacing="8">
+                <TextBlock Text="添加游戏密钥覆盖" FontWeight="SemiBold" />
+                <TextBox PlaceholderText="标签（例如：某作品）" Text="{Binding NewOverrideLabel}" />
+                <TextBox PlaceholderText="引擎 FormatId（如 archive.catsystem2.int）" Text="{Binding NewOverrideEngineId}" />
+                <TextBox PlaceholderText="游戏目录名匹配（可选）" Text="{Binding NewOverrideFolderMatch}" />
+                <TextBox PlaceholderText="参数名（如 v_code2 / encryptionKey）" Text="{Binding NewOverrideKeyName}" />
+                <TextBox PlaceholderText="密钥值" PasswordChar="●" Text="{Binding NewOverrideKeyValue}" />
+                <Button Content="保存到本地 schemes.user.json" Command="{Binding AddUserKeyOverrideCommand}" HorizontalAlignment="Stretch" />
+                <Separator Margin="0,6" />
+                <TextBlock Text="已保存覆盖" FontWeight="SemiBold" />
+                <ListBox ItemsSource="{Binding UserOverrides}" Height="240">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="coreCat:UserKeyOverride">
+                      <Grid ColumnDefinitions="*,Auto" Margin="2">
+                        <StackPanel>
+                          <TextBlock Text="{Binding Label}" FontWeight="Medium" />
+                          <TextBlock Text="{Binding EngineId}" FontSize="11" Opacity="0.65" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Content="删除" FontSize="11"
+                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveUserKeyOverrideCommand}"
+                                CommandParameter="{Binding}" />
+                      </Grid>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </TabItem>
+
+        <!-- Page 3: External Tools -->
+        <TabItem Header="Tools">
+          <Border Margin="10" CornerRadius="8" BorderThickness="1" BorderBrush="#2A2F3A" Padding="16">
+            <StackPanel Spacing="10" MaxWidth="720" HorizontalAlignment="Left">
+              <TextBlock Text="外部转换工具适配器（默认禁用）" FontSize="15" FontWeight="SemiBold" />
+              <TextBlock Text="{Binding ExternalToolsNote}" TextWrapping="Wrap" Opacity="0.75" />
+              <CheckBox Content="显式启用 vgmstream-cli 音频转换" IsChecked="{Binding VgmstreamEnabled}" />
+              <TextBox PlaceholderText="vgmstream-cli.exe 完整路径" Text="{Binding VgmstreamPath}" IsEnabled="{Binding VgmstreamEnabled}" />
+              <TextBox PlaceholderText="参数模板" Text="{Binding VgmstreamArgs}" IsEnabled="{Binding VgmstreamEnabled}" />
+              <TextBlock Text="说明：FreeMote（CC BY-NC-SA 4.0）不随 GalForge 分发；核心库严格保持 MIT 洁净度。" FontSize="12" Opacity="0.65" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </TabItem>
+
+        <!-- Page 4: Diagnostics -->
+        <TabItem Header="Diagnostics">
+          <DockPanel Margin="10">
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Spacing="8" Margin="0,0,0,8">
+              <TextBlock Text="结构化诊断日志" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <Button Content="清空日志" Command="{Binding ClearDiagnosticsCommand}" />
+            </StackPanel>
+            <ListBox ItemsSource="{Binding Diagnostics}">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="coreOps:DiagnosticMessage">
+                  <StackPanel Margin="3" Spacing="2">
+                    <TextBlock FontWeight="SemiBold" FontSize="12">
+                      <Run Text="[" />
+                      <Run Text="{Binding Severity}" />
+                      <Run Text="/" />
+                      <Run Text="{Binding Code}" />
+                      <Run Text="] " />
+                      <Run Text="{Binding Source}" />
+                    </TextBlock>
+                    <TextBlock Text="{Binding Message}" TextWrapping="Wrap" FontSize="12" Opacity="0.85" />
+                  </StackPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+        </TabItem>
+      </TabControl>
+    </Grid>
+
+    <!-- Bottom Status Bar -->
+    <Border Grid.Row="2" Padding="14,6" BorderThickness="0,1,0,0" BorderBrush="#2A2F3A" Background="#171A21">
+      <Grid ColumnDefinitions="*,180">
+        <TextBlock Text="{Binding StatusText}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        <ProgressBar Grid.Column="1" Value="{Binding ProgressValue}" Minimum="0" Maximum="100" Height="8" VerticalAlignment="Center" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

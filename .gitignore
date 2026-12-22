@@ -1,0 +1,31 @@
+## .NET / Visual Studio / Rider / VS Code
+bin/
+obj/
+artifacts/
+publish/
+out/
+*.user
+*.suo
+*.cache
+*.log
+.vs/
+.idea/
+.vscode/
+*.nupkg
+*.snupkg
+TestResults/
+coverage/
+*.trx
+*.coverage
+
+## Local runtime state / optional user plugins & private game corpus
+plugins/local/
+corpus/
+samples-private/
+*.user.json
+.env
+
+## OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
