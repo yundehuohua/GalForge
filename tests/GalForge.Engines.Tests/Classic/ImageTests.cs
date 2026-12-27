@@ -60,6 +60,26 @@ public class ImageTests
     }
 
     [Fact]
+    public async Task TlgTagsAllowBinaryValues()
+    {
+        byte[] raw = [.. "TLG5.0\0raw\x1a"u8, 4, .. I(2), .. I(1), .. I(1), .. I(29),
+            1, .. I(2), 10, 1, 0, .. I(3), 0, 20, 2, 1, .. I(2), 30, 3, 1, .. I(2), 128, 255];
+        byte[] pixels = [50,20,30,128,55,22,33,127];
+        // Mirrors real tags chunks: ASCII keys/values mixed with binary payloads
+        // such as 1:<0x02>=4:<0xAA 0x02 0x3A 0x00>, plus a text tag after it.
+        byte[] binaryTags = [
+            (byte)'1', (byte)':', 0x02, (byte)'=', (byte)'4', (byte)':', 0xAA, 0x02, (byte)':', 0x00, (byte)',',
+            .. "4:left=3:-12,"u8,
+            .. "4:name=3:cat,"u8,
+        ];
+        byte[] wrapper = [.. "TLG0.0\0sds\x1a"u8, .. I(raw.Length), .. raw, .. "tags"u8, .. I(binaryTags.Length), .. binaryTags];
+        await Check(new TlgImageDecoder(), "a.tlg", wrapper, pixels, -12, 0);
+        using var source = new MemoryBinarySource(wrapper);
+        using var set = (await new TlgImageDecoder().DecodeAsync("a.tlg", source, Default)).Value;
+        Assert.Equal("cat", set.Images[0].Metadata["name"]);
+    }
+
+    [Fact]
     public async Task G00TrueColorAndPalette()
     {
         var decoder = new G00ImageDecoder();
@@ -111,6 +131,55 @@ public class ImageTests
         file[44] = 1;
         using var bad = new MemoryBinarySource(file);
         Assert.False((await decoder.DecodeAsync("a.cbg", bad, Default)).IsSuccess);
+    }
+
+    [Fact]
+    public async Task BgiCompressedV2DecodesDctBlocks()
+    {
+        const uint stateSeed = 123456789;
+        const int encryptedLength = 0x80;
+        byte[] header = new byte[0x30];
+        "CompressedBG___\0"u8.CopyTo(header);
+        header[16] = 8;
+        header[18] = 8;
+        I(24).CopyTo(header, 20);
+        I((int)stateSeed).CopyTo(header, 36);
+        I(encryptedLength).CopyTo(header, 40);
+        header[44] = 128; // sum of 128 one-bytes
+        header[45] = 0;   // xor of an even number of one-bytes
+        header[46] = 2;
+
+        byte[] encrypted = new byte[encryptedLength];
+        uint state = stateSeed;
+        for (int i = 0; i < encrypted.Length; i++)
+        {
+            ulong product = (ulong)state * 22695477;
+            encrypted[i] = (byte)(1 + ((product >> 16) & 0xFF));
+            state = (uint)(product + 1);
+        }
+
+        byte[] tree1 = [1, .. new byte[15]];
+        byte[] tree2 = [1, .. new byte[175]];
+        const int streamStart = 0x30 + encryptedLength;
+        const int dataStart = streamStart + 16 + 176 + 4;
+        const int relativeBase = dataStart - streamStart;
+        byte[] inputData = [0, 0xC0, 0x01, 0, 0]; // row padding + varint(192) + DC/AC zero bits
+        byte[] file =
+        [
+            .. header,
+            .. encrypted,
+            .. tree1,
+            .. tree2,
+            .. I(relativeBase),
+            .. inputData
+        ];
+
+        byte[] expected = Enumerable.Repeat(new byte[] { 128, 128, 128, 255 }, 64).SelectMany(p => p).ToArray();
+        using var source = new MemoryBinarySource(file);
+        var result = await new BgiImageDecoder().DecodeAsync("dct.cbg", source, Default);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        using var images = result.Value;
+        Assert.Equal(expected, images.Images[0].Pixels);
     }
 
     private sealed class Resolver(byte[] data) : ICompanionResolver

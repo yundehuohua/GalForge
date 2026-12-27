@@ -28,6 +28,7 @@ public static class GalForgeServices
         EnsureCodePagesRegistered();
 
         services.AddSingleton<ISchemeCatalog, JsonSchemeCatalog>();
+        services.AddSingleton<IRuntimeKeyExtractor, RuntimeKeyExtractor>();
         services.AddSingleton<IExtractionService, AtomicFileExtractionService>();
         services.AddSingleton<IExternalToolRunner, ExternalToolRunner>();
         services.AddSingleton<FormatRegistry>(_ =>
@@ -37,7 +38,9 @@ public static class GalForgeServices
                 f => registry.AddArchiveFormat(f),
                 d => registry.AddImageDecoder(d),
                 m => registry.AddSpriteMetadataReader(m),
-                a => registry.AddAudioDecoder(a));
+                a => registry.AddAudioDecoder(a),
+                t => registry.AddTextDecoder(t),
+                an => registry.AddAnimationProvider(an));
             ModernEngineRegistration.Register(
                 f => registry.AddArchiveFormat(f),
                 d => registry.AddImageDecoder(d),

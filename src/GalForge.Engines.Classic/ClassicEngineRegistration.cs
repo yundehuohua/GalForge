@@ -6,15 +6,103 @@ public static class ClassicEngineRegistration
         Action<IArchiveFormat> addArchive,
         Action<IImageDecoder> addImage,
         Action<ISpriteMetadataReader> addSpriteMetadata,
-        Action<IAudioDecoder>? addAudio = null)
+        Action<IAudioDecoder>? addAudio = null,
+        Action<ITextDecoder>? addText = null,
+        Action<ISkeletonAnimationProvider>? addAnimation = null)
     {
+        // High-specificity magic-based archive formats first.
         addArchive(new Xp3ArchiveFormat());
+        addArchive(new EvbArchiveFormat());
+        addArchive(new CriwareCpkArchiveFormat());
+        addArchive(new NitroPlusNpaArchiveFormat());
+        addArchive(new NitroPlusNpkArchiveFormat());
+        addArchive(new EushullyAlfArchiveFormat());
+        addArchive(new XuseXarcArchiveFormat());
+        addArchive(new XuseGafArchiveFormat());
+        addArchive(new Glib2G2ArchiveFormat());
+        addArchive(new FuyinPakArchiveFormat());
+        addArchive(new MinoriPazArchiveFormat());
+        addArchive(new QliePackArchiveFormat());
+        addArchive(new MalieLibpArchiveFormat());
+        addArchive(new MalieLib0ArchiveFormat());
+        addArchive(new MarronLumpArchiveFormat());
+        addArchive(new MiraiAcvArchiveFormat());
         addArchive(new SiglusPckArchiveFormat());
         addArchive(new ArtemisPfsArchiveFormat());
         addArchive(new BgiArcArchiveFormat());
-        addArchive(new AdvHdArcArchiveFormat());
         addArchive(new CatSystem2IntArchiveFormat());
         addArchive(new LucifenLpkArchiveFormat());
+        addArchive(new MajiroArcArchiveFormat());
+        addArchive(new HunexHfaArchiveFormat());
+        addArchive(new SoftPalPacArchiveFormat());
+        addArchive(new PacVerArchiveFormat());
+        addArchive(new NexasPacArchiveFormat());
+        addArchive(new ShiinaRioWarcArchiveFormat());
+        addArchive(new CmvsCpzArchiveFormat());
+        addArchive(new CaramelBoxArc4ArchiveFormat());
+        addArchive(new CaramelBoxArc3ArchiveFormat());
+        addArchive(new YuRisYpfArchiveFormat());
+        addArchive(new EscudeArcArchiveFormat());
+        addArchive(new RetouchGrpArchiveFormat());
+        addArchive(new KidLnkArchiveFormat());
+        addArchive(new MagesMpkArchiveFormat());
+        addArchive(new PropellerMpkArchiveFormat());
+        addArchive(new XpckArchiveFormat());
+        addArchive(new RealLiveNwkArchiveFormat());
+        addArchive(new AosArchiveFormat());
+        addArchive(new YukaYkcArchiveFormat());
+        addArchive(new GameDatArchiveFormat());
+        addArchive(new CrmArchiveFormat());
+        addArchive(new NScripterArchiveFormat());
+        addArchive(new AliceAldArchiveFormat());
+        addArchive(new AliceAfaArchiveFormat());
+        addArchive(new FpkArchiveFormat());
+        addArchive(new EntisNoaArchiveFormat());
+        addArchive(new KaguyaWflArchiveFormat());
+        addArchive(new KaguyaLinkArchiveFormat());
+        addArchive(new Sas5IarArchiveFormat());
+        addArchive(new Sas5WarArchiveFormat());
+        addArchive(new Sas5GarArchiveFormat());
+        addArchive(new LiarXflArchiveFormat());
+        addArchive(new NekoPackArchiveFormat());
+        addArchive(new PalettePak2ArchiveFormat());
+        addArchive(new TeriosArcxArchiveFormat());
+        addArchive(new GsWinDataPack5ArchiveFormat());
+        addArchive(new CadathDaf2ArchiveFormat());
+        addArchive(new CadathKarArchiveFormat());
+        addArchive(new DoSm2ArchiveFormat());
+        addArchive(new DoGanArchiveFormat());
+        addArchive(new G2GcexArchiveFormat());
+        addArchive(new BasilMifArchiveFormat());
+        addArchive(new SmlPackOnlyArchiveFormat());
+        addArchive(new YoxArchiveFormat());
+        addArchive(new LeafPakuArchiveFormat());
+        addArchive(new LeafKcapArchiveFormat());
+        addArchive(new LeafLacArchiveFormat());
+        addArchive(new LeafLacPakArchiveFormat());
+        addArchive(new Fc01MrgArchiveFormat());
+        addArchive(new AlcotTriptychArchiveFormat());
+        addArchive(new DxLibDxa8ArchiveFormat());
+        addArchive(new BlackRainbowPakArchiveFormat());
+        addArchive(new DeepBlueAcArchiveFormat());
+        addArchive(new InterheartFpkArchiveFormat());
+        addArchive(new Cm3d2ArcArchiveFormat());
+        addArchive(new Gx4PackageArchiveFormat());
+        addArchive(new ZipGameArchiveFormat());
+        addArchive(new UnrealPakArchiveFormat());
+        addArchive(new UnrealIoStoreArchiveFormat());
+        addArchive(new Live2DModelFormat());
+        // Strict structural / headerless formats last so magic-based formats always take precedence.
+        addArchive(new RugpRioArchiveFormat());
+        addArchive(new AdvHdArcArchiveFormat());
+        addArchive(new SilkysArcArchiveFormat());
+        addArchive(new FvpBinArchiveFormat());
+        addArchive(new NinePlanetsDatArchiveFormat());
+        addArchive(new NonColorDatArchiveFormat());
+        addArchive(new LittlePrincessArcArchiveFormat());
+        addArchive(new AliceSoftOldDatArchiveFormat());
+        addArchive(new EaglsPakArchiveFormat());
+        addArchive(new HellGuideDatArchiveFormat());
 
         addImage(new TlgImageDecoder());
         addImage(new G00ImageDecoder());
@@ -23,6 +111,35 @@ public static class ClassicEngineRegistration
         addImage(new PnaImageDecoder());
         addImage(new Hg3ImageDecoder());
         addImage(new ElgImageDecoder());
+        addImage(new CrxImageDecoder());
+        addImage(new PimgImageDecoder());
+        addImage(new FvpHzcImageDecoder());
+        addImage(new RetouchGyuImageDecoder());
+        addImage(new SoftpalPgdImageDecoder());
+        addImage(new MajiroRctImageDecoder());
+        addImage(new PurplePb3ImageDecoder());
+        addImage(new Glib2PgxImageDecoder());
+        addImage(new AliceQntImageDecoder());
+        addImage(new WcgImageDecoder());
+        addImage(new PsdImageDecoder());
+        addImage(new TgaImageDecoder());
+        addImage(new DdsImageDecoder());
+        addImage(new MgfImageDecoder());
+        addImage(new IcoImageDecoder());
+        addImage(new DpngImageDecoder());
+        addImage(new EntisEriImageDecoder());
+        addImage(new SpineAtlasImageDecoder());
+        addImage(new EushullyAgfImageDecoder());
+        addImage(new ShiinaRioS25ImageDecoder());
+        addImage(new DoGgpImageDecoder());
+        addImage(new DoGga0ImageDecoder());
+        addImage(new DoGgdIndexedImageDecoder());
+        addImage(new DoDrgImageDecoder());
+        addImage(new RugpS5iImageDecoder());
+        addImage(new RugpRipImageDecoder());
+        addImage(new RugpAgesImageDecoder());
+        addImage(new PropellerMgrImageDecoder());
+        addImage(new StandardMagicImageDecoder());
 
         addSpriteMetadata(new KrkrFgimageMetadataReader());
         addSpriteMetadata(new G00SpriteMetadataReader());
@@ -32,5 +149,16 @@ public static class ClassicEngineRegistration
         addSpriteMetadata(new PimgSpriteMetadataReader());
 
         addAudio?.Invoke(new SiglusOwpAudioDecoder());
+        addAudio?.Invoke(new RealLiveNwaAudioDecoder());
+        addAudio?.Invoke(new BgiAudioDecoder());
+        addAudio?.Invoke(new ShiinaRioOgvAudioDecoder());
+        addAudio?.Invoke(new StandardMagicAudioDecoder());
+        addAudio?.Invoke(new CircusXpcmAudioDecoder());
+        addAudio?.Invoke(new RugpRhaAudioDecoder());
+        addAudio?.Invoke(new XwmAudioDecoder());
+        addAudio?.Invoke(new MioAudioDecoder());
+        addText?.Invoke(new BgiTextDecoder());
+        addAnimation?.Invoke(new Live2DMoc3Renderer());
+        addAnimation?.Invoke(new SpineSkeletonRenderer());
     }
 }

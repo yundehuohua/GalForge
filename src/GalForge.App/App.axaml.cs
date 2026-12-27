@@ -1,10 +1,9 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Styling;
 using GalForge.App.ViewModels;
 using GalForge.Application;
-using GalForge.Core.Catalog;
-using GalForge.Core.Studio;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace GalForge.App;
@@ -20,28 +19,34 @@ public sealed partial class App : global::Avalonia.Application
 
     public override void OnFrameworkInitializationCompleted()
     {
-        _serviceProvider = GalForgeServices.BuildServiceProvider();
-        var vm = new MainWindowViewModel(
-            _serviceProvider.GetRequiredService<FormatRegistry>(),
-            _serviceProvider.GetRequiredService<EngineDetector>(),
-            _serviceProvider.GetRequiredService<ExtractionOrchestrator>(),
-            _serviceProvider.GetRequiredService<IExtractionService>(),
-            _serviceProvider.GetRequiredService<IExternalToolRunner>(),
-            _serviceProvider.GetRequiredService<ISchemeCatalog>(),
-            _serviceProvider.GetRequiredService<ISpriteCompositor>());
-
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
+            _serviceProvider = GalForgeServices.BuildServiceProvider();
+            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(_serviceProvider, new Services.AppSettingsStore());
+            RequestedThemeVariant = vm.IsDarkTheme ? ThemeVariant.Dark : ThemeVariant.Light;
             var win = new MainWindow { DataContext = vm };
             desktop.MainWindow = win;
             desktop.Exit += (_, _) =>
             {
-                _ = vm.DisposeAsync().AsTask();
+                // MainWindow awaits vm.DisposeAsync() asynchronously on Closing to avoid UI-thread deadlocks.
                 _serviceProvider?.Dispose();
             };
-            _ = vm.InitializeAsync();
+            _ = InitializeViewModelSafeAsync(vm);
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    private static async Task InitializeViewModelSafeAsync(MainWindowViewModel vm)
+    {
+        try
+        {
+            await vm.InitializeAsync();
+        }
+        catch (OperationCanceledException) when (vm.IsClosing) { }
+        catch (Exception ex)
+        {
+            vm.ReportError($"初始化目录或方案失败: {ex.Message}", isWarning: true);
+        }
     }
 }

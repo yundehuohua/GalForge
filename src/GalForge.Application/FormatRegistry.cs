@@ -12,11 +12,15 @@ public sealed class FormatRegistry
     private readonly List<IImageDecoder> _images = new();
     private readonly List<IAudioDecoder> _audio = new();
     private readonly List<ISpriteMetadataReader> _spriteMetadata = new();
+    private readonly List<ITextDecoder> _texts = new();
+    private readonly List<ISkeletonAnimationProvider> _animations = new();
 
     public IReadOnlyList<IArchiveFormat> ArchiveFormats => _archives;
     public IReadOnlyList<IImageDecoder> ImageDecoders => _images;
     public IReadOnlyList<IAudioDecoder> AudioDecoders => _audio;
     public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => _spriteMetadata;
+    public IReadOnlyList<ITextDecoder> TextDecoders => _texts;
+    public IReadOnlyList<ISkeletonAnimationProvider> AnimationProviders => _animations;
 
     public FormatRegistry AddArchiveFormat(IArchiveFormat format)
     {
@@ -46,6 +50,20 @@ public sealed class FormatRegistry
         return this;
     }
 
+    public FormatRegistry AddTextDecoder(ITextDecoder decoder)
+    {
+        ArgumentNullException.ThrowIfNull(decoder);
+        _texts.Add(decoder);
+        return this;
+    }
+
+    public FormatRegistry AddAnimationProvider(ISkeletonAnimationProvider provider)
+    {
+        ArgumentNullException.ThrowIfNull(provider);
+        _animations.Add(provider);
+        return this;
+    }
+
     public (IArchiveFormat Format, FormatProbeResult Probe)? MatchArchive(
         string virtualName,
         IBinarySource source,
@@ -70,16 +88,32 @@ public sealed class FormatRegistry
         ResourceLimits limits)
         => MatchBest(_spriteMetadata, virtualName, source, limits);
 
+    public (ITextDecoder Decoder, FormatProbeResult Probe)? MatchText(
+        string virtualName,
+        IBinarySource source,
+        ResourceLimits limits)
+        => MatchBest(_texts, virtualName, source, limits);
+
+    public (ISkeletonAnimationProvider Provider, FormatProbeResult Probe)? MatchAnimation(
+        string virtualName,
+        IBinarySource source,
+        ResourceLimits limits)
+        => MatchBest(_animations, virtualName, source, limits);
+
     public IReadOnlyList<(IFormatProbe Probe, FormatProbeResult Result)> ProbeAll(
         string virtualName,
         IBinarySource source,
         ResourceLimits limits)
     {
+        using var prefix = ProbeSource.Wrap(source, limits);
+        source = prefix ?? source;
         var matches = new List<(IFormatProbe, FormatProbeResult)>();
         CollectMatches(_archives, virtualName, source, limits, matches);
         CollectMatches(_images, virtualName, source, limits, matches);
         CollectMatches(_audio, virtualName, source, limits, matches);
         CollectMatches(_spriteMetadata, virtualName, source, limits, matches);
+        CollectMatches(_texts, virtualName, source, limits, matches);
+        CollectMatches(_animations, virtualName, source, limits, matches);
         matches.Sort(static (a, b) => b.Item2.Confidence.CompareTo(a.Item2.Confidence));
         return matches;
     }
@@ -90,6 +124,8 @@ public sealed class FormatRegistry
         IBinarySource source,
         ResourceLimits limits) where T : IFormatProbe
     {
+        using var prefix = probes.Count > 1 ? ProbeSource.Wrap(source, limits) : null;
+        source = prefix ?? source;
         T? best = default;
         FormatProbeResult? bestResult = null;
         foreach (var probe in probes)

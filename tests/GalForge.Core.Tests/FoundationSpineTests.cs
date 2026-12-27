@@ -4,6 +4,7 @@ using GalForge.Core.Catalog;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
+using GalForge.Core.Vfs;
 using GalForge.Infrastructure.Catalog;
 using GalForge.Infrastructure.Extraction;
 using GalForge.Infrastructure.IO;
@@ -13,6 +14,39 @@ namespace GalForge.Core.Tests;
 
 public sealed class FoundationSpineTests
 {
+    private sealed class StopAtPreflight(CancellationTokenSource cancellation) : IProgress<OperationProgress>
+    {
+        public List<string> Stages { get; } = [];
+        public void Report(OperationProgress progress)
+        {
+            Stages.Add(progress.Stage);
+            if (progress.Stage == "Preparing") cancellation.Cancel();
+        }
+    }
+
+    [Fact]
+    public async Task CancellingDuringDestinationChecksStopsBeforeReadingOrWritingEntries()
+    {
+        using var services = GalForgeServices.BuildServiceProvider();
+        var dir = Directory.CreateTempSubdirectory("galforge-preflight-");
+        try
+        {
+            var input = Path.Combine(dir.FullName, "image.bin");
+            await File.WriteAllBytesAsync(input, [1, 2, 3]);
+            await using var vfs = (await VirtualFileSystem.OpenPathAsync(input, new FormatRegistry(), OperationContext.Default)).Value;
+            using var stop = new CancellationTokenSource();
+            var progress = new StopAtPreflight(stop);
+            var ctx = new OperationContext { CancellationToken = stop.Token, Progress = progress };
+            var output = Path.Combine(dir.FullName, "dest");
+            var exporter = services.GetRequiredService<ExtractionOrchestrator>();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+                exporter.ExtractNodesAsync(vfs, Enumerable.Repeat(vfs.Root, 300).ToArray(), output, new(), ctx).AsTask());
+            Assert.Equal(new[] { "Preparing" }, progress.Stages);
+            Assert.False(Directory.Exists(output));
+        }
+        finally { dir.Delete(true); }
+    }
+
     [Fact]
     public async Task SchemeCatalogLoadsBuiltInAndUserOverrides()
     {
@@ -127,7 +161,7 @@ public sealed class FoundationSpineTests
     }
 
     [Fact]
-    public async Task ExtractionOrchestratorRejectsDuplicateDecodedDestinations()
+    public async Task ExtractionOrchestratorDisambiguatesCollidingDecodedDestinations()
     {
         using var sp = GalForgeServices.BuildServiceProvider();
         var registry = sp.GetRequiredService<FormatRegistry>();
@@ -144,13 +178,31 @@ public sealed class FoundationSpineTests
 
             await using var vfs = (await VirtualFileSystem.OpenPathAsync(arcPath, registry, OperationContext.Default)).Value;
             var children = (await vfs.ListChildrenAsync(vfs.Root.Id, OperationContext.Default)).Value;
-            Assert.Equal(2, children.Count);
+            Assert.Equal(3, children.Count);
 
             var orchestrator = sp.GetRequiredService<ExtractionOrchestrator>();
-            var summary = await orchestrator.ExtractNodesAsync(vfs, children, outDir, new ExtractionOptions(DecodeImagesToPng: true), OperationContext.Default);
-            Assert.Equal(1, summary.Succeeded);
-            Assert.Equal(1, summary.Failed);
-            Assert.Contains(summary.Diagnostics, d => d.Code == DiagnosticCode.CollisionDetected);
+            var listed = children.Select(c => c with { FormatId = "archive.xp3" }).ToList();
+            string noticeName = "$$$ " + new string('x', 300);
+            listed.Add(new VfsNode(
+                new VfsNodeId("xp3-notice"),
+                null,
+                noticeName,
+                noticeName,
+                VfsNodeKind.File,
+                12,
+                ArchiveEntryCapabilities.Extract,
+                "archive.xp3"));
+            var summary = await orchestrator.ExtractNodesAsync(vfs, listed, outDir, new ExtractionOptions(DecodeImagesToPng: true), OperationContext.Default);
+            Assert.Equal(3, summary.Succeeded);
+            Assert.Equal(0, summary.Failed);
+            Assert.Contains(summary.Diagnostics, d =>
+                d.Severity == DiagnosticSeverity.Info && d.Message.Contains("notice", StringComparison.OrdinalIgnoreCase));
+            Assert.True(File.Exists(Path.Combine(outDir, "a.gfi.png")));
+            Assert.True(File.Exists(Path.Combine(outDir, "a.tlg.png")));
+            Assert.True(File.Exists(Path.Combine(outDir, "a.png")));
+            Assert.Equal(DuplicateImageArchiveFormat.Png, await File.ReadAllBytesAsync(Path.Combine(outDir, "a.png")));
+            Assert.Contains(summary.Diagnostics, d =>
+                d.Code == DiagnosticCode.CollisionDetected && d.Severity == DiagnosticSeverity.Warning);
         }
         finally
         {
@@ -184,6 +236,38 @@ public sealed class FoundationSpineTests
     }
 
     [Fact]
+    public async Task ExtractionOrchestratorSanitizesInvalidWindowsOutputNames()
+    {
+        using var sp = GalForgeServices.BuildServiceProvider();
+        var registry = sp.GetRequiredService<FormatRegistry>();
+        registry.AddArchiveFormat(new DuplicateImageArchiveFormat());
+        registry.AddImageDecoder(new TinyRawImageDecoder());
+
+        string tempDir = Path.Combine(Path.GetTempPath(), $"galforge-safe-{Guid.NewGuid():N}");
+        string outDir = Path.Combine(tempDir, "out");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string arcPath = Path.Combine(tempDir, "dup.dpar");
+            await File.WriteAllBytesAsync(arcPath, "DPAR"u8.ToArray());
+            await using var vfs = (await VirtualFileSystem.OpenPathAsync(arcPath, registry, OperationContext.Default)).Value;
+            var children = (await vfs.ListChildrenAsync(vfs.Root.Id, OperationContext.Default)).Value;
+            VfsNode renamed = children[0] with { Name = "a?b:*.gfi", DisplayPath = "a?b:*.gfi" };
+
+            var orchestrator = sp.GetRequiredService<ExtractionOrchestrator>();
+            var summary = await orchestrator.ExtractNodesAsync(
+                vfs, [renamed], outDir, new ExtractionOptions(DecodeImagesToPng: true), OperationContext.Default);
+            Assert.Equal(1, summary.Succeeded);
+            Assert.Equal(0, summary.Failed);
+            Assert.True(File.Exists(Path.Combine(outDir, "a？b：＊.png")));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task ExternalToolRunnerDisablesByDefault()
     {
         var runner = new GalForge.Infrastructure.Tools.ExternalToolRunner();
@@ -195,6 +279,8 @@ public sealed class FoundationSpineTests
 
     private sealed class DuplicateImageArchiveFormat : IArchiveFormat
     {
+        public static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0];
+
         public string FormatId => "test.dpar";
         public string DisplayName => "Dup Archive";
         public string EngineFamily => "Test";
@@ -225,10 +311,11 @@ public sealed class FoundationSpineTests
                 await Task.CompletedTask;
                 yield return new ArchiveEntry(new ArchiveEntryId(1), "a.gfi", "a.gfi", Img.Length, Img.Length, ArchiveEntryCapabilities.Extract);
                 yield return new ArchiveEntry(new ArchiveEntryId(2), "a.tlg", "a.tlg", Img.Length, Img.Length, ArchiveEntryCapabilities.Extract);
+                yield return new ArchiveEntry(new ArchiveEntryId(3), "a.png", "a.png", Png.Length, Png.Length, ArchiveEntryCapabilities.Extract);
             }
 
             public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
-                => ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(Img)));
+                => ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(entryId.Value == 3 ? Png : Img)));
 
             public ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
                 => ValueTask.FromResult(Result<Stream>.Ok(new MemoryStream(Img, writable: false)));

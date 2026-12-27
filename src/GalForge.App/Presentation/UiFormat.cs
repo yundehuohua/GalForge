@@ -19,6 +19,8 @@ public static partial class UiFormat
         return i == 0 ? $"{bytes.Value:N0} B" : $"{b:0.#} {u[i]}";
     }
 
+    public static string TextPreviewLimit(long bytes) => $"仅读取前 {Size(bytes)}，请解包获取完整文本";
+
     public static bool IsContainer(VfsNode n) =>
         n.Kind is VfsNodeKind.Directory or VfsNodeKind.Archive ||
         (n.Capabilities & ArchiveEntryCapabilities.NestedArchive) != 0;
@@ -26,12 +28,41 @@ public static partial class UiFormat
     public static bool IsProtected(VfsNode n) =>
         (n.Capabilities & ArchiveEntryCapabilities.Protected) != 0;
 
+    public static bool IsUnavailable(VfsNode n) =>
+        n.Metadata?.ContainsKey("unavailableReason") == true;
+
+    public static bool IsListExportable(VfsNode node) =>
+        !IsUnavailable(node) && (node.IsCompanionGroup ||
+            (node.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry && !IsContainer(node)));
+
+    public static bool CanSendToStudio(VfsNode? node) =>
+        node is not null && IsListExportable(node) &&
+        (node.Capabilities & (ArchiveEntryCapabilities.PreviewImage | ArchiveEntryCapabilities.SpriteMetadata)) != 0;
+
+    public static string FolderPath(VfsNode folder, string? openedRootPath = null)
+    {
+        if (folder.ParentId is null && !string.IsNullOrWhiteSpace(openedRootPath))
+            return Path.TrimEndingDirectorySeparator(openedRootPath);
+
+        // VFS paths use '/' for the root. Keep breadcrumb labels independent of host paths.
+        string path = folder.DisplayPath.TrimEnd('/', '\\');
+        return path.Length == 0 ? folder.Name : path;
+    }
+
+    public static string ExtractListLabel(int count, bool isArchive) =>
+        isArchive ? $"解包当前列表 ({count:N0})" : $"导出当前列表 ({count:N0})";
+
+    public static string ExtractCountLabel(int count, bool isArchive) =>
+        isArchive ? $"可解包文件 {count:N0}" : $"可导出文件 {count:N0}";
+
     public static string IconKey(VfsNode? n) => n switch
     {
         null => "Icon.File",
         { Kind: VfsNodeKind.Directory } => "Icon.Folder",
         _ when IsContainer(n) => IsProtected(n) ? "Icon.ArchiveLock" : "Icon.Archive",
+        _ when IsUnavailable(n) => "Icon.File",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 => "Icon.Image",
+        _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0 => "Icon.Video",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0 => "Icon.Audio",
         _ when (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0 => "Icon.Layers",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 => "Icon.Text",
@@ -42,8 +73,12 @@ public static partial class UiFormat
     {
         null => string.Empty,
         { Kind: VfsNodeKind.Directory } => "目录",
+        _ when n.IsCompanionGroup => "模型资源组",
         _ when IsContainer(n) => IsProtected(n) ? "加密封包" : "封包",
+        _ when IsUnavailable(n) => "不可提取",
+        { Size: 0 } => "空文件",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 => "图像",
+        _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0 => "视频",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0 => "音频",
         _ when (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0 => "立绘元数据",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 => "文本",
@@ -80,6 +115,8 @@ public static partial class UiFormat
         TryGetHexLength(hint, out int n)
             ? $"{n} 位十六进制字符（{n / 2} 字节），可包含空格或 0x 前缀"
             : string.IsNullOrWhiteSpace(hint) ? "请参考该游戏的密钥说明" : hint;
+
+    public static string MaskSecret(string value) => SecretMasking.Mask(value);
 
     /// <summary>Strips whitespace, commas, '-', ':', and 0x prefixes. Never logs the value.</summary>
     public static string NormalizeHex(string raw)

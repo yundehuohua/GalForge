@@ -82,6 +82,21 @@ public sealed class FileBinarySource : IBinarySource
         _lease = new SharedLease(_handle);
     }
 
+    /// <summary>Keep scratch data only until the last source, slice or stream is closed.</summary>
+    public static FileBinarySource CreateTemporary(string? directory, Action<Stream> write)
+    {
+        var path = Path.Combine(directory ?? Path.GetTempPath(), Path.GetRandomFileName());
+        var file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 4096,
+            FileOptions.DeleteOnClose | FileOptions.RandomAccess | FileOptions.Asynchronous);
+        try
+        {
+            write(file);
+            file.Flush();
+            return new FileBinarySource(new SharedLease(file.SafeFileHandle, file), 0, file.Length);
+        }
+        catch { file.Dispose(); throw; }
+    }
+
     private FileBinarySource(SharedLease lease, long baseOffset, long length)
     {
         _lease = lease;
@@ -155,7 +170,12 @@ public sealed class FileBinarySource : IBinarySource
         private int _refCount = 1;
         public Microsoft.Win32.SafeHandles.SafeFileHandle Handle { get; }
 
-        public SharedLease(Microsoft.Win32.SafeHandles.SafeFileHandle handle) => Handle = handle;
+        private readonly IDisposable _owner;
+        public SharedLease(Microsoft.Win32.SafeHandles.SafeFileHandle handle, IDisposable? owner = null)
+        {
+            Handle = handle;
+            _owner = owner ?? handle;
+        }
 
         public void Retain()
         {
@@ -171,7 +191,7 @@ public sealed class FileBinarySource : IBinarySource
         {
             if (Interlocked.Decrement(ref _refCount) == 0)
             {
-                Handle.Dispose();
+                _owner.Dispose();
             }
         }
     }

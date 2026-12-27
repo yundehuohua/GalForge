@@ -12,13 +12,24 @@ public sealed partial class StudioLayerViewModel : ObservableObject
     public bool MutuallyExclusive { get; }
     public int? SubImageIndex { get; }
     public SpriteSourceRect? SourceRect { get; }
+    private readonly IReadOnlyDictionary<string, string>? _metadata;
 
     [ObservableProperty] private bool _visible;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetX;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetY;
     [ObservableProperty] private int _zIndex;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OpacityText), nameof(IsTranslucent))] private float _opacity;
-    [ObservableProperty] private SpriteBlendMode _blendMode;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(BlendModeShortLabel))] private SpriteBlendMode _blendMode;
+    public string BlendModeShortLabel => BlendMode switch
+    {
+        SpriteBlendMode.Multiply => "正片叠底",
+        SpriteBlendMode.Screen => "滤色",
+        SpriteBlendMode.Add => "相加",
+        SpriteBlendMode.Overlay => "叠加",
+        SpriteBlendMode.Darken => "变暗",
+        SpriteBlendMode.Lighten => "变亮",
+        _ => ""
+    };
 
     public bool HasGroup => !string.IsNullOrEmpty(GroupId);
     public string OffsetText => $"{OffsetX:+0;-0;0}, {OffsetY:+0;-0;0}";
@@ -34,6 +45,7 @@ public sealed partial class StudioLayerViewModel : ObservableObject
         MutuallyExclusive = mutuallyExclusive;
         SubImageIndex = def.SubImageIndex;
         SourceRect = def.SourceRect;
+        _metadata = def.Metadata;
         _visible = def.Visible;
         _offsetX = def.OffsetX;
         _offsetY = def.OffsetY;
@@ -54,5 +66,6 @@ public sealed partial class StudioLayerViewModel : ObservableObject
         BlendMode,
         GroupId,
         SourceRect,
-        SubImageIndex);
+        SubImageIndex,
+        _metadata);
 }

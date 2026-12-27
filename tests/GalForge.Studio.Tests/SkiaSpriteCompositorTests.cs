@@ -15,6 +15,22 @@ public class SkiaSpriteCompositorTests
     private static ValueTask<Result<DecodedImage>> Image(DecodedImage image) =>
         ValueTask.FromResult(Result<DecodedImage>.Ok(image));
 
+    [Fact]
+    public async Task FullSizeRenderOwnsItsCanvasAndPreservesPlacementMetadata()
+    {
+        using var layer = new DecodedImage(1, 1, [42, 2, 3, 1]);
+        var scene = Canvas(2, 1, Layer() with { OffsetX = 1 });
+        using var first = (await compositor.RenderAsync(scene, (_, _) => Image(layer))).Value;
+        using var second = (await compositor.RenderAsync(scene, (_, _) => Image(layer), new(true, 1))).Value;
+        Assert.Equal(2, first.CanvasWidth);
+        Assert.Equal(1, first.CanvasHeight);
+        Assert.Equal(0, second.OffsetX);
+        Assert.Equal(8, first.Stride);
+        first.Pixels[4] = 0;
+        Assert.Equal(42, layer.Pixels[0]);
+        Assert.Equal(new byte[] { 0, 0, 0, 0, 42, 2, 3, 1 }, second.Pixels);
+    }
+
     [Theory]
     [InlineData(SpriteBlendMode.Normal, 192, 128, 64)]
     [InlineData(SpriteBlendMode.Multiply, 48, 64, 48)]

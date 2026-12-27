@@ -2,89 +2,187 @@ using System.Numerics;
 
 namespace GalForge.Engines.Classic;
 
-public sealed class CatSystem2IntArchiveFormat() : ClassicArchive("archive.catsystem2.int", "KIF INT", "CatSystem2", ".int")
+/// <summary>
+/// CatSystem2 KIF INT archive. Protected archives use a Blowfish key derived from the
+/// v_code2 passphrase. When no explicit key is supplied, the passphrase is recovered from
+/// sibling executable V_CODE2 resources (or the public GARbro-Mod known-passphrase table)
+/// and validated against the TOC before use.
+/// </summary>
+public sealed class CatSystem2IntArchiveFormat()
+    : ClassicFormat("archive.catsystem2.int", "KIF INT", "CatSystem2", ".int"), IArchiveFormat
 {
+    private const int TocEntrySize = 72;
+
+    private sealed record Item(string Path, long Offset, long Size, Func<OperationContext, byte[]>? Decode);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 8 && Magic(s, "KIF\0"u8);
 
-    protected override bool HasProtection(string name, IBinarySource source) => Magic(source, "__key__.dat\0"u8, 8);
+    protected override bool HasProtection(string name, IBinarySource source) =>
+        Magic(source, "__key__.dat\0"u8, 8);
 
-    protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
+    public async ValueTask<Result<IArchiveSession>> OpenAsync(
+        string virtualName,
+        IBinarySource source,
+        OperationContext context)
     {
-        int count = Size(s.ReadUInt32LE(4), c.Limits.MaxEntryCount);
-        var toc = Bytes(s, 8, count * 72L, c.Limits.MaxIndexBytes);
-        KifBlowfish? cipher = null;
-        uint seed = 0;
-        int marker = -1;
-        for (int i = 0; i < count; i++)
+        try
         {
-            if (!toc.AsSpan(i * 72, 12).SequenceEqual("__key__.dat\0"u8)) continue;
-            Require(marker < 0);
-            marker = i;
-            string code = Key(c, "v_code2") ?? throw Protected(true, "v_code2");
-            if (string.IsNullOrWhiteSpace(code)) throw Protected(false, "v_code2");
-            seed = uint.MaxValue;
-            foreach (var ch in code)
-            {
-                seed ^= (uint)ch << 24;
-                for (int j = 0; j < 8; j++) seed = (seed << 1) ^ ((seed >> 31) * 0x04c11db7u);
-                seed = ~seed;
-            }
-            cipher = new(FirstRandom(U32(toc, i * 72 + 68)));
-        }
+            context.CancellationToken.ThrowIfCancellationRequested();
+            Require(Matches(virtualName, source, context.Limits), "Invalid archive signature or index.");
 
-        for (int i = 0; i < count; i++)
-        {
-            if (i == marker) continue;
-            int p = i * 72;
-            if (cipher != null)
+            int count = Size(source.ReadUInt32LE(4), context.Limits.MaxEntryCount);
+            long tocLength = checked((long)count * TocEntrySize);
+            byte[] toc = Bytes(source, 8, tocLength, context.Limits.MaxIndexBytes);
+
+            int marker = -1;
+            for (int i = 0; i < count; i++)
             {
-                const string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-                uint r = FirstRandom(seed + (uint)i);
-                int shift = (byte)(r + (r >> 8) + (r >> 16) + (r >> 24));
-                for (int j = 0; j < 64; j++)
-                {
-                    int k = letters.IndexOf((char)toc[p + j]);
-                    if (k >= 0) toc[p + j] = (byte)letters[51 - (shift + j + k) % 52];
-                }
-                BinaryPrimitives.WriteUInt32LittleEndian(toc.AsSpan(p + 64), U32(toc, p + 64) + (uint)i);
-                cipher.Decrypt(toc.AsSpan(p + 64, 8));
+                if (!toc.AsSpan(i * TocEntrySize, 12).SequenceEqual("__key__.dat\0"u8)) continue;
+                Require(marker < 0, "Multiple KIF key markers.");
+                marker = i;
             }
-            long pos = U32(toc, p + 64), length = U32(toc, p + 68);
-            if (cipher != null && (pos < 8L + toc.Length || pos + length > s.Length))
-                throw Protected(false, "v_code2");
-            Require(pos >= 8L + toc.Length);
-            yield return new(Name(toc.AsSpan(p, 64)), pos, length, Decode: cipher == null ? null : ctx =>
+
+            KifBlowfish? cipher = null;
+            uint seed = 0;
+            string? keySource = null;
+            if (marker >= 0)
             {
-                var data = Bytes(s, pos, length, ctx.Limits.MaxMemoryCacheBytes);
-                cipher.Decrypt(data);
-                return data;
-            });
+                string code;
+                string? explicitCode = Key(context, "v_code2");
+                if (explicitCode is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(explicitCode)) throw Protected(false, "v_code2");
+                    if (!CatSystem2KeyRecovery.ValidateCandidate(toc, count, marker, explicitCode, source.Length))
+                        throw Protected(false, "v_code2");
+                    code = explicitCode;
+                    keySource = "explicit";
+                }
+                else
+                {
+                    var recovered = await CatSystem2KeyRecovery.RecoverAsync(
+                        source, toc, count, marker, context).ConfigureAwait(false);
+                    if (recovered is null) throw Protected(true, "v_code2");
+                    code = recovered.Passphrase;
+                    keySource = recovered.Source;
+                }
+
+                seed = CatSystem2KeyRecovery.SeedFromPassphrase(code);
+                cipher = new KifBlowfish(CatSystem2KeyRecovery.FirstRandom(U32(toc, marker * TocEntrySize + 68)));
+            }
+
+            var items = new List<Item>(Math.Max(0, count - (marker >= 0 ? 1 : 0)));
+            for (int i = 0; i < count; i++)
+            {
+                if (i == marker) continue;
+                int p = i * TocEntrySize;
+                if (cipher is not null)
+                {
+                    uint r = CatSystem2KeyRecovery.FirstRandom(unchecked(seed + (uint)i));
+                    CatSystem2KeyRecovery.DecipherName(toc.AsSpan(p, 64), r);
+                    BinaryPrimitives.WriteUInt32LittleEndian(
+                        toc.AsSpan(p + 64), unchecked(U32(toc, p + 64) + (uint)i));
+                    cipher.Decrypt(toc.AsSpan(p + 64, 8));
+                }
+
+                long pos = U32(toc, p + 64), length = U32(toc, p + 68);
+                if (cipher is not null && (pos < 8L + toc.Length || pos + length > source.Length))
+                    throw Protected(false, "v_code2");
+                Require(pos >= 8L + toc.Length);
+                Bounds(pos, length, source.Length);
+
+                var entryCipher = cipher;
+                items.Add(new Item(Name(toc.AsSpan(p, 64)), pos, length, entryCipher is null ? null : ctx =>
+                {
+                    var data = Bytes(source, pos, length, ctx.Limits.MaxMemoryCacheBytes);
+                    entryCipher.Decrypt(data);
+                    return data;
+                }));
+            }
+
+            Require(items.Count != 0, "Empty archive.");
+            return Result<IArchiveSession>.Ok(new Cat2Session(this, virtualName, source, items, keySource));
+        }
+        catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)
+        {
+            return Failure<IArchiveSession>(e, virtualName);
         }
     }
 
-    // KIF uses only the first output of the 1999 MT19937 initializer.
-    private static uint FirstRandom(uint seed)
+    private sealed class Cat2Session(
+        CatSystem2IntArchiveFormat format,
+        string name,
+        IBinarySource source,
+        List<Item> entries,
+        string? keySource) : IArchiveSession
     {
-        uint Word()
+        private int _disposed;
+
+        public string FormatId => format.FormatId;
+        public string EngineFamily => format.EngineFamily;
+        public string SourceName => name;
+        public IReadOnlyDictionary<string, string> Metadata { get; } = keySource is null
+            ? new Dictionary<string, string>()
+            : new Dictionary<string, string> { ["keySource"] = keySource };
+
+        public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
         {
-            uint hi = seed & 0xffff0000;
-            seed = seed * 69069 + 1;
-            uint value = hi | (seed >> 16);
-            seed = seed * 69069 + 1;
-            return value;
+            await Task.CompletedTask;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                ObjectDisposedException.ThrowIf(_disposed != 0, this);
+                context.CancellationToken.ThrowIfCancellationRequested();
+                var item = entries[i];
+                yield return new ArchiveEntry(
+                    new ArchiveEntryId(i),
+                    item.Path,
+                    item.Path.Replace('\\', '/'),
+                    item.Size,
+                    item.Size,
+                    ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess);
+            }
         }
-        uint pair = (Word() & 0x80000000) | (Word() & 0x7fffffff);
-        for (int i = 2; i < 397; i++) Word();
-        uint x = Word() ^ (pair >> 1) ^ ((pair & 1) * 0x9908b0df);
-        x ^= x >> 11;
-        x ^= (x << 7) & 0x9d2c5680;
-        x ^= (x << 15) & 0xefc60000;
-        return x ^ (x >> 18);
+
+        public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            context.CancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                Require(entryId.Value >= 0 && entryId.Value < entries.Count);
+                var item = entries[(int)entryId.Value];
+                if (item.Size > context.Limits.MaxExtractionBytes)
+                    throw new FormatFailure(DiagnosticCode.ResourceLimitExceeded, "Entry exceeds extraction budget.");
+
+                IBinarySource result = item.Decode is null
+                    ? source.Slice(item.Offset, item.Size)
+                    : new MemoryBinarySource(item.Decode(context));
+                return ValueTask.FromResult(Result<IBinarySource>.Ok(result));
+            }
+            catch (UnauthorizedAccessException e)
+            {
+                return ValueTask.FromResult(Result<IBinarySource>.Fail(DiagnosticCode.IoError, e.Message, name));
+            }
+            catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)
+            {
+                return ValueTask.FromResult(Failure<IBinarySource>(e, name));
+            }
+        }
+
+        public async ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
+        {
+            var result = await OpenEntrySourceAsync(entryId, context).ConfigureAwait(false);
+            if (!result.IsSuccess) return result.MapFailure<Stream>();
+            using var entry = result.Value;
+            return Result<Stream>.Ok(new BinarySourceReadStream(entry));
+        }
+
+        public ValueTask DisposeAsync() => Interlocked.Exchange(ref _disposed, 1) == 0
+            ? source.DisposeAsync() : ValueTask.CompletedTask;
     }
 }
 
-// Blowfish with little-endian input/output words as used in KIF.
+// Blowfish with little-endian input/output words as used in KIF and GARbro-Mod.
 internal sealed class KifBlowfish
 {
     private static readonly uint[] Initial = PiWords();
@@ -92,7 +190,31 @@ internal sealed class KifBlowfish
 
     public KifBlowfish(uint key)
     {
-        for (int i = 0; i < 18; i++) _state[i] ^= BinaryPrimitives.ReverseEndianness(key);
+        Span<byte> keyBytes = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(keyBytes, key);
+        Initialize(keyBytes);
+    }
+
+    public KifBlowfish(ReadOnlySpan<byte> key)
+    {
+        Initialize(key);
+    }
+
+    private void Initialize(ReadOnlySpan<byte> key)
+    {
+        if (key.IsEmpty) throw new ArgumentException("Blowfish key must not be empty.", nameof(key));
+        int j = 0;
+        for (int i = 0; i < 18; i++)
+        {
+            uint word = 0;
+            for (int k = 0; k < 4; k++)
+            {
+                word = (word << 8) | key[j];
+                if (++j >= key.Length) j = 0;
+            }
+            _state[i] ^= word;
+        }
+
         uint a = 0, b = 0;
         for (int i = 0; i < _state.Length; i += 2)
         {
@@ -120,6 +242,17 @@ internal sealed class KifBlowfish
         while (data.Length >= 8)
         {
             var (left, right) = Block(U32(data, 0), U32(data, 4), true);
+            BinaryPrimitives.WriteUInt32LittleEndian(data, left);
+            BinaryPrimitives.WriteUInt32LittleEndian(data[4..], right);
+            data = data[8..];
+        }
+    }
+
+    internal void Encrypt(Span<byte> data)
+    {
+        while (data.Length >= 8)
+        {
+            var (left, right) = Block(U32(data, 0), U32(data, 4), false);
             BinaryPrimitives.WriteUInt32LittleEndian(data, left);
             BinaryPrimitives.WriteUInt32LittleEndian(data[4..], right);
             data = data[8..];

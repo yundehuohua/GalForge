@@ -59,7 +59,34 @@ public sealed record UserKeyOverride(
     string Label,
     string EngineId,
     string? MatchGameFolder = null,
-    Dictionary<string, string>? Parameters = null);
+    Dictionary<string, string>? Parameters = null,
+    bool ExactFolderMatch = false);
+
+public static class GameFolderName
+{
+    public static string? FromPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        string trimmed = path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.Length == 0) return null;
+
+        try
+        {
+            string full = Path.GetFullPath(trimmed);
+            string target = File.Exists(full)
+                ? Path.GetDirectoryName(full) ?? full
+                : full;
+            string leaf = Path.GetFileName(target);
+            return string.IsNullOrEmpty(leaf) ? target : leaf;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or ArgumentException or NotSupportedException
+                                       or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+}
 
 public interface ISchemeCatalog
 {

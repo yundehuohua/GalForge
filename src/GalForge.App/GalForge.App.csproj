@@ -1,11 +1,65 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
+    <ApplicationIcon>Assets\GalForge.ico</ApplicationIcon>
     <TargetFramework>net10.0-windows</TargetFramework>
     <BuiltInComInteropSupport>true</BuiltInComInteropSupport>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <CopyOutputSymbolsToPublishDirectory>false</CopyOutputSymbolsToPublishDirectory>
+    <!-- Avalonia's XAML rewrite otherwise reintroduces the absolute local PDB path
+         into the GUI binary even when the compiler uses PathMap. -->
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
+  <!-- Point the SDK's native host directly at the managed application in runtime/.
+       The host resolves its self-contained runtime there, independent of the working directory. -->
+  <Target Name="LayoutGalForgeDesktop" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(PublishSingleFile)' != 'true' and '$(UseAppHost)' == 'true' and '$(SelfContained)' == 'true' and $(RuntimeIdentifier.StartsWith('win-'))">
+    <PropertyGroup>
+      <_GalForgeLauncher>$(IntermediateOutputPath)GalForge.launcher.exe</_GalForgeLauncher>
+    </PropertyGroup>
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(_GalForgeLauncher)"
+                   AppBinaryName="runtime/$(TargetFileName)"
+                   IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="true"
+                   DisableCetCompat="$(_DisableCetCompat)" />
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe'" />
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'">
+        <RelativePath>symbols/%(ResolvedFileToPublish.RelativePath)</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Extension)' != '.pdb' and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('data/'))">
+        <RelativePath>runtime/%(ResolvedFileToPublish.RelativePath)</RelativePath>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(_GalForgeLauncher)">
+        <RelativePath>GalForge.exe</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <FileWrites Include="$(_GalForgeLauncher)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="NameGalForgeFrameworkLauncher" AfterTargets="ComputeFilesToPublish"
+          Condition="'$(PublishSingleFile)' != 'true' and '$(SelfContained)' != 'true'">
+    <ItemGroup>
+      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe'">
+        <RelativePath>GalForge.exe</RelativePath>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+  <!-- GalForge.App targets Windows only; skip copying Linux/macOS native runtime binaries into bin/. -->
+  <Target Name="GalForgeStripNonWindowsRuntimesForApp" AfterTargets="ResolvePackageAssets;ResolveReferences">
+    <ItemGroup>
+      <RuntimeTargetsCopyLocalItems Remove="@(RuntimeTargetsCopyLocalItems)"
+                                    Condition="$([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('linux')) Or $([System.String]::Copy('%(RuntimeTargetsCopyLocalItems.RuntimeIdentifier)').StartsWith('osx'))" />
+      <ReferenceCopyLocalPaths Remove="@(ReferenceCopyLocalPaths)"
+                               Condition="$([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\linux')) Or $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes\osx')) Or $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes/linux')) Or $([System.String]::Copy('%(ReferenceCopyLocalPaths.DestinationSubDirectory)').StartsWith('runtimes/osx'))" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
+    <Content Include="..\..\LICENSE;..\..\THIRD_PARTY_NOTICES.md"
+             Link="data\licenses\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <AvaloniaResource Include="Assets\**" />
+    <InternalsVisibleTo Include="GalForge.App.Tests" />
     <ProjectReference Include="..\GalForge.Application\GalForge.Application.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />

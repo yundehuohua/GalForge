@@ -126,3 +126,23 @@ public interface IAudioDecoder : IFormatProbe
         IBinarySource source,
         OperationContext context);
 }
+
+/// <summary>
+/// Decoded textual representation of a proprietary script or data file
+/// (for example a BGI/Ethornell DSC script decompiled to readable instructions).
+/// </summary>
+public sealed record DecodedText(
+    string Text,
+    string FormatId,
+    string DisplayFormat,
+    string SuggestedExtension = ".txt",
+    byte[]? DecodedBytes = null,
+    IReadOnlyDictionary<string, string>? Metadata = null);
+
+public interface ITextDecoder : IFormatProbe
+{
+    ValueTask<Result<DecodedText>> DecodeAsync(
+        string virtualName,
+        IBinarySource source,
+        OperationContext context);
+}

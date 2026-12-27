@@ -39,12 +39,48 @@ internal sealed class BitInput(byte[] data, long length)
 public sealed class TlgImageDecoder() : ClassicImage("image.tlg", "TLG", "Kirikiri", ".tlg")
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
-        Magic(s, "TLG0.0\0sds\x1a"u8) || Raw(s);
+        Magic(s, "TLG0.0\0sds\x1a"u8) || Raw(s) || XorKey(s) is not null;
 
     private static bool Raw(IBinarySource s) => Magic(s, "TLG5.0\0raw\x1a"u8) || Magic(s, "TLG6.0\0raw\x1a"u8);
 
+    private static ReadOnlySpan<byte> XorMagic => "TLG0.0\0sds\x1a"u8;
+    private static ReadOnlySpan<byte> XorRaw5Magic => "TLG5.0\0raw\x1a"u8;
+    private static ReadOnlySpan<byte> XorRaw6Magic => "TLG6.0\0raw\x1a"u8;
+
+    private static int? XorKey(IBinarySource s)
+    {
+        if (s.Length < 15) return null;
+        int key = s.ReadUInt8(0) ^ (byte)'T';
+        if (key == 0) return null;
+        Span<byte> header = stackalloc byte[11];
+        s.ReadExactlyAt(0, header);
+        for (int index = 0; index < header.Length; index++)
+            header[index] ^= (byte)key;
+        return header.SequenceEqual(XorMagic) || header.SequenceEqual(XorRaw5Magic) ||
+               header.SequenceEqual(XorRaw6Magic)
+            ? key
+            : null;
+    }
+
     protected override ValueTask<DecodedImageSet> Decode(string name, IBinarySource s, OperationContext c)
     {
+        var image = DecodeOne(name, s, c);
+        return ValueTask.FromResult(new DecodedImageSet([image], image.Metadata));
+    }
+
+    internal static DecodedImage DecodeOne(string name, IBinarySource s, OperationContext c)
+    {
+        if (XorKey(s) is int xorKey)
+        {
+            int decodedLength = Size(s.Length, c.Limits.MaxMemoryCacheBytes);
+            byte[] decoded = new byte[decodedLength];
+            s.ReadExactlyAt(0, decoded);
+            for (int index = 0; index < decoded.Length; index++)
+                decoded[index] ^= (byte)xorKey;
+            using var plain = new MemoryBinarySource(decoded);
+            return DecodeOne(name, plain, c);
+        }
+
         var tags = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         bool wrapper = s.ReadUInt8(3) == '0';
         long length = wrapper ? s.ReadUInt32LE(11) : s.Length;
@@ -74,29 +110,39 @@ public sealed class TlgImageDecoder() : ClassicImage("image.tlg", "TLG", "Kiriki
         {
             OffsetX = Tag("left", "offsetx"), OffsetY = Tag("top", "offsety"), Name = name
         };
-        return ValueTask.FromResult(new DecodedImageSet([image], tags));
+        return image;
     }
 
     private static void ReadTags(byte[] bytes, Dictionary<string, string> tags)
     {
         int p = 0;
-        string Field()
+        string? Field()
         {
+            if (p >= bytes.Length) return null;
             int length = 0, start = p;
             while (p < bytes.Length && bytes[p] is >= 48 and <= 57)
                 length = checked(length * 10 + bytes[p++] - 48);
-            Require(p > start && bytes[p++] == ':');
-            string text = Utf8.GetString(bytes, p, length);
+            if (p == start || p >= bytes.Length || bytes[p++] != ':') return null;
+            if (length < 0 || length > bytes.Length - p) return null;
+            string text = DecodeTag(bytes.AsSpan(p, length));
             p += length;
             return text;
         }
         while (p < bytes.Length)
         {
-            string key = Field();
-            Require(bytes[p++] == '=');
-            tags[key] = Field();
-            Require(bytes[p++] == ',');
+            string? key = Field();
+            if (key is null || p >= bytes.Length || bytes[p++] != '=') return;
+            string? value = Field();
+            if (value is null) return;
+            tags[key] = value;
+            if (p >= bytes.Length || bytes[p++] != ',') return;
         }
+    }
+
+    private static string DecodeTag(ReadOnlySpan<byte> raw)
+    {
+        try { return Utf8.GetString(raw); }
+        catch (DecoderFallbackException) { return Encoding.Latin1.GetString(raw); }
     }
 
     private static byte[] Slide(byte[] src, int count, byte[] window, ref int cursor)

@@ -27,7 +27,16 @@ public sealed record VfsNode(
     ArchiveEntryCapabilities Capabilities,
     string? FormatId = null,
     string? EngineFamily = null,
-    IReadOnlyDictionary<string, string>? Metadata = null);
+    IReadOnlyDictionary<string, string>? Metadata = null)
+{
+    /// <summary>Archive entries are shown with their archive-relative path so same-named files in different folders stay distinguishable.</summary>
+    public string ListLabel => Kind is VfsNodeKind.ArchiveEntry or VfsNodeKind.Archive &&
+        DisplayPath.Length > Name.Length && DisplayPath.EndsWith("/" + Name, StringComparison.Ordinal)
+        ? DisplayPath
+        : Name;
+
+    public bool IsCompanionGroup => Capabilities.HasFlag(ArchiveEntryCapabilities.CompanionGroup);
+}
 
 public interface IVirtualFileSystem : IAsyncDisposable
 {
@@ -47,4 +56,6 @@ public interface IVirtualFileSystem : IAsyncDisposable
         OperationContext context);
 
     ICompanionResolver CreateCompanionResolver(VfsNodeId nodeId);
+
+    ValueTask InvalidateArchiveAsync(VfsNodeId nodeId);
 }

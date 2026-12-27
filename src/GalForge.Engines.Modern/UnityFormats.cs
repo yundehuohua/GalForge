@@ -17,25 +17,33 @@ namespace GalForge.Engines.Modern;
 /// </summary>
 public sealed class UnityBundleArchiveFormat : IArchiveFormat
 {
-    public string FormatId => "archive.unity.bundle";
+    private static readonly FormatProbeResult NoMatch = FormatProbeResult.NoMatch("archive.unity.bundle");
+    public string FormatId => NoMatch.FormatId;
     public string DisplayName => "UnityFS AssetBundle";
     public string EngineFamily => "Unity";
     public IReadOnlyList<string> KnownExtensions => [".bundle", ".unity3d"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
     {
-        if (source.Length < 16) return FormatProbeResult.NoMatch(FormatId);
-        string sig = source.ReadAsciiZ(0, 16);
-        if (sig is "UnityFS" or "UnityWeb" or "UnityRaw")
+        long probeLength = Math.Min(Math.Min(source.Length, 256), limits.MaxProbeBytes);
+        if (probeLength < 16) return NoMatch;
+        Span<byte> head = stackalloc byte[(int)probeLength];
+        int read = source.ReadAt(0, head[..16]);
+        var signature = head[..read];
+        int zero = signature.IndexOf((byte)0);
+        if (zero >= 0) signature = signature[..zero];
+        string? sig = signature.SequenceEqual("UnityFS"u8) ? "UnityFS" :
+            signature.SequenceEqual("UnityWeb"u8) ? "UnityWeb" :
+            signature.SequenceEqual("UnityRaw"u8) ? "UnityRaw" : null;
+        if (sig is not null)
         {
             return new FormatProbeResult(FormatId, 0.99, [$"Unity bundle magic '{sig}'"], VariantHint: sig);
         }
 
-        int scanLen = (int)Math.Min(source.Length, 256);
-        if (scanLen > 16)
+        if (head.Length > 16)
         {
-            byte[] head = source.ReadBytesAt(0, scanLen);
-            int idx = head.AsSpan().IndexOf("UnityFS\0"u8);
+            source.ReadExactlyAt(read, head[read..]);
+            int idx = head.IndexOf("UnityFS\0"u8);
             if (idx > 0)
             {
                 return new FormatProbeResult(
@@ -47,7 +55,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
             }
         }
 
-        return FormatProbeResult.NoMatch(FormatId);
+        return NoMatch;
     }
 
     public async ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
@@ -599,7 +607,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         return true;
     }
 
-    private static async ValueTask CopyBoundedToFileAsync(IBinarySource source, string destPath, long maxBytes, CancellationToken ct)
+    internal static async ValueTask CopyBoundedToFileAsync(IBinarySource source, string destPath, long maxBytes, CancellationToken ct)
     {
         byte[] buffer = new byte[81920];
         long written = 0;
@@ -616,7 +624,7 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
         await dst.FlushAsync(ct).ConfigureAwait(false);
     }
 
-    private static void CleanupTemp(string? path)
+    internal static void CleanupTemp(string? path)
     {
         if (!string.IsNullOrEmpty(path) && File.Exists(path))
         {
@@ -777,23 +785,24 @@ public sealed class UnityBundleArchiveFormat : IArchiveFormat
 /// </summary>
 public sealed class UnityAssetsArchiveFormat : IArchiveFormat
 {
-    public string FormatId => "archive.unity.assets";
+    private static readonly FormatProbeResult NoMatch = FormatProbeResult.NoMatch("archive.unity.assets");
+    public string FormatId => NoMatch.FormatId;
     public string DisplayName => "Unity Serialized Assets";
     public string EngineFamily => "Unity";
     public IReadOnlyList<string> KnownExtensions => [".assets"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
     {
-        if (source.Length < 48) return FormatProbeResult.NoMatch(FormatId);
+        if (source.Length < 48) return NoMatch;
 
         uint formatVersion = source.ReadUInt32BE(8);
-        if (formatVersion is < 9 or > 25) return FormatProbeResult.NoMatch(FormatId);
+        if (formatVersion is < 9 or > 25) return NoMatch;
 
         byte firstByte = source.ReadUInt8(0);
         if (firstByte == (byte)'U')
         {
             string s = source.ReadAsciiZ(0, 8);
-            if (s is "UnityFS" or "UnityWeb" or "UnityRaw") return FormatProbeResult.NoMatch(FormatId);
+            if (s is "UnityFS" or "UnityWeb" or "UnityRaw") return NoMatch;
         }
 
         bool valid;
@@ -820,7 +829,7 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                     dataOffset32 <= fileSize32;
         }
 
-        if (!valid) return FormatProbeResult.NoMatch(FormatId);
+        if (!valid) return NoMatch;
 
         string name = Path.GetFileName(virtualName);
         bool namedHint = name.EndsWith(".assets", StringComparison.OrdinalIgnoreCase) ||
@@ -839,15 +848,48 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
     public async ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
+        uint formatVersion = source.Length >= 16 ? source.ReadUInt32BE(8) : 0;
+
+        // AssetsTools.NET does not support the Unity 3.x/4.x metadata layout reliably.
+        // Those files commonly have no type trees, but their object table still exposes
+        // every payload offset and class id, which is enough for lossless raw extraction.
+        if (formatVersion is >= 9 and < 14)
+        {
+            var legacy = TryReadLegacyAssets(source, context);
+            if (!legacy.IsSuccess) return legacy.MapFailure<IArchiveSession>();
+            return Result<IArchiveSession>.Ok(new LegacyUnityAssetsSession(virtualName, source, legacy.Value));
+        }
+
         AssetsManager? manager = null;
-        MemoryStream? dataStream = null;
+        Stream? dataStream = null;
+        string? tempFile = null;
         bool ownershipTransferred = false;
+        bool legacyAttempted = false;
         try
         {
-            long maxLen = Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes);
-            byte[] data = await source.ReadAllBytesBoundedAsync(maxLen, context.CancellationToken).ConfigureAwait(false);
             manager = new AssetsManager();
-            dataStream = new MemoryStream(data, writable: false);
+            long maxLen = Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes);
+            if (source.Length <= maxLen)
+            {
+                byte[] data = await source.ReadAllBytesBoundedAsync(maxLen, context.CancellationToken).ConfigureAwait(false);
+                dataStream = new MemoryStream(data, writable: false);
+            }
+            else
+            {
+                if (source.Length > context.Limits.MaxTempDiskBytes)
+                {
+                    return Result<IArchiveSession>.Fail(
+                        DiagnosticCode.ResourceLimitExceeded,
+                        $"Unity assets file ({source.Length} bytes) exceeds MaxTempDiskBytes ({context.Limits.MaxTempDiskBytes}).",
+                        virtualName);
+                }
+
+                string baseTmp = context.TempDirectory ?? Path.GetTempPath();
+                Directory.CreateDirectory(baseTmp);
+                tempFile = Path.Combine(baseTmp, $"galforge-unity-{Guid.NewGuid():N}.assets");
+                await UnityBundleArchiveFormat.CopyBoundedToFileAsync(source, tempFile, context.Limits.MaxTempDiskBytes, context.CancellationToken).ConfigureAwait(false);
+                dataStream = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.RandomAccess);
+            }
             var afileInst = manager.LoadAssetsFile(dataStream, virtualName, loadDeps: false);
 
             var entries = new List<UnityAssetItem>();
@@ -886,7 +928,7 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             }
 
             ownershipTransferred = true;
-            return Result<IArchiveSession>.Ok(new UnityAssetsSession(virtualName, source, manager, dataStream, afileInst, entries));
+            return Result<IArchiveSession>.Ok(new UnityAssetsSession(virtualName, source, manager, dataStream, tempFile, afileInst, entries));
         }
         catch (OperationCanceledException)
         {
@@ -894,6 +936,24 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         }
         catch (Exception ex)
         {
+            if (formatVersion is >= 14 and < 16 && !legacyAttempted)
+            {
+                legacyAttempted = true;
+                manager?.UnloadAll();
+                manager = null;
+                dataStream?.Dispose();
+                dataStream = null;
+                UnityBundleArchiveFormat.CleanupTemp(tempFile);
+                tempFile = null;
+
+                var legacy = TryReadLegacyAssets(source, context);
+                if (legacy.IsSuccess)
+                {
+                    ownershipTransferred = true;
+                    return Result<IArchiveSession>.Ok(new LegacyUnityAssetsSession(virtualName, source, legacy.Value));
+                }
+            }
+
             return Result<IArchiveSession>.Fail(
                 DiagnosticCode.UnsupportedVariant,
                 $"Failed to open Unity assets file '{virtualName}': {ex.Message}",
@@ -905,7 +965,29 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             {
                 manager?.UnloadAll();
                 dataStream?.Dispose();
+                UnityBundleArchiveFormat.CleanupTemp(tempFile);
             }
+        }
+    }
+
+    private static Result<LegacyUnityAssetsManifest> TryReadLegacyAssets(
+        IBinarySource source,
+        OperationContext context)
+    {
+        try
+        {
+            var reader = new LegacyUnityAssetsReader(source);
+            return Result<LegacyUnityAssetsManifest>.Ok(reader.Read(context));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return Result<LegacyUnityAssetsManifest>.Fail(
+                DiagnosticCode.UnsupportedVariant,
+                $"Could not read legacy Unity serialized metadata: {ex.Message}");
         }
     }
 
@@ -1011,7 +1093,8 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         string sourceName,
         IBinarySource owner,
         AssetsManager manager,
-        MemoryStream dataStream,
+        Stream dataStream,
+        string? tempFile,
         AssetsFileInstance afileInst,
         List<UnityAssetItem> entries) : IArchiveSession
     {
@@ -1232,7 +1315,334 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         {
             manager.UnloadAll();
             dataStream.Dispose();
+            UnityBundleArchiveFormat.CleanupTemp(tempFile);
             await owner.DisposeAsync().ConfigureAwait(false);
         }
+    }
+}
+
+internal sealed record LegacyUnityAsset(
+    long PathId,
+    long Offset,
+    int Size,
+    int ClassId);
+
+internal sealed record LegacyUnityAssetsManifest(
+    uint FormatVersion,
+    string UnityVersion,
+    int TargetPlatform,
+    IReadOnlyList<LegacyUnityAsset> Assets);
+
+internal sealed class LegacyUnityAssetsReader
+{
+    private const int MaxStringBytes = 4096;
+    private readonly IBinarySource _source;
+    private long _position;
+    private bool _bigEndian;
+    private int _version;
+    private long _dataOffset;
+
+    public LegacyUnityAssetsReader(IBinarySource source)
+    {
+        _source = source;
+    }
+
+    public LegacyUnityAssetsManifest Read(OperationContext context)
+    {
+        if (_source.Length < 32) throw new InvalidDataException("Legacy Unity header is truncated.");
+
+        uint metadataSize = ReadUInt32At(0);
+        uint fileSize = ReadUInt32At(4);
+        uint version = ReadUInt32At(8);
+        uint dataOffset = ReadUInt32At(12);
+        if (version is < 9 or >= 16) throw new InvalidDataException($"Unsupported legacy Unity version {version}.");
+        if (metadataSize == 0 || metadataSize > _source.Length ||
+            fileSize != (uint)Math.Min(_source.Length, uint.MaxValue) ||
+            dataOffset > _source.Length || dataOffset < metadataSize)
+        {
+            throw new InvalidDataException("Legacy Unity header bounds are inconsistent.");
+        }
+
+        _version = (int)version;
+        _dataOffset = dataOffset;
+        _position = 16;
+        _bigEndian = ReadByte() != 0;
+        _position += 3; // reserved
+
+        string unityVersion = _version >= 7 ? ReadCString() : "";
+        int targetPlatform = _version >= 8 ? ReadInt32() : 0;
+        bool enableTypeTree = _version < 13 || ReadByte() != 0;
+
+        int typeCount = ReadInt32();
+        if (typeCount < 0 || typeCount > context.Limits.MaxEntryCount)
+        {
+            throw new InvalidDataException($"Legacy Unity type count {typeCount} exceeds limit.");
+        }
+
+        for (int i = 0; i < typeCount; i++)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            int classId = ReadInt32();
+            if (_version >= 13)
+            {
+                if (_version < 16 && classId < 0) Skip(16); // script id (Hash128)
+                Skip(16); // old type hash (Hash128)
+            }
+
+            if (!enableTypeTree) continue;
+            if (_version >= 12 || _version == 10)
+            {
+                int nodeCount = ReadInt32();
+                int stringBufferSize = ReadInt32();
+                if (nodeCount < 0 || stringBufferSize < 0) throw new InvalidDataException("Invalid legacy type tree.");
+                long nodeSize = _version >= 19 ? 32L : 24L;
+                Skip(checked(nodeCount * nodeSize + stringBufferSize));
+            }
+            else
+            {
+                SkipLegacyTypeTree();
+            }
+        }
+
+        bool bigIdEnabled = false;
+        if (_version is >= 7 and < 14) bigIdEnabled = ReadInt32() != 0;
+
+        int objectCount = ReadInt32();
+        if (objectCount < 0 || objectCount > context.Limits.MaxEntryCount)
+        {
+            throw new InvalidDataException($"Legacy Unity object count {objectCount} exceeds limit.");
+        }
+
+        var assets = new List<LegacyUnityAsset>(objectCount);
+        for (int i = 0; i < objectCount; i++)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            long pathId;
+            if (bigIdEnabled) pathId = ReadInt64();
+            else if (_version < 14) pathId = ReadInt32();
+            else
+            {
+                Align4();
+                pathId = ReadInt64();
+            }
+
+            long byteStart = _version >= 22 ? ReadInt64() : ReadUInt32();
+            uint byteSize = ReadUInt32();
+            _ = ReadInt32(); // type index
+            int classId = _version < 16 ? ReadUInt16() : 0;
+            if (_version < 11) _ = ReadUInt16(); // isDestroyed
+            if (_version is >= 11 and < 17) _ = ReadInt16(); // scriptTypeIndex
+            if (_version is 15 or 16) _ = ReadByte(); // stripped
+
+            long absoluteOffset = checked(_dataOffset + byteStart);
+            if (absoluteOffset < _dataOffset || absoluteOffset > _source.Length ||
+                byteSize > _source.Length - absoluteOffset)
+            {
+                throw new InvalidDataException($"Legacy Unity object {pathId} payload is out of bounds.");
+            }
+            if (byteSize > int.MaxValue) throw new InvalidDataException("Legacy Unity object exceeds supported entry size.");
+
+            assets.Add(new LegacyUnityAsset(pathId, absoluteOffset, (int)byteSize, classId));
+        }
+
+        return new LegacyUnityAssetsManifest(version, unityVersion, targetPlatform, assets);
+    }
+
+    private void SkipLegacyTypeTree()
+    {
+        var stack = new Stack<(int Level, int Remaining)>();
+        stack.Push((0, 1));
+        while (stack.Count > 0)
+        {
+            var (level, remaining) = stack.Pop();
+            if (remaining > 1) stack.Push((level, remaining - 1));
+
+            _ = ReadCString(); // type
+            _ = ReadCString(); // name
+            _ = ReadInt32(); // byte size
+            if (_version == 2) _ = ReadInt32();
+            if (_version != 3) _ = ReadInt32(); // index
+            _ = ReadInt32(); // type flags
+            _ = ReadInt32(); // version
+            if (_version != 3) _ = ReadInt32(); // meta flag
+            int children = ReadInt32();
+            if (children < 0) throw new InvalidDataException("Invalid legacy type tree child count.");
+            if (children > 0) stack.Push((level + 1, children));
+        }
+    }
+
+    private void Skip(long count)
+    {
+        if (count < 0 || count > _source.Length - _position) throw new EndOfStreamException();
+        _position = checked(_position + count);
+    }
+
+    private void Align4() => _position = (_position + 3) & ~3L;
+
+    private byte ReadByte()
+    {
+        Span<byte> b = stackalloc byte[1];
+        _source.ReadExactlyAt(_position, b);
+        _position++;
+        return b[0];
+    }
+
+    private ushort ReadUInt16()
+    {
+        Span<byte> b = stackalloc byte[2];
+        _source.ReadExactlyAt(_position, b);
+        _position += 2;
+        return _bigEndian ? BinaryPrimitives.ReadUInt16BigEndian(b) : BinaryPrimitives.ReadUInt16LittleEndian(b);
+    }
+
+    private short ReadInt16() => unchecked((short)ReadUInt16());
+
+    private int ReadInt32()
+    {
+        Span<byte> b = stackalloc byte[4];
+        _source.ReadExactlyAt(_position, b);
+        _position += 4;
+        return _bigEndian ? BinaryPrimitives.ReadInt32BigEndian(b) : BinaryPrimitives.ReadInt32LittleEndian(b);
+    }
+
+    private uint ReadUInt32()
+    {
+        Span<byte> b = stackalloc byte[4];
+        _source.ReadExactlyAt(_position, b);
+        _position += 4;
+        return _bigEndian ? BinaryPrimitives.ReadUInt32BigEndian(b) : BinaryPrimitives.ReadUInt32LittleEndian(b);
+    }
+
+    private long ReadInt64()
+    {
+        Span<byte> b = stackalloc byte[8];
+        _source.ReadExactlyAt(_position, b);
+        _position += 8;
+        return _bigEndian ? BinaryPrimitives.ReadInt64BigEndian(b) : BinaryPrimitives.ReadInt64LittleEndian(b);
+    }
+
+    private string ReadCString()
+    {
+        int length = 0;
+        while (length < MaxStringBytes && _position + length < _source.Length &&
+               _source.ReadUInt8(_position + length) != 0)
+        {
+            length++;
+        }
+        if (length >= MaxStringBytes || _position + length >= _source.Length)
+        {
+            throw new InvalidDataException("Unterminated legacy Unity string.");
+        }
+        if (length == 0)
+        {
+            _position++;
+            return "";
+        }
+        byte[] bytes = new byte[length];
+        _source.ReadExactlyAt(_position, bytes);
+        _position += length + 1;
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    private uint ReadUInt32At(long offset)
+    {
+        Span<byte> b = stackalloc byte[4];
+        _source.ReadExactlyAt(offset, b);
+        return BinaryPrimitives.ReadUInt32BigEndian(b);
+    }
+}
+
+internal sealed class LegacyUnityAssetsSession(
+    string sourceName,
+    IBinarySource owner,
+    LegacyUnityAssetsManifest manifest) : IArchiveSession
+{
+    private sealed record Item(ArchiveEntry Entry, long Offset, int Size);
+
+    private readonly List<Item> _items = BuildItems(manifest);
+
+    public string FormatId => "archive.unity.assets";
+    public string EngineFamily => "Unity";
+    public string SourceName => sourceName;
+    public IReadOnlyDictionary<string, string> Metadata { get; } = new Dictionary<string, string>
+    {
+        ["unity.version"] = manifest.UnityVersion,
+        ["unity.platform"] = manifest.TargetPlatform.ToString(),
+        ["entryCount"] = manifest.Assets.Count.ToString(),
+        ["variant"] = $"legacy-v{manifest.FormatVersion}"
+    };
+
+    private static List<Item> BuildItems(LegacyUnityAssetsManifest manifest)
+    {
+        var items = new List<Item>(manifest.Assets.Count);
+        long nextId = 1;
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var asset in manifest.Assets)
+        {
+            string className = LegacyClassName(asset.ClassId);
+            string stem = $"{className}_{asset.PathId}";
+            string path = $"{className}/{stem}.bin";
+            int suffix = 2;
+            while (!used.Add(path))
+            {
+                path = $"{className}/{stem}_{suffix++}.bin";
+            }
+            var entry = new ArchiveEntry(
+                new ArchiveEntryId(nextId++),
+                path,
+                path,
+                asset.Size,
+                asset.Size,
+                ArchiveEntryCapabilities.Extract);
+            items.Add(new Item(entry, asset.Offset, asset.Size));
+        }
+        return items;
+    }
+
+    private static string LegacyClassName(int classId)
+    {
+        if (Enum.IsDefined(typeof(AssetClassID), classId))
+        {
+            return ((AssetClassID)classId).ToString();
+        }
+        return $"Class_{classId}";
+    }
+
+    public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
+    {
+        foreach (var item in _items)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            yield return item.Entry;
+        }
+        await Task.CompletedTask;
+    }
+
+    public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
+    {
+        context.CancellationToken.ThrowIfCancellationRequested();
+        int index = (int)entryId.Value - 1;
+        if (index < 0 || index >= _items.Count)
+        {
+            return ValueTask.FromResult(Result<IBinarySource>.Fail(
+                DiagnosticCode.IoError,
+                $"Entry {entryId} not found."));
+        }
+
+        var item = _items[index];
+        return ValueTask.FromResult(Result<IBinarySource>.Ok(owner.Slice(item.Offset, item.Size)));
+    }
+
+    public async ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context)
+    {
+        var result = await OpenEntrySourceAsync(entryId, context).ConfigureAwait(false);
+        if (!result.IsSuccess) return result.MapFailure<Stream>();
+        using var source = result.Value;
+        return Result<Stream>.Ok(source.OpenRead());
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await owner.DisposeAsync().ConfigureAwait(false);
     }
 }

@@ -6,4 +6,21 @@
     <ProjectReference Include="..\GalForge.Core\GalForge.Core.csproj" />
     <ProjectReference Include="..\GalForge.Infrastructure\GalForge.Infrastructure.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="ZstdSharp.Port" />
+    <PackageReference Include="Aliphaticus.KrakenDecoder" />
+    <PackageReference Include="SkiaSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\Xp3CxSchemes.bin" LogicalName="GalForge.Xp3CxSchemes.bin" />
+    <EmbeddedResource Include="Resources\Xp3ExtraSchemes.json" LogicalName="GalForge.Xp3ExtraSchemes.json" />
+    <EmbeddedResource Include="Resources\Wave1Schemes.json" LogicalName="GalForge.Wave1Schemes.json" />
+    <EmbeddedResource Include="Resources\Wave2Schemes.json" LogicalName="GalForge.Wave2Schemes.json" />
+    <EmbeddedResource Include="Resources\Wave3Schemes.json" LogicalName="GalForge.Wave3Schemes.json" />
+    <EmbeddedResource Include="Resources\NitroSchemes.json" LogicalName="GalForge.NitroSchemes.json" />
+    <EmbeddedResource Include="Resources\LucifenKnownKeys.json" LogicalName="GalForge.LucifenKnownKeys.json" />
+    <EmbeddedResource Include="Resources\NCFileMap.idx" LogicalName="GalForge.NCFileMap.idx" />
+    <EmbeddedResource Include="Resources\NCFileMap.dat" LogicalName="GalForge.NCFileMap.dat" />
+  </ItemGroup>
 </Project>

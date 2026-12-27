@@ -19,7 +19,21 @@ public sealed class BgiImageDecoder() : ClassicImage("image.bgi", "BGI bitmap", 
         Require(depth is 8 or 24 or 32);
         int channels = depth / 8;
         int size = Pixels(w, h, c.Limits);
-        var raw = compressed ? Compressed(s, w, h, channels, c) : s.ReadBytesAt(16, w * h * channels);
+        byte[] raw;
+        if (compressed)
+        {
+            ushort version = s.ReadUInt16LE(46);
+            raw = version switch
+            {
+                0 or 1 => Compressed(s, w, h, channels, c),
+                2 => BgiCbgV2Decoder.Decode(s, c, w, h, channels),
+                _ => throw new FormatFailure(DiagnosticCode.UnsupportedVariant, $"Unsupported CompressedBG version {version}.")
+            };
+        }
+        else
+        {
+            raw = s.ReadBytesAt(16, w * h * channels);
+        }
         if (!compressed && s.ReadUInt16LE(6) == 1)
         {
             var restored = new byte[raw.Length];
@@ -61,8 +75,6 @@ public sealed class BgiImageDecoder() : ClassicImage("image.bgi", "BGI bitmap", 
 
     private static byte[] Compressed(IBinarySource s, int w, int h, int channels, OperationContext c)
     {
-        if (s.ReadUInt16LE(46) > 1)
-            throw new FormatFailure(DiagnosticCode.UnsupportedVariant, "Only lossless CompressedBG is supported.");
         uint state = s.ReadUInt32LE(36);
         var weights = Bytes(s, 48, s.ReadUInt32LE(40), c.Limits.MaxIndexBytes);
         byte sum = 0, xor = 0;

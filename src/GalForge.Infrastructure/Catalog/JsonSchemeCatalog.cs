@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Core.Catalog;
 using GalForge.Core.Operations;
+using GalForge.Infrastructure.IO;
 
 namespace GalForge.Infrastructure.Catalog;
 
@@ -26,11 +27,8 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
 
     public JsonSchemeCatalog(string? builtInPath = null, string? userOverridesPath = null)
     {
-        _builtInPath = builtInPath ?? Path.Combine(AppContext.BaseDirectory, "data", "schemes.builtin.json");
-        _userOverridesPath = userOverridesPath ?? Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "GalForge",
-            "schemes.user.json");
+        _builtInPath = builtInPath ?? GalForgePaths.BuiltInCatalog;
+        _userOverridesPath = userOverridesPath ?? Path.Combine(GalForgePaths.UserDataDirectory, "schemes.user.json");
     }
 
     public async ValueTask ReloadAsync(CancellationToken cancellationToken = default)
@@ -194,7 +192,8 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
             string id = string.IsNullOrWhiteSpace(item.Id) ? Guid.NewGuid().ToString("N")[..12] : item.Id.Trim();
             string label = string.IsNullOrWhiteSpace(item.Label) ? item.EngineId.Trim() : item.Label.Trim();
             string? folder = string.IsNullOrWhiteSpace(item.MatchGameFolder) ? null : item.MatchGameFolder.Trim();
-            valid.Add(new UserKeyOverride(id, label, item.EngineId.Trim(), folder, cleanedParams));
+            valid.Add(new UserKeyOverride(
+                id, label, item.EngineId.Trim(), folder, cleanedParams, item.ExactFolderMatch));
         }
 
         if (valid.Count == 0)
@@ -268,11 +267,21 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
     {
         var snapshot = _snapshot.UserOverrides;
         var dict = new DictionaryKeyMaterialProvider();
-        string? folderName = string.IsNullOrWhiteSpace(gameFolderPath)
-            ? null
-            : Path.GetFileName(gameFolderPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        string? folderName = GameFolderName.FromPath(gameFolderPath);
 
-        foreach (var item in snapshot.Where(x => string.IsNullOrWhiteSpace(x.MatchGameFolder)))
+        if (!string.IsNullOrWhiteSpace(folderName))
+        {
+            foreach (var item in snapshot.Where(x =>
+                         x.ExactFolderMatch &&
+                         !string.IsNullOrWhiteSpace(x.MatchGameFolder) &&
+                         string.Equals(folderName, x.MatchGameFolder.Trim(), StringComparison.OrdinalIgnoreCase)))
+            {
+                ApplyOverride(dict, item);
+            }
+        }
+
+        foreach (var item in snapshot.Where(x =>
+                     !x.ExactFolderMatch && string.IsNullOrWhiteSpace(x.MatchGameFolder)))
         {
             ApplyOverride(dict, item);
         }
@@ -280,6 +289,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog
         if (!string.IsNullOrWhiteSpace(folderName))
         {
             foreach (var item in snapshot.Where(x =>
+                         !x.ExactFolderMatch &&
                          !string.IsNullOrWhiteSpace(x.MatchGameFolder) &&
                          folderName.Contains(x.MatchGameFolder, StringComparison.OrdinalIgnoreCase)))
             {

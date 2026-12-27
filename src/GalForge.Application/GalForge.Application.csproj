@@ -13,4 +13,21 @@
   <ItemGroup>
     <Content Include="..\..\data\schemes.builtin.json" Link="data\schemes.builtin.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\native\win-x64\GalForge.Probe.dll"
+                      LogicalName="GalForge.NativeProbe.dll"
+                      Condition="Exists('..\..\native\win-x64\GalForge.Probe.dll')" />
+    <EmbeddedResource Include="..\..\native\win-x86\GalForge.Probe.dll"
+                      LogicalName="GalForge.NativeProbe.x86.dll"
+                      Condition="Exists('..\..\native\win-x86\GalForge.Probe.dll')" />
+    <EmbeddedResource Include="..\..\native\win-x86\GalForge.Inject32.exe"
+                      LogicalName="GalForge.Inject32.exe"
+                      Condition="Exists('..\..\native\win-x86\GalForge.Inject32.exe')" />
+    <EmbeddedResource Include="..\..\native\Proxies\win-x64\*.dll"
+                      LogicalName="GalForge.Proxy.x64.%(Filename)%(Extension)"
+                      Condition="Exists('..\..\native\Proxies\win-x64')" />
+    <EmbeddedResource Include="..\..\native\Proxies\win-x86\*.dll"
+                      LogicalName="GalForge.Proxy.x86.%(Filename)%(Extension)"
+                      Condition="Exists('..\..\native\Proxies\win-x86')" />
+  </ItemGroup>
 </Project>

@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+using GalForge.App.Collections;
 using CommunityToolkit.Mvvm.ComponentModel;
 using GalForge.Core.Archives;
 using GalForge.Core.Vfs;
@@ -15,6 +15,7 @@ public sealed partial class VfsTreeNodeViewModel : ObservableObject
     public VfsNode Node { get; }
     public VfsTreeNodeViewModel? Parent { get; }
     public bool IsPlaceholder { get; }
+    public bool IsSelectable => !IsPlaceholder;
     public string Name => Node.Name;
     public string KindLabel => Node.Kind switch
     {
@@ -27,7 +28,7 @@ public sealed partial class VfsTreeNodeViewModel : ObservableObject
     public bool IsArchive => !IsPlaceholder && (Node.Kind == VfsNodeKind.Archive || (Node.Capabilities & ArchiveEntryCapabilities.NestedArchive) != 0);
     public bool CanExpand => IsDirectory || IsArchive;
     public bool IsLoaded { get; set; }
-    public ObservableCollection<VfsTreeNodeViewModel> Children { get; } = [];
+    public BulkObservableCollection<VfsTreeNodeViewModel> Children { get; } = [];
 
     [ObservableProperty] private bool _isExpanded;
     [ObservableProperty] private bool _isLoading;

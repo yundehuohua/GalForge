@@ -23,6 +23,10 @@ internal static class Binary
 {
     internal static readonly Encoding Sjis = CodePagesEncodingProvider.Instance.GetEncoding(932,
         EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
+    internal static readonly Encoding Gbk = CodePagesEncodingProvider.Instance.GetEncoding(936,
+        EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
+    internal static readonly Encoding Gb18030 = CodePagesEncodingProvider.Instance.GetEncoding(54936,
+        EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
     internal static readonly Encoding Wide = new UnicodeEncoding(false, false, true);
     internal static readonly Encoding Utf8 = new UTF8Encoding(false, true);
 
@@ -65,6 +69,21 @@ internal static class Binary
         return s.ReadBytesAt(offset, Size(size, max));
     }
 
+    internal static byte[] Bytes(IBinarySource s, long offset, long size, long max, CancellationToken cancellation)
+    {
+        Bounds(offset, size, s.Length);
+        cancellation.ThrowIfCancellationRequested();
+        var data = new byte[Size(size, max)];
+        for (int p = 0; p < data.Length;)
+        {
+            int read = s.ReadAt(offset + p, data.AsSpan(p, Math.Min(65536, data.Length - p)));
+            cancellation.ThrowIfCancellationRequested();
+            if (read == 0) throw new EndOfStreamException();
+            p += read;
+        }
+        return data;
+    }
+
     internal static bool Magic(IBinarySource s, ReadOnlySpan<byte> magic, long offset = 0)
     {
         if (checked(offset + magic.Length) > s.Length) return false;
@@ -77,6 +96,63 @@ internal static class Binary
     {
         int end = bytes.IndexOf((byte)0);
         return Sjis.GetString(end < 0 ? bytes : bytes[..end]);
+    }
+
+    internal static string NameLenient(ReadOnlySpan<byte> bytes)
+    {
+        int end = bytes.IndexOf((byte)0);
+        ReadOnlySpan<byte> raw = end < 0 ? bytes : bytes[..end];
+        if (raw.IsEmpty) return string.Empty;
+        bool hasNonAscii = false;
+        foreach (byte value in raw)
+        {
+            if (value >= 0x80) { hasNonAscii = true; break; }
+        }
+        if (hasNonAscii)
+        {
+            try
+            {
+                string utf8 = Utf8.GetString(raw);
+                if (utf8.Any(character => character >= 0x80)) return utf8;
+            }
+            catch (DecoderFallbackException)
+            {
+                // Fall through to legacy East Asian code pages.
+            }
+        }
+
+        string? best = null;
+        int bestScore = int.MinValue;
+        int bestPriority = -1;
+        foreach ((Encoding Encoding, int Priority) candidate in new[]
+                 {
+                     (Sjis, 4),
+                     (Gbk, 3),
+                     (Gb18030, 2)
+                 })
+        {
+            string decoded;
+            try { decoded = candidate.Encoding.GetString(raw); }
+            catch (DecoderFallbackException) { continue; }
+            int score = 0;
+            foreach (char value in decoded)
+            {
+                if (value < 0x20 || value == 0x7F) score -= 20;
+                else if (value < 0x7F) score += 1;
+                else if (value is >= '\u3040' and <= '\u30FF') score += 4;
+                else if (value is >= '\u4E00' and <= '\u9FFF') score += 2;
+                else if (value is >= '\uFF61' and <= '\uFF9F') score -= 3;
+                else if (value is >= '\uFF01' and <= '\uFF60') score += 1;
+                else if (value is >= '\u3400' and <= '\u4DBF') score += 1;
+            }
+            if (score > bestScore || (score == bestScore && candidate.Priority > bestPriority))
+            {
+                best = decoded;
+                bestScore = score;
+                bestPriority = candidate.Priority;
+            }
+        }
+        return best ?? Encoding.Latin1.GetString(raw);
     }
 
     internal static byte[] Inflate(byte[] packed, long length, long max, bool allowTrailingPadding = false)
@@ -115,6 +191,7 @@ internal static class Binary
 
 public abstract class ClassicFormat(string id, string display, string family, params string[] extensions) : IFormatProbe
 {
+    private readonly FormatProbeResult _noMatch = FormatProbeResult.NoMatch(id);
     public string FormatId => id;
     public string DisplayName => display;
     public string EngineFamily => family;
@@ -132,15 +209,19 @@ public abstract class ClassicFormat(string id, string display, string family, pa
                 return new(FormatId, 0.95, [$"{DisplayName} structure"], HasProtection(virtualName, source));
         }
         catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException) { }
-        return FormatProbeResult.NoMatch(FormatId);
+        return _noMatch;
     }
 
     protected string? Key(OperationContext c, string key) =>
         c.Keys.TryGetValue(FormatId, key, out var value) || c.Keys.TryGetValue(EngineFamily, key, out value) ? value : null;
 
     protected Exception Protected(bool missing, params string[] keys)
+        => ProtectedVariant(missing, null, keys);
+
+    protected Exception ProtectedVariant(bool missing, string? detail, params string[] keys)
     {
-        const string message = "This variant requires matching caller-supplied key material.";
+        const string defaultMessage = "This variant requires matching caller-supplied key material.";
+        string message = string.IsNullOrWhiteSpace(detail) ? defaultMessage : detail;
         return new FormatFailure(missing ? DiagnosticCode.KeyRequired : DiagnosticCode.ProtectedResource, message,
             new(FormatId, DisplayName, message, keys.Select(k => new ProtectionParameterSpec(k, k, message)).ToArray()));
     }

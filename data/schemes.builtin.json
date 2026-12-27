@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-23",
+  "updatedAt": "2026-12-25",
   "schemes": [
     {
       "schemeId": "kirikiri.xp3",
@@ -20,14 +20,14 @@
         {
           "keyName": "xp3_cxdec_scheme",
           "displayName": "Cxdec Scheme JSON",
-          "description": "Optional documented Cxdec key/control-block parameters (JSON).",
+          "description": "XP3 profile JSON. Built-in profiles include yuzu, yuzu-riddle, haikuo, highrunning, festival, hybrid, pinpoint, exa, kiss, puca, rhapsody, akabei/mado with a seed, stripe/xor with a key, legacy masked control blocks, full cxdec order/control-block data, and HXV4 schemes recovered from the game executable.",
           "isSecret": true,
-          "formatHint": "{\"mask\":...,\"offset\":...}"
+          "formatHint": "{\"profile\":\"yuzu\"} or {\"profile\":\"akabei\",\"seed\":\"0x12345678\"}"
         }
       ],
-      "notes": "Supports standard unprotected XP3 v1/v2 archives and user-supplied simple XOR / documented Cxdec scheme parameters.",
-      "keyGuide": "标准未加密 XP3 可直接浏览；若提示需要密钥，可在公开社区文档（按作品名搜索 xp3 方案参数）获取单字节 XOR 密钥或 Cxdec 控制块 JSON 后填入本页，也支持通过 JSON 批量导入。部分较新的柚子社 Kirikiri Z 作品（附带 .xp3.sig 或索引含 yuz:/YuzuCrypt）使用每部作品独立的自定义加密，需使用对应的合法方案参数。",
-      "provenance": "GalForge clean-room MIT specification"
+      "notes": "Supports XP3 v1/v2 plus automatic keyless-family detection, validated Akabei/Mado seeds, Stripe/XOR brute force, legacy masked control blocks, full Cxdec JSON schemes, and static HXV4 recovery from the game executable.",
+      "keyGuide": "常见无密钥 XP3 变换会直接离线识别；Akabei/Mado 会在运行时从内存、可执行文件、TPM 与文本数值中收集 32 位种子并用 Adler-32 强校验。Cxdec 完整 JSON 支持 mask、offset、prolog、odd、even 和 1024 项 controlBlock（或 controlBlockRaw）。HXV4 索引保护会优先从用户指定的 EXE 做纯静态恢复：解析 PE 资源中的 STARTUP.TJS / BOOTSTRAP / TEXT 127 与 bres salt，解出 TJS2 字符串池和 BOOTSTRAP 配置，再用 Argon2i/BLAKE2s/ChaCha 派生密钥并通过 Special index 与受保护条目 Adler-32 双重校验；恢复成功后可直接自动保存，无需启动游戏。也可使用 runtime-key 的 --mode offline 只做静态分析，或 --mode auto/memory/inject 进行运行期提取。",
+      "provenance": "GalForge implementation of MIT-licensed GARbro XP3 crypto families and clean-room integration"
     },
     {
       "schemeId": "kirikiri.tlg",
@@ -68,7 +68,7 @@
         }
       ],
       "notes": "Standard unencrypted and user-keyed PCK/OVK containers.",
-      "keyGuide": "SiglusEngine 的 .g00 图片、.owp 背景音乐和 .ovk 语音通常未加密，可直接双击浏览与解包。仅脚本包 Scene.pck 需要 32 位十六进制（16 字节）siglus_key，可从公开社区文档或你对本机合法文件的离线分析取得后粘贴保存（支持自动清理 0x 与空格）。",
+      "keyGuide": "SiglusEngine 的 .g00 图片、.owp 背景音乐和 .ovk 语音通常未加密，可直接双击浏览与解包。Scene.pck 需要 32 位十六进制（16 字节）siglus_key；若同目录有 SiglusEngine*.exe、暗号.dat 或 Gameexe.dat，GalForge 的离线恢复会优先从这些伴随文件自动推导并强校验，只有全部失败时才需要手动填写（支持自动清理 0x 与空格）。",
       "provenance": "GalForge clean-room MIT specification"
     },
     {
@@ -242,6 +242,341 @@
       "parameters": [],
       "notes": "Supports ELG type 0/1/2 images (8/24/32 bpp) decoded to straight-alpha RGBA8888 with signed offsets.",
       "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "minori.paz",
+      "engineFamily": "Minori",
+      "formatId": "archive.minori.paz",
+      "displayName": "Minori Musica PAZ Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".paz" ],
+      "parameters": [
+        {
+          "keyName": "paz_scheme",
+          "displayName": "PAZ Scheme JSON",
+          "description": "Optional JSON defining version, indexKey/dataKey or arcKeys, and typeKeys for unlisted titles.",
+          "isSecret": true,
+          "formatHint": "{\"version\":2,\"indexKey\":\"...\",\"dataKey\":\"...\",\"typeKeys\":{\"png\":\"...\"}}"
+        }
+      ],
+      "notes": "Supports plain and Blowfish/RC4/XOR PAZ with .pazA-.pazZ multi-volume joining, NUL-padded zlib entries, and localized stem suffix fallback.",
+      "keyGuide": "常见 Minori 作品（如《12月的EVE》《eden*》《ef》）已内置离线转换方案，可直接打开多卷封包（需保持同目录 .pazA..Z 完整）；仅未收录作品需提供 paz_scheme JSON。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod PAZ format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "qlie.pack",
+      "engineFamily": "QLIE",
+      "formatId": "archive.qlie.pack",
+      "displayName": "QLIE FilePack Archive (v1.0-v3.1)",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".pack" ],
+      "parameters": [
+        {
+          "keyName": "qlie_key",
+          "displayName": "QLIE Game Key (Hex)",
+          "description": "Optional hex game key overriding built-in keys and EXE IconKeyImage lookup.",
+          "isSecret": true,
+          "formatHint": "Hex bytes"
+        },
+        {
+          "keyName": "qlie_key_file",
+          "displayName": "QLIE key.fkey Bytes (Hex)",
+          "description": "Optional inline key.fkey content when companion DLL/key.fkey is absent.",
+          "isSecret": true,
+          "formatHint": "Hex bytes"
+        },
+        {
+          "keyName": "hash_ver",
+          "displayName": "QLIE Index Version Override",
+          "description": "Optional override: 1.0, 2.0, 3.0, or 3.1.",
+          "isSecret": false,
+          "formatHint": "3.0"
+        }
+      ],
+      "notes": "Auto-reads companion key.fkey / DLL/key.fkey and nearby PE TFORM1 IconKeyImage resources within the authorized game root.",
+      "keyGuide": "v3.0/v3.1 作品请直接打开整个游戏目录（确保 DLL/key.fkey 与主程序 EXE 可读），GalForge 会自动提取密钥并验证 pack_keyfile；仅目录不完整时需手动指定参数。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod QLIE format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "malie.libp",
+      "engineFamily": "Malie",
+      "formatId": "archive.malie.libp",
+      "displayName": "Malie LIBP Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".dat", ".lib" ],
+      "parameters": [
+        {
+          "keyName": "malie_key",
+          "displayName": "Malie Camellia Key (Hex)",
+          "description": "Optional 16-byte Camellia key for unlisted encrypted LIBP archives.",
+          "isSecret": true,
+          "formatHint": "32 hex characters"
+        },
+        {
+          "keyName": "malie_align",
+          "displayName": "LIBP Data Alignment",
+          "description": "Optional alignment override: 1024 or 4096.",
+          "isSecret": false,
+          "formatHint": "4096"
+        }
+      ],
+      "notes": "Supports plain LIBP, built-in Camellia and CFI schemes, and alignment-validated explicit key overrides.",
+      "keyGuide": "明文 LIBP 与已收录 Camellia/CFI 方案的作品可直接打开；未收录作品可传入 malie_key，并按需指定 malie_align（1024 或 4096）。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Malie format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "mirai.acv",
+      "engineFamily": "Mirai",
+      "formatId": "archive.mirai.acv",
+      "displayName": "Mirai ACV1 Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".dat", ".acv" ],
+      "parameters": [
+        {
+          "keyName": "acv_key",
+          "displayName": "ACV1 Master Key (Hex)",
+          "description": "Optional 64-bit hex master key override (or 0/none).",
+          "isSecret": true,
+          "formatHint": "0x1122334455667788"
+        },
+        {
+          "keyName": "acv_filelist",
+          "displayName": "ACV File List Map",
+          "description": "Optional hash-to-filename mapping for unpacked-only ACV1 archives.",
+          "isSecret": false,
+          "formatHint": "Path or inline mapping"
+        }
+      ],
+      "notes": "Supports packed ACV1 entries with strict zlib Adler-32 validation; unpacked-only archives require acv_filelist.",
+      "keyGuide": "包含压缩条目的 ACV1 封包通常可自动匹配内置方案；仅含未压缩哈希条目的封包需要提供 acv_filelist 映射。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod ACV format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "shiinario.warc",
+      "engineFamily": "ShiinaRio",
+      "formatId": "archive.shiinario.warc",
+      "displayName": "ShiinaRio WARC Archive (1.4-1.7)",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".war", ".warc" ],
+      "parameters": [
+        {
+          "keyName": "warc_scheme",
+          "displayName": "WARC Scheme Name or JSON",
+          "description": "Built-in scheme title or full JSON override.",
+          "isSecret": true,
+          "formatHint": "Scheme title or JSON"
+        },
+        {
+          "keyName": "warc_key",
+          "displayName": "WARC CryptKey (Hex/Base64)",
+          "description": "Optional CryptKey override or scheme name.",
+          "isSecret": true,
+          "formatHint": "Hex or Base64"
+        }
+      ],
+      "notes": "Supports WARC 1.4-1.7 indexes with RangeCoder/zlib Adler-32 verification, YPK/YLZ/YH1 compression, and ExtraCrypt variants.",
+      "keyGuide": "已内置转换常见 ShiinaRio 方案表，可直接尝试打开 .war；仅未收录变体需要手动指定 warc_scheme 或 warc_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod ShiinaRio WARC format and offline-exported Wave2Schemes.json"
+    },
+    {
+      "schemeId": "cmvs.cpz",
+      "engineFamily": "CMVS",
+      "formatId": "archive.cmvs.cpz",
+      "displayName": "CMVS CPZ Archive (CPZ6 / CPZ7)",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".cpz" ],
+      "parameters": [
+        {
+          "keyName": "cpz_scheme",
+          "displayName": "CPZ Scheme Name or JSON",
+          "description": "Built-in scheme name or custom JSON parameters.",
+          "isSecret": true,
+          "formatHint": "JSON"
+        },
+        {
+          "keyName": "cpz_archive_key",
+          "displayName": "CPZ7 Archive Key (4x uint32)",
+          "description": "Optional 4-word archive key override when companion start.ps3 is unavailable.",
+          "isSecret": true,
+          "formatHint": "0x...,0x...,0x...,0x..."
+        }
+      ],
+      "notes": "Supports CPZ6/CPZ7 index decryption, companion start.ps3 arc_key extraction, and strict PS2A decompression.",
+      "keyGuide": "打开 CPZ7 游戏时请保持同级目录存在 start.ps3，GalForge 会自动提取 arc_key；若单独打开封包可传入 cpz_archive_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod CMVS CPZ format and offline-exported Wave2Schemes.json"
+    },
+    {
+      "schemeId": "dxlib.dxa8",
+      "engineFamily": "DxLib",
+      "formatId": "archive.dxlib.dxa8",
+      "displayName": "DxLib DXA8 Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".dxa", ".hud", ".usi", ".med", ".dat", ".bin", ".bcx", ".wolf" ],
+      "parameters": [
+        {
+          "keyName": "dx_key",
+          "displayName": "DXA8 Key String",
+          "description": "Optional XOR passphrase for unlisted DXA8 archives.",
+          "isSecret": true,
+          "formatHint": "Passphrase string"
+        }
+      ],
+      "notes": "Supports stack-based directory traversal with strict depth/entry/extraction limits and LZ/Huffman decoding.",
+      "keyGuide": "已收录的 DXA8 密钥会自动试用；未收录作品可从公开资料取得后填入 dx_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod DxLib format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "retouch.gyu",
+      "engineFamily": "Retouch / ExHIBIT",
+      "formatId": "image.retouch.gyu",
+      "displayName": "Retouch / ExHIBIT GYU Image",
+      "defaultStatus": "supported",
+      "extensions": [ ".gyu" ],
+      "parameters": [
+        {
+          "keyName": "gyu_key",
+          "displayName": "GYU Seed Key (Optional)",
+          "description": "Optional uint32/hex seed key when header key is 0.",
+          "isSecret": true,
+          "formatHint": "0x12345678"
+        }
+      ],
+      "notes": "Decodes unencrypted and MT19937-1999 scrambled GYU images to straight-alpha RGBA8888.",
+      "keyGuide": "自带种子的 GYU 图像可直接解码为 PNG；仅 header key 为 0 的加密变体需要填入 gyu_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Retouch/ExHIBIT format"
+    },
+    {
+      "schemeId": "nitroplus.npa",
+      "engineFamily": "Nitroplus",
+      "formatId": "archive.nitroplus.npa",
+      "displayName": "Nitroplus NPA Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".npa" ],
+      "parameters": [
+        {
+          "keyName": "npa_scheme",
+          "displayName": "NPA Scheme Title",
+          "description": "Optional scheme title from NitroSchemes.json.",
+          "isSecret": false,
+          "formatHint": "Muramasa"
+        },
+        {
+          "keyName": "npa_key",
+          "displayName": "NPA Key Spec",
+          "description": "Optional compact key override (titleId:nameKey:orderHex).",
+          "isSecret": true,
+          "formatHint": "5:0x87654321:..."
+        }
+      ],
+      "notes": "Bundles 26 MIT GARbro-Mod NPA schemes (including Muramasa) with automatic matching, GB18030/CP932 filenames, and zlib-compressed image handling.",
+      "keyGuide": "已内置 26 条常见 Nitroplus NPA 方案（如《装甲恶鬼村正》），可直接打开；仅未收录变体需要填入 npa_scheme 或 npa_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Nitroplus NPA format and offline-exported NitroSchemes.json"
+    },
+    {
+      "schemeId": "nitroplus.npk",
+      "engineFamily": "Nitroplus",
+      "formatId": "archive.nitroplus.npk",
+      "displayName": "Nitroplus NPK2/NPK3 Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".npk" ],
+      "parameters": [
+        {
+          "keyName": "npk_key",
+          "displayName": "NPK AES Key (Hex)",
+          "description": "Optional 32-byte AES-256-CBC key override.",
+          "isSecret": true,
+          "formatHint": "64 hex characters"
+        }
+      ],
+      "notes": "Bundles 3 MIT GARbro-Mod NPK keys with AES-CBC decryption and Deflate/Zstd decompression.",
+      "keyGuide": "已内置 3 条 NPK 密钥方案（Sonicomi / Tokyo Necro / Minikui Mojika no Ko）；未收录作品可填入 npk_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Nitroplus NPK format and offline-exported NitroSchemes.json"
+    },
+    {
+      "schemeId": "noncolor.dat",
+      "engineFamily": "NonColor",
+      "formatId": "archive.noncolor.dat",
+      "displayName": "NonColor DAT Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".dat" ],
+      "parameters": [
+        {
+          "keyName": "noncolor_key",
+          "displayName": "NonColor Master Key (Hex)",
+          "description": "Optional 64-bit hex master hash key or built-in scheme title.",
+          "isSecret": true,
+          "formatHint": "0x34D590F25B24338E"
+        },
+        {
+          "keyName": "noncolor_filelist",
+          "displayName": "NonColor File List Map",
+          "description": "Optional inline Shift-JIS filename list for unpacked-only archives (alternative to companion NCFileMap.idx/NCFileMap.dat).",
+          "isSecret": false,
+          "formatHint": "One relative path per line"
+        }
+      ],
+      "notes": "Supports 0x26ACA46E NonColor archives with strict zlib length + Adler-32 validation and bundled GARbro-Mod NCFileMap.idx/.dat lookup, plus local companion overrides.",
+      "keyGuide": "含压缩条目的 script.dat 可自动匹配内置方案；仅含未压缩哈希条目的封包（如 arc0.dat）会先查程序内置的 GARbro-Mod NCFileMap（覆盖《野良与皇女与流浪猫之心》等已知作品），同目录的 NCFileMap.idx/.dat 或手动 noncolor_filelist 会覆盖内置映射。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod NonColor ArcDAT format and offline-exported Wave1Schemes.json"
+    },
+    {
+      "schemeId": "majiro.rct",
+      "engineFamily": "Majiro",
+      "formatId": "image.majiro.rct",
+      "displayName": "Majiro RCT/RC8 Image (TC00/TC01/TS00/TS01)",
+      "defaultStatus": "supported",
+      "extensions": [ ".rct", ".rc8" ],
+      "parameters": [
+        {
+          "keyName": "rct_key",
+          "displayName": "Majiro RCT Password",
+          "description": "Optional CP932 passphrase for encrypted TS00/TS01 images.",
+          "isSecret": true,
+          "formatHint": "Passphrase string"
+        }
+      ],
+      "notes": "Supports TC00/TC01/8_00 and encrypted TS00/TS01 via explicit key, companion start.mjo / scenario.arc scan, or 32 bundled MIT GARbro-Mod RCT KnownKeys.",
+      "keyGuide": "未加密 TC00/TC01 可直接解码；加密 TS00/TS01 会自动尝试伴随 start.mjo / scenario.arc 与 32 条内置口令，未命中时填入 rct_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Majiro ImageRCT format and offline-exported Wave3Schemes.json"
+    },
+    {
+      "schemeId": "eagls.pak",
+      "engineFamily": "EAGLS",
+      "formatId": "archive.eagls.pak",
+      "displayName": "EAGLS IDX/PAK Archive",
+      "defaultStatus": "partiallySupported",
+      "extensions": [ ".pak", ".idx" ],
+      "parameters": [
+        {
+          "keyName": "eagls_key",
+          "displayName": "EAGLS Key Table",
+          "description": "Optional index decryption key table override.",
+          "isSecret": true,
+          "formatHint": "ASCII key table"
+        },
+        {
+          "keyName": "eagls_seed",
+          "displayName": "EAGLS Seed",
+          "description": "Optional uint32/hex seed override for MSVC LCG index decryption.",
+          "isSecret": true,
+          "formatHint": "0x12345678"
+        }
+      ],
+      "notes": "Supports plain and seeded 28/36/40-byte EAGLS index tables paired with sibling .pak files.",
+      "keyGuide": "打开时需保持同名 .idx 与 .pak 在同一目录；使用自定义密钥表的作品可传入 eagls_key 与 eagls_seed。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod EAGLS ArcPAK format"
+    },
+    {
+      "schemeId": "glib2.g2",
+      "engineFamily": "GLib2",
+      "formatId": "archive.glib2.g2",
+      "displayName": "GLib2 G2 Archive",
+      "defaultStatus": "protectedResource",
+      "extensions": [ ".g2" ],
+      "parameters": [],
+      "notes": "Recognizes GLib2 G2 containers strictly; extraction is not yet implemented due to per-entry randomized transform descriptors.",
+      "keyGuide": "当前仅提供识别与受保护状态提示，暂不支持解包（.pgx 散装图像已支持解码）。",
+      "provenance": "GalForge format probe"
     }
   ]
 }

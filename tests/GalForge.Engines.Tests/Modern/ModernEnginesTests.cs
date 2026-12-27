@@ -2,6 +2,8 @@ using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
+using AssetsTools.NET;
+using AssetsTools.NET.Extra;
 using GalForge.Core.Archives;
 using GalForge.Core.Operations;
 using GalForge.Engines.Modern;
@@ -199,6 +201,8 @@ public sealed class ModernEnginesTests
             var probe = fmt.Probe("char.bundle", src, ResourceLimits.Default);
             Assert.True(probe.IsMatch);
             Assert.False(probe.IsProtected);
+            Assert.False(fmt.Probe("char.bundle", src, ResourceLimits.Default with { MaxProbeBytes = 15 }).IsMatch);
+            Assert.True(fmt.Probe("char.bundle", src, ResourceLimits.Default with { MaxProbeBytes = 16 }).IsMatch);
         }
 
         byte[] shifted = [.. new byte[12], .. "UnityFS\0"u8.ToArray(), 0, 0, 0, 7, 0, 0, 0, 0];
@@ -207,6 +211,8 @@ public sealed class ModernEnginesTests
             var probe = fmt.Probe("obf.bundle", src, ResourceLimits.Default);
             Assert.True(probe.IsMatch);
             Assert.True(probe.IsProtected);
+            Assert.False(fmt.Probe("obf.bundle", src, ResourceLimits.Default with { MaxProbeBytes = 19 }).IsMatch);
+            Assert.True(fmt.Probe("obf.bundle", src, ResourceLimits.Default with { MaxProbeBytes = 20 }).IsMatch);
         }
 
         using (var tiny = new MemoryBinarySource(new byte[] { 1, 2, 3 }))
@@ -256,6 +262,29 @@ public sealed class ModernEnginesTests
         // Oversized LIST exceeding maxContainerItems
         byte[] bigList = [(byte)'(', (byte)'K', 1, (byte)'K', 2, (byte)'K', 3, (byte)'l', (byte)'.'];
         Assert.Throws<InvalidDataException>(() => SafePickleReader.Load(bigList, maxContainerItems: 2));
+    }
+
+    [Fact]
+    public void SafePickleReaderLoadsLargeFlatDictionary()
+    {
+        const int entries = 2000;
+        using var ms = new MemoryStream();
+        ms.Write([0x80, 0x02, (byte)'}', (byte)'(']);
+        for (int i = 0; i < entries; i++)
+        {
+            byte[] key = Encoding.ASCII.GetBytes($"images/file_{i:D4}.png");
+            ms.WriteByte((byte)'U');
+            ms.WriteByte((byte)key.Length);
+            ms.Write(key);
+            ms.WriteByte((byte)'J');
+            ms.Write(BitConverter.GetBytes(i));
+        }
+        ms.WriteByte((byte)'u');
+        ms.WriteByte((byte)'.');
+
+        var dict = Assert.IsType<Dictionary<object, object?>>(SafePickleReader.Load(ms.ToArray()));
+        Assert.Equal(entries, dict.Count);
+        Assert.Equal(1999L, Convert.ToInt64(dict["images/file_1999.png"]));
     }
 
     [Fact]
@@ -447,6 +476,115 @@ public sealed class ModernEnginesTests
         var res = await UnityAssetsArchiveFormat.ReadTexturePictureDataAsync(tex, ctx);
         Assert.True(res.IsSuccess, res.Error?.Message);
         Assert.Equal([10, 20, 30, 40], res.Value);
+    }
+
+    [Fact]
+    public async Task UnityAssetsLargeFileUsesTempStreamAndCleansUp()
+    {
+        using var hdrMs = new MemoryStream();
+        var hdr = new AssetsFileHeader
+        {
+            Version = 22,
+            MetadataSize = 16,
+            FileSize = 64,
+            DataOffset = 48,
+            Endianness = false
+        };
+        hdr.Write(new AssetsFileWriter(hdrMs));
+        hdrMs.Write(new byte[64 - hdrMs.Length]);
+        byte[] cab = hdrMs.ToArray();
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-uass-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            using var src = new MemoryBinarySource(cab);
+            var fmt = new UnityAssetsArchiveFormat();
+            Assert.True(fmt.Probe("resources.assets", src, ResourceLimits.Default).IsMatch);
+
+            var ctx = new OperationContext
+            {
+                TempDirectory = tmpDir,
+                Limits = new ResourceLimits
+                {
+                    MaxIndexBytes = 32,
+                    MaxMemoryCacheBytes = 32,
+                    MaxTempDiskBytes = 1024 * 1024
+                }
+            };
+            var opened = await fmt.OpenAsync("resources.assets", src, ctx);
+            // The 64-byte synthetic file is not a full serialized payload, so loading fails after
+            // spooling; the important part is that it was not rejected by the in-memory length cap
+            // and that the temporary copy is cleaned up.
+            Assert.False(opened.IsSuccess);
+            Assert.DoesNotContain("exceeds limit", opened.Error!.Message, StringComparison.OrdinalIgnoreCase);
+            Assert.Empty(Directory.GetFiles(tmpDir, "galforge-unity-*.assets"));
+        }
+        finally
+        {
+            Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task UnityLegacyAssetsListsAndSlicesObjectsWithoutTypeTrees()
+    {
+        const int dataOffset = 0x60;
+        byte[] file = new byte[dataOffset + 7];
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(0, 4), dataOffset); // metadata size
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(4, 4), (uint)file.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(8, 4), 9);
+        BinaryPrimitives.WriteUInt32BigEndian(file.AsSpan(12, 4), dataOffset);
+        file[16] = 0; // little-endian metadata
+        Encoding.ASCII.GetBytes("3.5.7f6\0").CopyTo(file, 20);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(28, 4), 5);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(32, 4), 0); // type count (no type trees)
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(36, 4), 0); // big ids disabled
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(40, 4), 2);
+
+        int p = 44;
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(p, 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(p + 4, 4), 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(p + 8, 4), 4);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(p + 12, 4), 49);
+        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(p + 16, 2), 49);
+        p += 20;
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(p, 4), 2);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(p + 4, 4), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(p + 8, 4), 3);
+        BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(p + 12, 4), 28);
+        BinaryPrimitives.WriteUInt16LittleEndian(file.AsSpan(p + 16, 2), 28);
+        "ABCDEFG"u8.CopyTo(file.AsSpan(dataOffset));
+
+        using var src = new MemoryBinarySource(file);
+        var fmt = new UnityAssetsArchiveFormat();
+        Assert.True(fmt.Probe("level2", src, ResourceLimits.Default).IsMatch);
+        var opened = await fmt.OpenAsync("level2", src, OperationContext.Default);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var session = opened.Value;
+        Assert.Equal("legacy-v9", session.Metadata["variant"]);
+
+        var entries = new List<ArchiveEntry>();
+        await foreach (var entry in session.EnumerateEntriesAsync(OperationContext.Default)) entries.Add(entry);
+        Assert.Equal(["TextAsset/TextAsset_1.bin", "Texture2D/Texture2D_2.bin"], entries.Select(e => e.NormalizedPath));
+
+        var first = await session.OpenEntrySourceAsync(entries[0].Id, OperationContext.Default);
+        Assert.True(first.IsSuccess, first.Error?.Message);
+        using (var source = first.Value)
+        {
+            byte[] payload = new byte[4];
+            source.ReadAt(0, payload);
+            Assert.Equal("ABCD"u8.ToArray(), payload);
+        }
+
+        var second = await session.OpenEntrySourceAsync(entries[1].Id, OperationContext.Default);
+        Assert.True(second.IsSuccess, second.Error?.Message);
+        using (var source = second.Value)
+        {
+            byte[] payload = new byte[3];
+            source.ReadAt(0, payload);
+            Assert.Equal("EFG"u8.ToArray(), payload);
+        }
     }
 
     private sealed class MemoryCompanionResolver(string expectedName, byte[] data) : ICompanionResolver

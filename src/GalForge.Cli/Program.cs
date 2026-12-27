@@ -28,6 +28,15 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 
 string command = args[0].ToLowerInvariant();
 var parsed = CliArgs.Parse(args[1..]);
+if (parsed.Errors.Count > 0)
+{
+    foreach (string error in parsed.Errors)
+    {
+        Console.Error.WriteLine($"Argument error: {error}");
+    }
+    Console.Error.WriteLine("Run 'galforge --help' for usage.");
+    return 2;
+}
 
 using var sp = GalForgeServices.BuildServiceProvider();
 var catalog = sp.GetRequiredService<ISchemeCatalog>();
@@ -37,6 +46,7 @@ var detector = sp.GetRequiredService<EngineDetector>();
 var extractor = sp.GetRequiredService<ExtractionOrchestrator>();
 var extractionService = sp.GetRequiredService<IExtractionService>();
 var compositor = sp.GetRequiredService<ISpriteCompositor>();
+var runtimeKeyExtractor = sp.GetRequiredService<IRuntimeKeyExtractor>();
 
 var extraKeys = new DictionaryKeyMaterialProvider();
 foreach (var (k, v) in parsed.Keys)
@@ -61,7 +71,9 @@ try
         "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
         "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
         "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
+        "runtime-key" => await RunRuntimeKeyAsync(parsed, runtimeKeyExtractor, catalog, ctx, jsonOptions),
         "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
+        "render-anim" => await RunRenderAnimAsync(parsed, registry, compositor, extractionService, ctx, jsonOptions),
         _ => UnknownCommand(command)
     };
 }
@@ -186,7 +198,7 @@ static async Task<int> RunExtractAsync(
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        Console.Error.WriteLine("Usage: galforge extract <archive-or-folder> --output <dir> [--decode-images] [--flat] [--key k=v] [--json]");
+        Console.Error.WriteLine("Usage: galforge extract <archive-or-folder> --output <dir> [--decode-images] [--decode-scripts] [--flat] [--overwrite] [--key k=v] [--json]");
         return 2;
     }
 
@@ -199,18 +211,33 @@ static async Task<int> RunExtractAsync(
 
     await using var vfs = open.Value;
     var nodes = new List<VfsNode>();
-    var collected = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes);
+    string? skipDirectory = null;
+    if (vfs.Root.Kind == VfsNodeKind.Directory)
+    {
+        string relative = Path.GetRelativePath(cli.Positionals[0], cli.Output).Replace(Path.DirectorySeparatorChar, '/');
+        if (relative == ".")
+        {
+            OutputError(DiagnosticMessage.Error(DiagnosticCode.PathValidationFailed,
+                "Choose an output directory different from the input directory."), cli.Json, jsonOptions);
+            return 2;
+        }
+        // Re-running an export into a subfolder must not create out/out/... chains.
+        if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith("../", StringComparison.Ordinal))
+            skipDirectory = "/" + relative.TrimEnd('/');
+    }
+    var collected = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes, skipDirectory);
     if (!collected.IsSuccess)
     {
         OutputError(collected.Error!, cli.Json, jsonOptions);
         return 1;
     }
 
-    var files = nodes.Where(n => n.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry).ToArray();
+    var files = nodes.Where(n => n.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry || n.IsCompanionGroup).ToArray();
     var opts = new ExtractionOptions(
         DecodeImagesToPng: cli.DecodeImages,
-        Overwrite: true,
-        PreserveDirectoryStructure: !cli.Flat);
+        Overwrite: cli.Overwrite,
+        PreserveDirectoryStructure: !cli.Flat,
+        DecodeScriptsToText: cli.DecodeScripts || cli.DecodeImages);
 
     var summary = await orchestrator.ExtractNodesAsync(vfs, files, cli.Output!, opts, ctx);
     var traversalDiags = diagSink.Snapshot();
@@ -444,29 +471,217 @@ static async Task<int> RunComposeAsync(
     return 0;
 }
 
+static async Task<int> RunRuntimeKeyAsync(
+    CliArgs cli,
+    IRuntimeKeyExtractor extractor,
+    ISchemeCatalog catalog,
+    OperationContext ctx,
+    JsonSerializerOptions jsonOptions)
+{
+    if (cli.Positionals.Count < 1)
+    {
+        Console.Error.WriteLine(
+            "Usage: galforge runtime-key <game-folder> --exe <path> --format <formatId> --key-name <keyName> [--archive <path>] [--delay 8] [--mode auto|proxy|memory|inject|offline] [--save] [--show-secret] [--json]");
+        return 2;
+    }
+    if (string.IsNullOrWhiteSpace(cli.Format) || string.IsNullOrWhiteSpace(cli.KeyName))
+    {
+        Console.Error.WriteLine("runtime-key requires --format <formatId> and --key-name <keyName>.");
+        return 2;
+    }
+    if (string.IsNullOrWhiteSpace(cli.Exe))
+    {
+        Console.Error.WriteLine("runtime-key requires --exe <path> so GalForge never launches an unintended program.");
+        string? suggestion = GameExecutableLocator.TryFindPrimaryExecutable(cli.Positionals[0]);
+        if (!string.IsNullOrWhiteSpace(suggestion))
+        {
+            Console.Error.WriteLine($"Detected candidate (not launched): {suggestion}. Pass it explicitly with --exe <path>.");
+        }
+        return 2;
+    }
+
+    string gameFolder = Path.GetFullPath(cli.Positionals[0]);
+    if (!Directory.Exists(gameFolder) && !File.Exists(gameFolder))
+    {
+        Console.Error.WriteLine($"Game path not found: {gameFolder}");
+        return 1;
+    }
+
+    string executable = Path.GetFullPath(cli.Exe);
+    if (!File.Exists(executable))
+    {
+        Console.Error.WriteLine($"Game executable not found: {executable}");
+        return 1;
+    }
+
+    RuntimeKeyExtractionMode extractionMode;
+    switch ((cli.RuntimeMode ?? "auto").Trim().ToLowerInvariant())
+    {
+        case "auto":
+            extractionMode = RuntimeKeyExtractionMode.Auto;
+            break;
+        case "memory":
+        case "scan":
+            extractionMode = RuntimeKeyExtractionMode.MemoryScan;
+            break;
+        case "inject":
+        case "dll":
+            extractionMode = RuntimeKeyExtractionMode.DllInjection;
+            break;
+        case "proxy":
+        case "proxy-dll":
+            extractionMode = RuntimeKeyExtractionMode.ProxyDll;
+            break;
+        case "offline":
+        case "static":
+            extractionMode = RuntimeKeyExtractionMode.Offline;
+            break;
+        default:
+            Console.Error.WriteLine($"Unknown --mode value '{cli.RuntimeMode}'. Use auto, proxy, memory, inject, or offline.");
+            return 2;
+    }
+
+    string? probeDll = null;
+    if (!string.IsNullOrWhiteSpace(cli.ProbeDll))
+    {
+        probeDll = Path.GetFullPath(cli.ProbeDll);
+        if (!File.Exists(probeDll))
+        {
+            Console.Error.WriteLine($"Probe DLL not found: {probeDll}");
+            return 1;
+        }
+    }
+
+    var request = new RuntimeKeyExtractionRequest(
+        gameFolder,
+        executable,
+        string.IsNullOrWhiteSpace(cli.Archive) ? null : Path.GetFullPath(cli.Archive),
+        cli.Format,
+        cli.KeyName,
+        string.IsNullOrWhiteSpace(cli.Family) ? cli.Format : cli.Family,
+        FormatHint: null,
+        Arguments: cli.Arguments,
+        StartupDelayMilliseconds: Math.Clamp(cli.DelaySeconds, 0, 60) * 1000,
+        MaxScanBytes: Math.Clamp(cli.MaxScanMb, 16, 4096) * 1024L * 1024L,
+        Mode: extractionMode,
+        ProbeDllPath: probeDll);
+
+    var res = await extractor.ExtractAsync(request, ctx);
+    if (!res.IsSuccess)
+    {
+        OutputError(res.Error!, cli.Json, jsonOptions);
+        return 1;
+    }
+
+    var report = res.Value;
+    bool hasVerified = report.Candidates.Any(c => c.Verified);
+    bool saved = false;
+    string? savedLabel = null;
+    string? saveSkippedReason = null;
+    bool manualConflict = false;
+    if (cli.Save)
+    {
+        var strong = report.Candidates.FirstOrDefault(c => c.IsStronglyVerified);
+        if (strong is null)
+        {
+            saveSkippedReason =
+                $"Not saved: no strongly verified candidate (confidence >= {RuntimeKeyCandidate.StrongVerificationThreshold:P0}).";
+        }
+        else
+        {
+            var saveRes = await RuntimeKeyPersistence.SaveAsync(
+                catalog, request, strong, requireStrongVerification: true, cancellationToken: ctx.CancellationToken);
+            if (saveRes.IsSuccess)
+            {
+                saved = true;
+                savedLabel = saveRes.Value.Override.Label;
+                manualConflict = saveRes.Value.HasManualConfigConflict;
+            }
+            else
+            {
+                saveSkippedReason = saveRes.Error!.Message;
+            }
+        }
+
+        if (saveSkippedReason is not null && !cli.Json)
+        {
+            Console.Error.WriteLine(saveSkippedReason);
+        }
+    }
+
+    bool ok = hasVerified && (!cli.Save || saved);
+    if (cli.Json)
+    {
+        Console.WriteLine(RuntimeKeyCliOutput.SerializeResult(
+            report, cli.ShowSecret, ok, saved, savedLabel, saveSkippedReason, manualConflict, jsonOptions));
+    }
+    else
+    {
+        Console.WriteLine($"Process PID {report.ProcessId} ({(report.AttachedToExistingProcess ? "attached" : "launched")}), scanned {report.BytesScanned / (1024.0 * 1024.0):0.#} MiB.");
+        foreach (string note in report.Diagnostics)
+        {
+            Console.WriteLine($"  · {note}");
+        }
+        if (report.Candidates.Count == 0)
+        {
+            Console.WriteLine("No candidate key passed validation.");
+        }
+        else
+        {
+            Console.WriteLine("Candidates:");
+            foreach (var candidate in report.Candidates)
+            {
+                string display = cli.ShowSecret ? candidate.Value : RuntimeKeyCliOutput.MaskSecret(candidate.Value);
+                string badge = candidate.IsStronglyVerified
+                    ? "verified-strong"
+                    : candidate.Verified ? "verified" : "unverified";
+                Console.WriteLine($"  [{badge} {candidate.Confidence * 100:0}%] {display}  ({candidate.Source}) — {candidate.Evidence}");
+            }
+            if (!hasVerified) Console.WriteLine("Only unverified candidates were found; treat them with caution.");
+        }
+        if (saved) Console.WriteLine($"Saved to local schemes.user.json: {savedLabel}");
+        if (manualConflict) Console.WriteLine("Note: an existing manual configuration takes priority over the auto-saved key.");
+    }
+
+    if (hasVerified) return cli.Save && !saved ? 1 : 0;
+    return report.Candidates.Count > 0 ? 3 : 1;
+}
+
 static async Task<Result> CollectNodesAsync(
     IVirtualFileSystem vfs,
     VfsNodeId parentId,
     int archiveDepth,
     OperationContext ctx,
-    List<VfsNode> target)
+    List<VfsNode> target,
+    string? skipDirectory = null)
 {
+    if (parentId == vfs.Root.Id && vfs.Root.Kind == VfsNodeKind.File)
+    {
+        ctx.CancellationToken.ThrowIfCancellationRequested();
+        target.Add(vfs.Root);
+        return Result.Ok();
+    }
     var children = await vfs.ListChildrenAsync(parentId, ctx);
     if (!children.IsSuccess) return Result.Fail(children.Error!);
 
     foreach (var child in children.Value)
     {
+        ctx.CancellationToken.ThrowIfCancellationRequested();
+        if (child.Kind == VfsNodeKind.Directory && skipDirectory != null &&
+            child.DisplayPath.Equals(skipDirectory, OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            continue;
         target.Add(child);
         if (child.Kind == VfsNodeKind.Directory)
         {
             // Host directories are traversed fully (reparse points already skipped by VFS).
-            var sub = await CollectNodesAsync(vfs, child.Id, archiveDepth, ctx, target);
+            var sub = await CollectNodesAsync(vfs, child.Id, archiveDepth, ctx, target, skipDirectory);
             if (!sub.IsSuccess)
             {
                 ctx.Diagnostics.Report(sub.Error!);
             }
         }
-        else if (child.Kind == VfsNodeKind.Archive)
+        else if (child.Kind == VfsNodeKind.Archive && !child.IsCompanionGroup)
         {
             if (archiveDepth >= ctx.Limits.MaxNestingDepth)
             {
@@ -486,6 +701,171 @@ static async Task<Result> CollectNodesAsync(
     }
 
     return Result.Ok();
+}
+
+static async Task<int> RunRenderAnimAsync(
+    CliArgs cli,
+    FormatRegistry registry,
+    ISpriteCompositor compositor,
+    IExtractionService extractionService,
+    OperationContext ctx,
+    JsonSerializerOptions jsonOptions)
+{
+    if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
+    {
+        Console.Error.WriteLine("Usage: galforge render-anim <model-file> -o <out.png|out-dir> [--anim <name>] [--skin <name>] [--time <sec>] [--frames <n>] [--fps <n>] [--width <px>] [--height <px>] [--overwrite] [--json]");
+        return 2;
+    }
+
+    if (cli.Frames > 1 && cli.Output.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+    {
+        Console.Error.WriteLine("Argument error: --frames > 1 requires an output directory, not a .png file path.");
+        return 2;
+    }
+
+    string modelPath = Path.GetFullPath(cli.Positionals[0]);
+    if (!File.Exists(modelPath))
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Model file not found: {modelPath}", modelPath), cli.Json, jsonOptions);
+        return 1;
+    }
+
+    string fileName = Path.GetFileName(modelPath);
+    string? parentDir = Path.GetDirectoryName(modelPath);
+    using var source = new GalForge.Infrastructure.IO.FileBinarySource(modelPath);
+    var animMatch = registry.MatchAnimation(fileName, source, ctx.Limits);
+    if (animMatch is null)
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.UnsupportedFormat, $"Not a recognized Live2D (.moc3/.model3.json) or Spine (.skel/.json) animation file: {fileName}", modelPath), cli.Json, jsonOptions);
+        return 1;
+    }
+
+    var companionCtx = parentDir is not null
+        ? ctx.WithCompanionResolver(new GalForge.Infrastructure.Vfs.HostCompanionResolver(parentDir))
+        : ctx;
+
+    var opened = await animMatch.Value.Provider.OpenAnimationAsync(fileName, source, companionCtx);
+    if (!opened.IsSuccess)
+    {
+        OutputError(opened.Error!, cli.Json, jsonOptions);
+        return 1;
+    }
+
+    using var session = opened.Value;
+    string? clipName = cli.Anim ?? (session.Animations.Count > 0 ? session.Animations[0].Name : null);
+    if (cli.Anim is not null && !session.Animations.Any(a => string.Equals(a.Name, cli.Anim, StringComparison.OrdinalIgnoreCase)))
+    {
+        string avail = string.Join(", ", session.Animations.Select(a => a.Name));
+        Console.Error.WriteLine($"Argument error: Unknown animation '{cli.Anim}'. Available: {avail}");
+        return 2;
+    }
+
+    string? skinName = cli.Skin ?? (session.SkinsOrExpressions.Count > 0 ? session.SkinsOrExpressions[0] : null);
+    if (cli.Skin is not null && !session.SkinsOrExpressions.Any(s => string.Equals(s, cli.Skin, StringComparison.OrdinalIgnoreCase)))
+    {
+        string avail = string.Join(", ", session.SkinsOrExpressions);
+        Console.Error.WriteLine($"Argument error: Unknown skin/expression '{cli.Skin}'. Available: {avail}");
+        return 2;
+    }
+
+    var writtenFiles = new List<string>();
+
+    if (cli.Frames == 1 && cli.Output.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+    {
+        string outFull = Path.GetFullPath(cli.Output);
+        if (!cli.Overwrite && File.Exists(outFull))
+        {
+            OutputError(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output file already exists (pass --overwrite to replace): {outFull}", outFull), cli.Json, jsonOptions);
+            return 1;
+        }
+        var frameRes = session.RenderFrame(clipName, skinName, cli.TimeSeconds, cli.RenderWidth, cli.RenderHeight, ctx.CancellationToken);
+        if (!frameRes.IsSuccess)
+        {
+            OutputError(frameRes.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+        using var img = frameRes.Value;
+        var png = compositor.EncodePng(img);
+        if (!png.IsSuccess)
+        {
+            OutputError(png.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+        string outDir = Path.GetDirectoryName(outFull) ?? Directory.GetCurrentDirectory();
+        Directory.CreateDirectory(outDir);
+        var wr = await extractionService.WriteBytesAtomicAsync(outDir, Path.GetFileName(outFull), png.Value, ctx, overwrite: cli.Overwrite);
+        if (!wr.IsSuccess)
+        {
+            OutputError(wr.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+        writtenFiles.Add(outFull);
+    }
+    else
+    {
+        string outDir = Path.GetFullPath(cli.Output);
+        if (!cli.Overwrite)
+        {
+            for (int i = 0; i < cli.Frames; i++)
+            {
+                string existing = Path.Combine(outDir, $"frame_{i:D4}.png");
+                if (File.Exists(existing))
+                {
+                    OutputError(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output frame already exists (pass --overwrite to replace): {existing}", existing), cli.Json, jsonOptions);
+                    return 1;
+                }
+            }
+        }
+        Directory.CreateDirectory(outDir);
+        float dt = 1f / cli.Fps;
+        for (int i = 0; i < cli.Frames; i++)
+        {
+            float t = cli.TimeSeconds + i * dt;
+            var frameRes = session.RenderFrame(clipName, skinName, t, cli.RenderWidth, cli.RenderHeight, ctx.CancellationToken);
+            if (!frameRes.IsSuccess)
+            {
+                OutputError(frameRes.Error!, cli.Json, jsonOptions);
+                return 1;
+            }
+            using var img = frameRes.Value;
+            var png = compositor.EncodePng(img);
+            if (!png.IsSuccess)
+            {
+                OutputError(png.Error!, cli.Json, jsonOptions);
+                return 1;
+            }
+            string name = $"frame_{i:D4}.png";
+            var wr = await extractionService.WriteBytesAtomicAsync(outDir, name, png.Value, ctx, overwrite: cli.Overwrite);
+            if (!wr.IsSuccess)
+            {
+                OutputError(wr.Error!, cli.Json, jsonOptions);
+                return 1;
+            }
+            writtenFiles.Add(Path.Combine(outDir, name));
+        }
+    }
+
+    if (cli.Json)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            ok = true,
+            engineFamily = session.EngineFamily,
+            formatId = session.FormatId,
+            animation = clipName,
+            skin = skinName,
+            frames = writtenFiles.Count,
+            outputs = writtenFiles,
+            availableAnimations = session.Animations,
+            availableSkins = session.SkinsOrExpressions,
+            metadata = session.Metadata
+        }, jsonOptions));
+    }
+    else
+    {
+        Console.WriteLine($"Rendered {writtenFiles.Count} {session.EngineFamily} animation frame(s) ({clipName ?? "setup"}): {string.Join(", ", writtenFiles.Take(5))}");
+    }
+    return 0;
 }
 
 static void OutputError(DiagnosticMessage err, bool asJson, JsonSerializerOptions jsonOptions)
@@ -510,41 +890,102 @@ static void PrintHelp()
           detect <path> [--json]                            Inspect a game folder or archive
           list <path> [--json] [--key k=v]                  List files/entries via VFS
           extract <path> --output <dir> [options]           Extract files safely
+          runtime-key <game-folder> --exe <path> --format <id> --key-name <name>
+                                                            Launch/attach, instrument archive reads, and scan memory for keys
           compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants
 
         Options:
-          --json                 Emit machine-readable JSON output
+          --json                 Emit machine-readable JSON output (runtime-key omits raw values by default)
           --output, -o           Output file or directory
           --key, -k k=v          Repeatable key material (or engineId:keyName=value)
           --decode-images        Auto-decode supported images to PNG during extract
+          --decode-scripts       Decode BGI/Ethornell DSC scripts and script tables to readable TXT
           --flat                 Do not preserve archive subdirectories
+          --overwrite            Allow extract or render-anim to replace existing output files
           --format, -f png|webp|psd  Output format for compose
           --trim                 Trim transparent margins on compose
           --rle                  Use PackBits RLE compression for PSD output
           --batch                Export all mutually-exclusive combinations
           --template <pattern>   Filename template for --batch (default: {name}_{index:D4}.png)
           --auto-align           Auto-align unambiguous overlay layers against layer 0
+          --exe <path>           Game executable for runtime-key (required; never auto-launched)
+          --args <command-line>  Arguments passed to the launched executable (e.g. a launcher target)
+          --archive <path>       Protected archive used to validate runtime-key candidates
+          --key-name <name>      Key parameter name for runtime-key (e.g. siglus_key / v_code2)
+          --family <name>        Engine family label for runtime-key
+          --delay <seconds>      Seconds to wait after launching the game (default 8)
+          --max-scan-mb <n>      Read-only memory scan budget in MiB (default 512)
+          --mode <auto|proxy|memory|inject|offline>
+                         auto prefers a launch-time proxy DLL, then runtime injection;
+                         proxy requires launch-time loading; memory disables instrumentation;
+                         offline performs static analysis only and never launches the game
+          --probe-dll <path>     Load a user-supplied probe DLL instead of the built-in probe
+          --save                 Save a strongly verified runtime-key candidate to schemes.user.json
+          --show-secret          Show candidate values in runtime-key output (including JSON)
+
+        render-anim command:
+          galforge render-anim <model-file> -o <out.png|out-dir> [--anim <name>] [--skin <name>] [--time <sec>] [--frames <n>] [--fps <n>] [--width <px>] [--height <px>] [--json]
+
+        runtime-key exit codes:
+          0  verified candidate found (and saved if --save was requested)
+          1  no candidate found, or the requested save failed
+          2  usage or argument error
+          3  only unverified candidates found (not saved)
         """);
 }
 
 internal sealed class CliArgs
 {
     public List<string> Positionals { get; } = [];
+    public List<string> Errors { get; } = [];
     public Dictionary<string, string> Keys { get; } = new(StringComparer.OrdinalIgnoreCase);
     public string? Output { get; private set; }
     public string? Format { get; private set; }
     public string? Template { get; private set; }
+    public string? Exe { get; private set; }
+    public string? Archive { get; private set; }
+    public string? Family { get; private set; }
+    public string? KeyName { get; private set; }
+    public string? RuntimeMode { get; private set; } = "auto";
+    public string? Arguments { get; private set; }
+    public string? ProbeDll { get; private set; }
+    public string? Anim { get; private set; }
+    public string? Skin { get; private set; }
+    public float TimeSeconds { get; private set; }
+    public int Frames { get; private set; } = 1;
+    public float Fps { get; private set; } = 30f;
+    public int RenderWidth { get; private set; }
+    public int RenderHeight { get; private set; }
+    public int DelaySeconds { get; private set; } = 8;
+    public int MaxScanMb { get; private set; } = 512;
     public bool Json { get; private set; }
     public bool DecodeImages { get; private set; }
+    public bool DecodeScripts { get; private set; }
     public bool Flat { get; private set; }
     public bool Trim { get; private set; }
     public bool Rle { get; private set; }
     public bool Batch { get; private set; }
     public bool AutoAlign { get; private set; }
+    public bool Save { get; private set; }
+    public bool ShowSecret { get; private set; }
+    public bool Overwrite { get; private set; }
 
     public static CliArgs Parse(string[] args)
     {
         var r = new CliArgs();
+
+        bool TryTakeValue(string option, ref int index, out string value)
+        {
+            if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+            {
+                r.Errors.Add($"{option} requires a value.");
+                value = string.Empty;
+                return false;
+            }
+            value = args[++index];
+            return true;
+        }
+
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
@@ -552,26 +993,170 @@ internal sealed class CliArgs
             {
                 case "--json": r.Json = true; break;
                 case "--decode-images": r.DecodeImages = true; break;
+                case "--decode-scripts": r.DecodeScripts = true; break;
                 case "--flat": r.Flat = true; break;
                 case "--trim": r.Trim = true; break;
                 case "--rle": r.Rle = true; break;
                 case "--batch": r.Batch = true; break;
                 case "--auto-align": r.AutoAlign = true; break;
-                case "--output" or "-o" when i + 1 < args.Length: r.Output = args[++i]; break;
-                case "--format" or "-f" when i + 1 < args.Length: r.Format = args[++i]; break;
-                case "--template" when i + 1 < args.Length: r.Template = args[++i]; break;
-                case "--key" or "-k" when i + 1 < args.Length:
+                case "--save": r.Save = true; break;
+                case "--show-secret": r.ShowSecret = true; break;
+                case "--output" or "-o":
+                    if (TryTakeValue(a, ref i, out string output)) r.Output = output;
+                    break;
+                case "--format" or "-f":
+                    if (TryTakeValue(a, ref i, out string format)) r.Format = format;
+                    break;
+                case "--template":
+                    if (TryTakeValue(a, ref i, out string template)) r.Template = template;
+                    break;
+                case "--exe":
+                    if (TryTakeValue(a, ref i, out string exe)) r.Exe = exe;
+                    break;
+                case "--archive":
+                    if (TryTakeValue(a, ref i, out string archive)) r.Archive = archive;
+                    break;
+                case "--family":
+                    if (TryTakeValue(a, ref i, out string family)) r.Family = family;
+                    break;
+                case "--key-name":
+                    if (TryTakeValue(a, ref i, out string keyName)) r.KeyName = keyName;
+                    break;
+                case "--mode":
+                    if (TryTakeValue(a, ref i, out string runtimeMode)) r.RuntimeMode = runtimeMode;
+                    break;
+                case "--args":
+                    if (TryTakeValue(a, ref i, out string gameArguments)) r.Arguments = gameArguments;
+                    break;
+                case "--probe-dll":
+                    if (TryTakeValue(a, ref i, out string probeDll)) r.ProbeDll = probeDll;
+                    break;
+                case "--anim":
+                    if (TryTakeValue(a, ref i, out string animName)) r.Anim = animName;
+                    break;
+                case "--skin":
+                    if (TryTakeValue(a, ref i, out string skinName)) r.Skin = skinName;
+                    break;
+                case "--time":
+                    if (TryTakeValue(a, ref i, out string timeRaw))
+                    {
+                        if (float.TryParse(timeRaw, System.Globalization.CultureInfo.InvariantCulture, out float ts) && float.IsFinite(ts) && ts >= 0f) r.TimeSeconds = ts;
+                        else r.Errors.Add($"{a} requires a finite non-negative number, got '{timeRaw}'.");
+                    }
+                    break;
+                case "--frames":
+                    if (TryTakeValue(a, ref i, out string framesRaw))
+                    {
+                        if (int.TryParse(framesRaw, out int fr) && fr is >= 1 and <= 600) r.Frames = fr;
+                        else r.Errors.Add($"{a} requires an integer in 1..600, got '{framesRaw}'.");
+                    }
+                    break;
+                case "--fps":
+                    if (TryTakeValue(a, ref i, out string fpsRaw))
+                    {
+                        if (float.TryParse(fpsRaw, System.Globalization.CultureInfo.InvariantCulture, out float fps) && float.IsFinite(fps) && fps is > 0f and <= 240f) r.Fps = fps;
+                        else r.Errors.Add($"{a} requires a finite number in (0, 240], got '{fpsRaw}'.");
+                    }
+                    break;
+                case "--width":
+                    if (TryTakeValue(a, ref i, out string wRaw))
+                    {
+                        if (int.TryParse(wRaw, out int w) && w is >= 16 and <= 4096) r.RenderWidth = w;
+                        else r.Errors.Add($"{a} requires an integer in 16..4096, got '{wRaw}'.");
+                    }
+                    break;
+                case "--height":
+                    if (TryTakeValue(a, ref i, out string hRaw))
+                    {
+                        if (int.TryParse(hRaw, out int h) && h is >= 16 and <= 4096) r.RenderHeight = h;
+                        else r.Errors.Add($"{a} requires an integer in 16..4096, got '{hRaw}'.");
+                    }
+                    break;
+                case "--overwrite":
+                    r.Overwrite = true;
+                    break;
+                case "--delay":
+                    if (TryTakeValue(a, ref i, out string delayRaw))
+                    {
+                        if (int.TryParse(delayRaw, out int delay)) r.DelaySeconds = delay;
+                        else r.Errors.Add($"{a} requires an integer, got '{delayRaw}'.");
+                    }
+                    break;
+                case "--max-scan-mb":
+                    if (TryTakeValue(a, ref i, out string scanRaw))
+                    {
+                        if (int.TryParse(scanRaw, out int scanMb)) r.MaxScanMb = scanMb;
+                        else r.Errors.Add($"{a} requires an integer, got '{scanRaw}'.");
+                    }
+                    break;
+                case "--key" or "-k":
                 {
-                    string kv = args[++i];
+                    if (!TryTakeValue(a, ref i, out string kv)) break;
                     int eq = kv.IndexOf('=');
                     if (eq > 0) r.Keys[kv[..eq]] = kv[(eq + 1)..];
+                    else r.Errors.Add($"{a} requires key=value, got '{kv}'.");
                     break;
                 }
                 default:
-                    if (!a.StartsWith('-')) r.Positionals.Add(a);
+                    if (a.StartsWith('-') && a.Length > 1) r.Errors.Add($"Unknown option '{a}'.");
+                    else r.Positionals.Add(a);
                     break;
             }
         }
         return r;
     }
 }
+
+internal static class RuntimeKeyCliOutput
+{
+    public static string MaskSecret(string value) => SecretMasking.Mask(value);
+
+    public static string SerializeResult(
+        RuntimeKeyExtractionReport report,
+        bool showSecret,
+        bool ok,
+        bool saved,
+        string? savedLabel,
+        string? saveSkippedReason,
+        bool manualConfigConflict,
+        JsonSerializerOptions jsonOptions)
+    {
+        var candidates = report.Candidates.Select(candidate => new RuntimeKeyCandidateJson(
+            showSecret ? candidate.Value : null,
+            MaskSecret(candidate.Value),
+            candidate.Verified,
+            candidate.IsStronglyVerified,
+            candidate.Confidence,
+            candidate.Source,
+            candidate.Evidence,
+            candidate.Occurrences)).ToArray();
+
+        return JsonSerializer.Serialize(new
+        {
+            ok,
+            verified = report.Candidates.Any(candidate => candidate.Verified),
+            saved,
+            savedLabel,
+            saveSkippedReason,
+            manualConfigConflict,
+            processId = report.ProcessId,
+            attachedToExistingProcess = report.AttachedToExistingProcess,
+            bytesScanned = report.BytesScanned,
+            scanBudgetReached = report.ScanBudgetReached,
+            strategy = report.Strategy,
+            instrumentationEvents = report.InstrumentationEvents,
+            candidates,
+            diagnostics = report.Diagnostics
+        }, jsonOptions);
+    }
+}
+
+internal sealed record RuntimeKeyCandidateJson(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Value,
+    string MaskedValue,
+    bool Verified,
+    bool StronglyVerified,
+    double Confidence,
+    string Source,
+    string Evidence,
+    int Occurrences);

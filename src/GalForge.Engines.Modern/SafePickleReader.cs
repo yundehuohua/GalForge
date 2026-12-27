@@ -29,6 +29,11 @@ public static class SafePickleReader
         var memo = new Dictionary<int, object?>();
         int pos = 0;
         int ops = 0;
+        // A flat dict is materialized as MARK + key/value pairs before SETITEMS, so legitimate
+        // RPA indexes need roughly two stack slots per container item. Bound this by caller items.
+        int stackLimit = maxContainerItems > 0
+            ? (int)Math.Min(1_000_000L, Math.Max(MaxStackDepth, maxContainerItems * 2L + 64L))
+            : MaxStackDepth;
         long totalContainerItems = 0;
         long totalBytes = 0;
 
@@ -52,7 +57,7 @@ public static class SafePickleReader
         {
             if ((++ops & 0xFF) == 0) cancellationToken.ThrowIfCancellationRequested();
             if (ops > MaxOps) throw new InvalidDataException("Pickle opcode limit exceeded.");
-            if (stack.Count > MaxStackDepth) throw new InvalidDataException("Pickle stack depth limit exceeded.");
+            if (stack.Count > stackLimit) throw new InvalidDataException("Pickle stack depth limit exceeded.");
 
             byte op = data[pos++];
             switch (op)

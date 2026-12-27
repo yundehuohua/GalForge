@@ -1,4 +1,6 @@
+using GalForge.Core.Operations;
 using GalForge.Infrastructure.Security;
+using GalForge.Infrastructure.Vfs;
 
 namespace GalForge.Core.Tests;
 
@@ -62,5 +64,58 @@ public sealed class SafePathValidatorTests
 
         var dev = SafePathValidator.ResolveSafeFullPath(@"\\?\C:\temp", "file.png");
         Assert.False(dev.IsSuccess);
+    }
+
+    [Fact]
+    public async Task CompanionResolverAllowsParentRelativeInsideRootAndBlocksEscape()
+    {
+        string root = Path.Combine(Path.GetTempPath(), $"galforge-comp-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(root, "DLL"));
+            Directory.CreateDirectory(Path.Combine(root, "GameData"));
+            await File.WriteAllBytesAsync(Path.Combine(root, "DLL", "key.fkey"), [1, 2, 3, 4]);
+            await File.WriteAllBytesAsync(Path.Combine(root, "game.exe"), [0x4D, 0x5A]);
+
+            var resolver = new HostCompanionResolver(root, "GameData");
+            var ctx = new OperationContext();
+
+            var ok = await resolver.TryOpenCompanionAsync("../DLL/key.fkey", ctx);
+            Assert.True(ok.IsSuccess, ok.Error?.Message);
+            using (ok.Value)
+                Assert.Equal(4, ok.Value.Length);
+
+            var siblings = await resolver.ListSiblingsAsync("..");
+            Assert.Contains("game.exe", siblings);
+            Assert.Contains("DLL", siblings);
+
+            var escape = await resolver.TryOpenCompanionAsync("../../escape.txt", ctx);
+            Assert.False(escape.IsSuccess);
+            Assert.Equal(DiagnosticCode.PathValidationFailed, escape.Error?.Code);
+
+            var escapedSiblings = await resolver.ListSiblingsAsync("../..");
+            Assert.Empty(escapedSiblings);
+        }
+        finally
+        {
+            if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"\\?\C:\temp")]
+    [InlineData(@"\\.\C:\temp")]
+    [InlineData("bad\0root")]
+    public async Task CompanionResolverRejectsInvalidAndDeviceNamespaceRootPaths(string badRoot)
+    {
+        var resolver = new HostCompanionResolver(badRoot);
+        var ctx = new OperationContext();
+
+        var open = await resolver.TryOpenCompanionAsync("file.bin", ctx);
+        Assert.False(open.IsSuccess);
+        Assert.Equal(DiagnosticCode.PathValidationFailed, open.Error?.Code);
+
+        Assert.Empty(await resolver.ListSiblingsAsync(""));
+        Assert.Empty(await resolver.ListSiblingsAsync("sub"));
     }
 }

@@ -14,6 +14,7 @@ public sealed record FormatProbeResult(
         => new(formatId, 0.0, Array.Empty<string>());
 
     public bool IsMatch => Confidence > 0.25;
+    public bool IsUnsupportedVariant { get; init; }
 }
 
 public interface IFormatProbe
@@ -43,7 +44,9 @@ public enum ArchiveEntryCapabilities
     SpriteMetadata = 1 << 5,
     NestedArchive = 1 << 6,
     Protected = 1 << 7,
-    Directory = 1 << 8
+    Directory = 1 << 8,
+    CompanionGroup = 1 << 9,
+    PreviewVideo = 1 << 10
 }
 
 public sealed record ArchiveEntry(
@@ -55,6 +58,12 @@ public sealed record ArchiveEntry(
     ArchiveEntryCapabilities Capabilities,
     string? MediaTypeHint = null,
     IReadOnlyDictionary<string, string>? Metadata = null);
+
+public interface IArchiveOffsetResolver
+{
+    // Only resolve the start of a known entry in the same archive.
+    ValueTask<Result<IBinarySource>> TryOpenAtOffsetAsync(long offset, OperationContext context);
+}
 
 public interface ICompanionResolver
 {
@@ -69,6 +78,16 @@ public interface ICompanionResolver
     ValueTask<IReadOnlyList<string>> ListSiblingsAsync(
         string directoryOrEmpty,
         CancellationToken cancellationToken = default);
+}
+
+/// <summary>
+/// Optional capability for companion resolvers backed by a real host directory.
+/// Engines may use it for bounded read-only searches in parent directories that the
+/// resolver's authorized root does not cover (e.g. backup archives needing the game root plugin folder).
+/// </summary>
+public interface IHostCompanionDirectory
+{
+    string? HostDirectory { get; }
 }
 
 public interface IArchiveSession : IAsyncDisposable
@@ -88,6 +107,9 @@ public interface IArchiveSession : IAsyncDisposable
         ArchiveEntryId entryId,
         OperationContext context);
 }
+
+/// <summary>Logical collection of sibling files. Expand only on an explicit open.</summary>
+public interface ICompanionGroupFormat : IArchiveFormat { }
 
 public interface IArchiveFormat : IFormatProbe
 {

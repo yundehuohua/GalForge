@@ -37,7 +37,8 @@ public class ArchiveTests
     {
         var all = new List<IFormatProbe>();
         ClassicEngineRegistration.Register(all.Add, all.Add, all.Add);
-        Assert.Equal(20, all.Select(f => f.FormatId).Distinct().Count());
+        Assert.Equal(133, all.Count);
+        Assert.Equal(all.Count, all.Select(f => f.FormatId).Distinct().Count());
         using var nonsense = new MemoryBinarySource(new byte[200]);
         foreach (var f in all)
         foreach (var ext in f.KnownExtensions)
@@ -62,7 +63,7 @@ public class ArchiveTests
         using var stream = (await session.OpenEntryStreamAsync(entry.Id, ctx)).Value;
         await session.DisposeAsync();
         Assert.Throws<ObjectDisposedException>(() => s.ReadUInt8(0));
-        Assert.Equal(expected, await data.ReadAllBytesBoundedAsync(100));
+        Assert.Equal(expected, await data.ReadAllBytesBoundedAsync(1024 * 1024));
         byte[] copy = new byte[expected.Length];
         await stream.ReadExactlyAsync(copy);
         Assert.Equal(expected, copy);
@@ -118,6 +119,52 @@ public class ArchiveTests
     }
 
     [Fact]
+    public async Task AdvHdLegacyThirteenByteNames()
+    {
+        // Single OGG group with 13-byte names, matching BGM_01.OGG-style WillPlus archives.
+        byte[] file =
+        [
+            .. I(1), .. "OGG\0"u8, .. I(1), .. I(16),
+            .. Encoding.ASCII.GetBytes("BGM_01"), .. new byte[7],
+            .. I(3), .. I(37), 1, 2, 3
+        ];
+        await Verify(new AdvHdArcArchiveFormat(), "Bgm.arc", file, "BGM_01.OGG", [1, 2, 3]);
+
+        // Two groups that both parse as valid under a 9-byte name guess (with zero sizes);
+        // the 13-byte layout is the one with positive sizes and data directly after the tables.
+        byte[] msk = new byte[200];
+        byte[] png = new byte[100];
+        Array.Fill(msk, (byte)0xA5);
+        Array.Fill(png, (byte)0x5A);
+        byte[] ambiguous =
+        [
+            .. I(2), .. "MSK\0"u8, .. I(1), .. I(28), .. "PNG\0"u8, .. I(1), .. I(49),
+            .. Encoding.ASCII.GetBytes("I0034"), .. new byte[8], .. I(200), .. I(70),
+            .. Encoding.ASCII.GetBytes("I0034"), .. new byte[8], .. I(100), .. I(270),
+            .. msk, .. png
+        ];
+        var format = new AdvHdArcArchiveFormat();
+        using var source = new MemoryBinarySource(ambiguous);
+        Assert.True(format.Probe("Chip_I.arc", source, Default.Limits).IsMatch);
+        var opened = await format.OpenAsync("Chip_I.arc", source, Default);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var session = opened.Value;
+        var entries = new List<ArchiveEntry>();
+        await foreach (var entry in session.EnumerateEntriesAsync(Default)) entries.Add(entry);
+        Assert.Equal(2, entries.Count);
+        Assert.Equal("I0034.MSK", entries[0].NormalizedPath);
+        Assert.Equal(200, entries[0].UnpackedSize);
+        Assert.Equal("I0034.PNG", entries[1].NormalizedPath);
+        Assert.Equal(100, entries[1].UnpackedSize);
+        var mskOpen = await session.OpenEntrySourceAsync(entries[0].Id, Default);
+        Assert.True(mskOpen.IsSuccess);
+        await using (var mskSource = mskOpen.Value) Assert.Equal(msk, mskSource.ReadBytesAt(0, msk.Length));
+        var pngOpen = await session.OpenEntrySourceAsync(entries[1].Id, Default);
+        Assert.True(pngOpen.IsSuccess);
+        await using (var pngSource = pngOpen.Value) Assert.Equal(png, pngSource.ReadBytesAt(0, png.Length));
+    }
+
+    [Fact]
     public async Task SiglusAudioAndSceneTables()
     {
         var f = new SiglusPckArchiveFormat();
@@ -125,16 +172,75 @@ public class ArchiveTests
         await Verify(f, "voice.ovk", ovk, "00042.ogg", "OggS"u8.ToArray());
         using var other = new MemoryBinarySource("GDPC"u8.ToArray());
         Assert.False(f.Probe("other.pck", other, Default.Limits).IsMatch);
-        byte[] scene = [.. I(92), .. new byte[48], .. I(92), .. I(1), .. I(100), .. I(1),
-            .. I(102), .. I(1), .. I(110), .. I(1), .. I(0), .. I(0),
-            .. I(0), .. I(1), 97, 0, .. I(0), .. I(3), 7, 5, 3];
+        byte[] plainScene = BuildSceneHeaderPlain();
+        byte[] plainChunk = BuildLiteralLzssChunk(plainScene);
+        byte[] key = [0x10, 0x32, 0x54, 0x76, 0x98, 0xBA, 0xDC, 0xFE, 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB, 0xCD, 0xEF];
+        byte[] encryptedChunk = new byte[plainChunk.Length];
+        for (int i = 0; i < plainChunk.Length; i++)
+            encryptedChunk[i] = (byte)(plainChunk[i] ^ SiglusCrypto.EasyTable[i & 255] ^ key[i % key.Length]);
+        string keyHex = Convert.ToHexString(key);
+
+        byte[] scene = BuildSiglusScenePck([7, 5, 3], encrypted: false);
         await Verify(f, "Scene.pck", scene, "a.ss", [7, 5, 3]);
-        scene[84] = 1;
-        var error = await Reject(f, "Scene.pck", scene);
+        byte[] protectedScene = BuildSiglusScenePck(encryptedChunk, encrypted: true);
+        var error = await Reject(f, "Scene.pck", protectedScene);
         Assert.Equal(DiagnosticCode.KeyRequired, error.Code);
         Assert.Equal("siglus_key", Assert.Single(error.Requirement!.RequiredParameters).KeyName);
-        Assert.Equal(DiagnosticCode.ProtectedResource, (await Reject(f, "Scene.pck", scene, With("siglus_key", "bad"))).Code);
-        await Verify(f, "Scene.pck", scene, "a.ss", [6, 7, 0], With("siglus_key", "0102030405060708090A0B0C0D0E0F10"));
+        Assert.Equal(DiagnosticCode.ProtectedResource, (await Reject(f, "Scene.pck", protectedScene, With("siglus_key", "bad"))).Code);
+        await Verify(f, "Scene.pck", protectedScene, "a.ss", plainScene, With("siglus_key", keyHex));
+    }
+
+    private static byte[] BuildSceneHeaderPlain()
+    {
+        byte[] plain = new byte[132];
+        BitConverter.GetBytes(132).CopyTo(plain, 0);
+        BitConverter.GetBytes(132).CopyTo(plain, 4);
+        BitConverter.GetBytes(0).CopyTo(plain, 8);
+        BitConverter.GetBytes(132).CopyTo(plain, 12);
+        BitConverter.GetBytes(0).CopyTo(plain, 16);
+        BitConverter.GetBytes(132).CopyTo(plain, 20);
+        BitConverter.GetBytes(0).CopyTo(plain, 24);
+        return plain;
+    }
+
+    private static byte[] BuildLiteralLzssChunk(byte[] plain)
+    {
+        int arcSize = 8 + ((plain.Length + 7) / 8) * 9;
+        var data = new List<byte>();
+        data.AddRange(I(arcSize));
+        data.AddRange(I(plain.Length));
+        for (int i = 0; i < plain.Length; i += 8)
+        {
+            data.Add(0xFF);
+            for (int j = 0; j < 8; j++)
+                data.Add(i + j < plain.Length ? plain[i + j] : (byte)0);
+        }
+        return data.ToArray();
+    }
+
+    private static byte[] BuildSiglusScenePck(byte[] payload, bool encrypted)
+    {
+        var bytes = new List<byte>();
+        bytes.AddRange(I(92));
+        bytes.AddRange(new byte[48]);
+        bytes.AddRange(I(92));
+        bytes.AddRange(I(1));
+        bytes.AddRange(I(100));
+        bytes.AddRange(I(1));
+        bytes.AddRange(I(102));
+        bytes.AddRange(I(1));
+        bytes.AddRange(I(110));
+        bytes.AddRange(I(1));
+        bytes.AddRange(I(encrypted ? 1 : 0));
+        bytes.AddRange(I(0));
+        bytes.AddRange(I(0));
+        bytes.AddRange(I(1));
+        bytes.Add(97);
+        bytes.Add(0);
+        bytes.AddRange(I(0));
+        bytes.AddRange(I(payload.Length));
+        bytes.AddRange(payload);
+        return bytes.ToArray();
     }
 
     [Fact]
@@ -188,10 +294,10 @@ public class ArchiveTests
             Assert.NotNull(error.Requirement);
         }
         using var s = new MemoryBinarySource(file);
-        await using var session = (await f.OpenAsync("a.xp3", s, With("xp3_xor_key", "FF"))).Value;
-        var failure = await session.OpenEntrySourceAsync(new(0), Default);
-        Assert.Equal(DiagnosticCode.ProtectedResource, failure.Error!.Code);
-        Assert.NotNull(failure.Error.Requirement);
+        var wrongKey = await f.OpenAsync("a.xp3", s, With("xp3_xor_key", "FF"));
+        Assert.False(wrongKey.IsSuccess);
+        Assert.Equal(DiagnosticCode.ProtectedResource, wrongKey.Error!.Code);
+        Assert.NotNull(wrongKey.Error.Requirement);
     }
 
     [Fact]
@@ -201,8 +307,73 @@ public class ArchiveTests
         var file = Xp3(false, true);
         int pos = BitConverter.ToInt32(file, 11);
         L(pos).CopyTo(file, pos + 9);
-        Assert.Equal(DiagnosticCode.MalformedData, (await Reject(f, "a.xp3", file)).Code);
+        var cyclic = await Reject(f, "a.xp3", file);
+        Assert.Equal(DiagnosticCode.MalformedData, cyclic.Code);
+        Assert.Contains("cyclic", cyclic.Message, StringComparison.OrdinalIgnoreCase);
+
+        byte[] outside = Xp3(false, false);
+        L((long)outside.Length + 64).CopyTo(outside, 11);
+        var outOfRange = await Reject(f, "a.xp3", outside);
+        Assert.Equal(DiagnosticCode.MalformedData, outOfRange.Code);
+        Assert.Contains("outside", outOfRange.Message, StringComparison.OrdinalIgnoreCase);
+
+        byte[] truncated =
+        [
+            88,80,51,13,10,32,10,26,139,103,1,
+            .. L(19),
+            0x80, .. L(0)
+        ];
+        var missingNextPointer = await Reject(f, "a.xp3", truncated);
+        Assert.Equal(DiagnosticCode.MalformedData, missingNextPointer.Code);
+        Assert.Contains("pointer", missingNextPointer.Message, StringComparison.OrdinalIgnoreCase);
+
         var limited = new OperationContext { Limits = new() { MaxIndexBytes = 2 } };
         Assert.Equal(DiagnosticCode.ResourceLimitExceeded, (await Reject(f, "a.xp3", Xp3(false, false), limited)).Code);
+    }
+
+    [Fact]
+    public async Task Xp3Hxv4VariantExplainsWhyGenericKeyCannotValidateIt()
+    {
+        static byte[] Chunk(string tag, byte[] data) =>
+            [.. Encoding.ASCII.GetBytes(tag), .. L(data.Length), .. data];
+
+        byte[] info =
+        [
+            .. I(unchecked((int)0x80000000u)),
+            .. L(1),
+            .. L(1),
+            .. BitConverter.GetBytes((ushort)1),
+            .. Encoding.Unicode.GetBytes("\u5001")
+        ];
+        byte[] BuildIndex(long dataOffset)
+        {
+            byte[] hxv4 = Chunk("Hxv4", [.. L(19), .. I(16), 1, 0]);
+            byte[] segm = Chunk("segm", [.. I(0), .. L(dataOffset), .. L(1), .. L(1)]);
+            byte[] file = Chunk("File", [.. Chunk("info", info), .. segm, .. Chunk("adlr", I(0))]);
+            return [.. hxv4, .. file];
+        }
+
+        long dataOffset = 19 + 9 + BuildIndex(0).Length;
+        byte[] index = BuildIndex(dataOffset);
+        byte[] xp3 =
+        [
+            88,80,51,13,10,32,10,26,139,103,1,
+            .. L(19),
+            0, .. L(index.Length),
+            .. index,
+            1
+        ];
+
+        var error = await Reject(new Xp3ArchiveFormat(), "protected.xp3", xp3);
+        Assert.Equal(DiagnosticCode.KeyRequired, error.Code);
+        Assert.Equal("xp3_cxdec_scheme", Assert.Single(error.Requirement!.RequiredParameters).KeyName);
+        Assert.Contains("HXV4", error.Message, StringComparison.OrdinalIgnoreCase);
+
+        using var source = new MemoryBinarySource(xp3);
+        var plan = await Xp3SchemeValidator.LoadPlanAsync("protected.xp3", source, Default.Limits);
+        Assert.True(plan.IsSuccess, plan.Error?.Message);
+        Assert.NotNull(plan.Value.Hxv4);
+        Assert.Empty(Xp3SchemeValidator.FindKeylessSchemes(plan.Value));
+        Assert.False(Xp3SchemeValidator.ValidateXor(plan.Value, "01").IsValid);
     }
 }

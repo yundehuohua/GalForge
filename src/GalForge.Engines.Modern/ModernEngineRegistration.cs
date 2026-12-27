@@ -21,6 +21,7 @@ public static class ModernEngineRegistration
         addArchive(new UnityAssetsArchiveFormat());
         addArchive(new AsarArchiveFormat());
         addArchive(new RpgMakerImageContainerFormat());
+        addArchive(new RgssadArchiveFormat());
         addArchive(new RenPyRpaArchiveFormat());
         addArchive(new GodotPckArchiveFormat());
 

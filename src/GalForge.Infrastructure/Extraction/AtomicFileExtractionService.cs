@@ -1,3 +1,4 @@
+using System.Buffers;
 using GalForge.Core.Catalog;
 using GalForge.Core.Operations;
 using GalForge.Infrastructure.Security;
@@ -12,7 +13,7 @@ public sealed class AtomicFileExtractionService : IExtractionService
     public IReadOnlyList<string> DetectCollisions(string outputRoot, IEnumerable<string> relativePaths)
         => SafePathValidator.DetectCaseInsensitiveCollisions(relativePaths);
 
-    public async ValueTask<Result<string>> WriteStreamAtomicAsync(
+    public ValueTask<Result<string>> WriteStreamAtomicAsync(
         string outputRoot,
         string relativePath,
         Stream source,
@@ -20,6 +21,13 @@ public sealed class AtomicFileExtractionService : IExtractionService
         bool overwrite = true)
     {
         ArgumentNullException.ThrowIfNull(source);
+        return WriteAtomicAsync(outputRoot, relativePath, source, default, context, overwrite);
+    }
+
+    private static async ValueTask<Result<string>> WriteAtomicAsync(
+        string outputRoot, string relativePath, Stream? source, ReadOnlyMemory<byte> data,
+        OperationContext context, bool overwrite)
+    {
         context.CancellationToken.ThrowIfCancellationRequested();
 
         var pathResult = SafePathValidator.ResolveSafeFullPath(outputRoot, relativePath);
@@ -43,43 +51,52 @@ public sealed class AtomicFileExtractionService : IExtractionService
             return Result<string>.Fail(DiagnosticCode.PathValidationFailed, "Destination parent directory is invalid.", relativePath);
         }
 
-        Directory.CreateDirectory(parentDir);
-
-        // Re-check reparse points after directory creation.
-        var recheck = SafePathValidator.ResolveSafeFullPath(outputRoot, relativePath);
-        if (!recheck.IsSuccess)
-        {
-            return recheck;
-        }
-
-        string tempPath = Path.Combine(parentDir, $".galforge.{Guid.NewGuid():N}.tmp");
+        string? tempPath = null;
         try
         {
-            long written = 0;
-            byte[] buffer = new byte[81920];
-
-            await using (var target = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, FileOptions.Asynchronous))
+            Directory.CreateDirectory(parentDir);
+            // Re-check reparse points after directory creation.
+            var recheck = SafePathValidator.ResolveSafeFullPath(outputRoot, relativePath);
+            if (!recheck.IsSuccess) return recheck;
+            context.CancellationToken.ThrowIfCancellationRequested();
+            tempPath = Path.Combine(parentDir, $".galforge.{Guid.NewGuid():N}.tmp");
+            await using (var target = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 0, FileOptions.Asynchronous))
             {
-                while (true)
+                if (source is null)
                 {
-                    int read = await source.ReadAsync(buffer.AsMemory(), context.CancellationToken).ConfigureAwait(false);
-                    if (read == 0) break;
-
-                    written = checked(written + read);
-                    if (written > context.Limits.MaxExtractionBytes)
+                    await target.WriteAsync(data, context.CancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    long written = 0;
+                    byte[] buffer = ArrayPool<byte>.Shared.Rent(65536);
+                    try
                     {
-                        return Result<string>.Fail(
-                            DiagnosticCode.ResourceLimitExceeded,
-                            $"Output exceeds max extraction size limit ({context.Limits.MaxExtractionBytes} bytes).",
-                            relativePath);
+                        while (true)
+                        {
+                            int read = await source.ReadAsync(buffer.AsMemory(0, 65536), context.CancellationToken).ConfigureAwait(false);
+                            if (read == 0) break;
+                            written = checked(written + read);
+                            if (written > context.Limits.MaxExtractionBytes)
+                            {
+                                return Result<string>.Fail(
+                                    DiagnosticCode.ResourceLimitExceeded,
+                                    $"Output exceeds max extraction size limit ({context.Limits.MaxExtractionBytes} bytes).",
+                                    relativePath);
+                            }
+                            await target.WriteAsync(buffer.AsMemory(0, read), context.CancellationToken).ConfigureAwait(false);
+                        }
                     }
-
-                    await target.WriteAsync(buffer.AsMemory(0, read), context.CancellationToken).ConfigureAwait(false);
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(buffer);
+                    }
                 }
 
                 await target.FlushAsync(context.CancellationToken).ConfigureAwait(false);
             }
 
+            context.CancellationToken.ThrowIfCancellationRequested();
             File.Move(tempPath, destination, overwrite);
             tempPath = string.Empty;
             return Result<string>.Ok(destination);
@@ -116,7 +133,6 @@ public sealed class AtomicFileExtractionService : IExtractionService
                 relativePath);
         }
 
-        await using var ms = new MemoryStream(data.ToArray(), writable: false);
-        return await WriteStreamAtomicAsync(outputRoot, relativePath, ms, context, overwrite).ConfigureAwait(false);
+        return await WriteAtomicAsync(outputRoot, relativePath, null, data, context, overwrite).ConfigureAwait(false);
     }
 }

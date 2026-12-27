@@ -80,11 +80,13 @@ public class MetadataTests
     {
         var reader = new PimgSpriteMetadataReader();
         var data = Document(3);
-        data[6] = 1;
+        data[6] = 3;
+        for (int i = 8; i < 40; i++) data[i] ^= 0x5A;
         using var encrypted = new MemoryBinarySource(data);
         var error = (await reader.ReadAsync("sprite.psb", encrypted, Default)).Error!;
         Assert.Equal(DiagnosticCode.ProtectedResource, error.Code);
         Assert.NotNull(error.Requirement);
+        for (int i = 8; i < 40; i++) data[i] ^= 0x5A;
         data[6] = 0;
         I(int.MaxValue).CopyTo(data, 36);
         using var bad = new MemoryBinarySource(data);

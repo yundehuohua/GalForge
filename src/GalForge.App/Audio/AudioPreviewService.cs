@@ -10,67 +10,116 @@ namespace GalForge.App.Audio;
 /// </summary>
 public sealed class AudioPreviewService : IDisposable
 {
-#pragma warning disable CS0618 // WasapiOut remains supported for stream/sample playback
-    private WasapiOut? _output;
-#pragma warning restore CS0618
+    private readonly Lock _gate = new();
+    private readonly Func<IWavePlayer> _createPlayer;
+    private IWavePlayer? _output;
+    private EventHandler<StoppedEventArgs>? _stopped;
+    private long _generation;
+    private bool _disposed;
     private WaveStream? _reader;
     private VorbisReader? _vorbisReader;
     private MemoryStream? _memStream;
     private string? _tempFile;
 
-    public bool IsPlaying => _output?.PlaybackState == PlaybackState.Playing;
+#pragma warning disable CS0618 // WasapiOut remains supported for stream/sample playback
+    public AudioPreviewService() : this(static () => new WasapiOut()) { }
+#pragma warning restore CS0618
+
+    internal AudioPreviewService(Func<IWavePlayer> createPlayer) => _createPlayer = createPlayer;
+
+    /// <summary>Raised once on natural completion, on the caller's context when available.</summary>
+    public event EventHandler? PlaybackEnded;
+
+    public event EventHandler<Exception>? PlaybackFailed;
+
+    public bool IsPaused
+    {
+        get { lock (_gate) return _output?.PlaybackState == PlaybackState.Paused; }
+    }
+
+    public void Pause()
+    {
+        lock (_gate)
+        {
+            if (_output?.PlaybackState == PlaybackState.Playing) _output.Pause();
+        }
+    }
+
+    public void Resume()
+    {
+        lock (_gate)
+        {
+            if (_output?.PlaybackState == PlaybackState.Paused) _output.Play();
+        }
+    }
+
+    public bool IsPlaying
+    {
+        get { lock (_gate) return _output?.PlaybackState == PlaybackState.Playing; }
+    }
 
     public void PlayBytes(byte[] audioBytes, string extension)
     {
-        Stop();
-        string safeExt = NormalizeExt(extension);
-        bool isOgg = safeExt == ".ogg" || LooksLikeOgg(audioBytes);
-
-        try
+        lock (_gate)
         {
-            if (isOgg)
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            ReleasePlayback(stop: true);
+            try
             {
-                _memStream = new MemoryStream(audioBytes, writable: false);
-                _vorbisReader = new VorbisReader(_memStream, closeOnDispose: false);
-                if (_vorbisReader.Channels <= 0 || _vorbisReader.SampleRate <= 0)
+                var source = OpenSource(audioBytes, NormalizeExt(extension));
+                var output = _output = _createPlayer();
+                output.Init(source);
+                long generation = _generation;
+                var context = SynchronizationContext.Current;
+                _stopped = (_, args) =>
                 {
-                    throw new InvalidDataException("Invalid Ogg Vorbis channel count or sample rate.");
-                }
-                var provider = new VorbisSampleProvider(_vorbisReader);
-#pragma warning disable CS0618
-                _output = new WasapiOut();
-#pragma warning restore CS0618
-                _output.Init(provider);
-                _output.Play();
-                return;
+                    // Stop/Dispose can join the playback thread. Never wait for _gate on that thread.
+                    void Finish(object? _) => FinishPlayback(generation, args);
+                    if (context is not null) context.Post(Finish, null);
+                    else ThreadPool.QueueUserWorkItem(Finish);
+                };
+                output.PlaybackStopped += _stopped;
+                output.Play();
             }
-
-            if (safeExt == ".wav")
+            catch
             {
-                _memStream = new MemoryStream(audioBytes, writable: false);
-                _reader = new WaveFileReader(_memStream);
-#pragma warning disable CS0618
-                _output = new WasapiOut();
-#pragma warning restore CS0618
-                _output.Init(_reader);
-                _output.Play();
-                return;
+                ReleasePlayback(stop: true);
+                throw;
             }
+        }
+    }
 
-            _tempFile = Path.Combine(Path.GetTempPath(), $"galforge-audio-{Guid.NewGuid():N}{safeExt}");
-            File.WriteAllBytes(_tempFile, audioBytes);
-            _reader = new MediaFoundationReader(_tempFile);
-#pragma warning disable CS0618
-            _output = new WasapiOut();
-#pragma warning restore CS0618
-            _output.Init(_reader);
-            _output.Play();
-        }
-        catch
+    private IWaveProvider OpenSource(byte[] audioBytes, string safeExt)
+    {
+        if (safeExt == ".ogg" || LooksLikeOgg(audioBytes))
         {
-            Stop();
-            throw;
+            _memStream = new MemoryStream(audioBytes, writable: false);
+            _vorbisReader = new VorbisReader(_memStream, closeOnDispose: false);
+            if (_vorbisReader.Channels <= 0 || _vorbisReader.SampleRate <= 0)
+                throw new InvalidDataException("Invalid Ogg Vorbis channel count or sample rate.");
+            return new VorbisSampleProvider(_vorbisReader).ToWaveProvider();
         }
+
+        if (safeExt == ".wav")
+        {
+            _memStream = new MemoryStream(audioBytes, writable: false);
+            return _reader = new WaveFileReader(_memStream);
+        }
+
+        _tempFile = Path.Combine(Path.GetTempPath(), $"galforge-audio-{Guid.NewGuid():N}{safeExt}");
+        File.WriteAllBytes(_tempFile, audioBytes);
+        return _reader = new MediaFoundationReader(_tempFile);
+    }
+
+    private void FinishPlayback(long generation, StoppedEventArgs args)
+    {
+        lock (_gate)
+        {
+            if (generation != _generation) return;
+            ReleasePlayback(stop: false);
+        }
+        if (args.Exception is null) PlaybackEnded?.Invoke(this, EventArgs.Empty);
+        else PlaybackFailed?.Invoke(this, args.Exception);
     }
 
     public static byte[] ConvertToWavBytes(byte[] audioBytes, string extension, long maxOutputBytes = 256L * 1024 * 1024)
@@ -131,6 +180,7 @@ public sealed class AudioPreviewService : IDisposable
                 writer.WriteSamples(floatBuf, 0, read);
             }
         }
+        if (outMs.Length > maxOutputBytes) throw new InvalidDataException("WAV exceeds output limit.");
         return outMs.ToArray();
     }
 
@@ -145,27 +195,48 @@ public sealed class AudioPreviewService : IDisposable
 
     public void Stop()
     {
-        try { _output?.Stop(); } catch { }
-        _output?.Dispose();
-        _output = null;
+        lock (_gate) ReleasePlayback(stop: true);
+    }
+
+    private void ReleasePlayback(bool stop)
+    {
+        ++_generation;
+        if (_output is { } output)
+        {
+            _output = null;
+            output.PlaybackStopped -= _stopped;
+            _stopped = null;
+            if (stop)
+            {
+                try { output.Stop(); } catch { /* Device may have been unplugged. */ }
+            }
+            output.Dispose();
+        }
 
         _reader?.Dispose();
         _reader = null;
-
         _vorbisReader?.Dispose();
         _vorbisReader = null;
-
         _memStream?.Dispose();
         _memStream = null;
-
-        if (!string.IsNullOrEmpty(_tempFile) && File.Exists(_tempFile))
+        if (_tempFile is { } tempFile)
         {
-            try { File.Delete(_tempFile); } catch { }
+            try { File.Delete(tempFile); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             _tempFile = null;
         }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            ReleasePlayback(stop: true);
+            PlaybackEnded = null;
+            PlaybackFailed = null;
+        }
+    }
 
     private sealed class VorbisSampleProvider(VorbisReader reader) : ISampleProvider
     {

@@ -17,6 +17,26 @@ namespace GalForge.Integration.Tests;
 
 public sealed class EndToEndPipelineTests
 {
+    [Fact]
+    public async Task UnsupportedSignaturesAreNotReportedAsExtractable()
+    {
+        var dir = Directory.CreateTempSubdirectory("galforge-identify-");
+        try
+        {
+            var detector = new EngineDetector(new FormatRegistry());
+            var ctx = OperationContext.Default;
+            string dummy = Path.Combine(dir.FullName, "dummy.bin");
+            File.WriteAllBytes(dummy, [1]);
+            Assert.Empty((await detector.InspectDirectoryAsync(dir.FullName, ctx)).Value.DetectedEngines);
+            File.WriteAllBytes(Path.Combine(dir.FullName, "image.rct"),
+                [0x98, 0x5a, 0x92, 0x9a, .. "TS00"u8, .. new byte[12]]);
+            var report = (await detector.InspectDirectoryAsync(dir.FullName, ctx)).Value;
+            Assert.Single(report.DetectedEngines);
+            Assert.All(report.DetectedEngines, e => Assert.Equal(EngineSupportStatus.UnsupportedVariant, e.Status));
+        }
+        finally { dir.Delete(true); }
+    }
+
     private static readonly byte[] Tlg5Body2x1 =
     [
         .. "TLG5.0\0raw\x1a"u8, 4,
@@ -131,6 +151,58 @@ public sealed class EndToEndPipelineTests
         {
             Directory.Delete(tempDir, recursive: true);
         }
+    }
+
+    [Fact]
+    public async Task CliExtractSkipsNestedDestinationAndRequiresExplicitOverwrite()
+    {
+        var root = Directory.CreateTempSubdirectory("galforge-cli-overwrite-");
+        try
+        {
+            string cli = Path.Combine(AppContext.BaseDirectory, "galforge.dll");
+            string output = root.CreateSubdirectory("export").FullName;
+            string existing = Path.Combine(output, "notes.txt");
+            await File.WriteAllTextAsync(Path.Combine(root.FullName, "notes.txt"), "new");
+            await File.WriteAllTextAsync(existing, "keep");
+
+            var first = await RunCliAsync(cli, "extract", root.FullName, "-o", output, "--json");
+            Assert.Equal(1, first.ExitCode);
+            Assert.Equal("keep", await File.ReadAllTextAsync(existing));
+            Assert.False(Directory.Exists(Path.Combine(output, "export")));
+
+            var retry = await RunCliAsync(cli, "extract", root.FullName, "-o", output, "--overwrite");
+            Assert.True(retry.ExitCode == 0, retry.StdErr + retry.StdOut);
+            Assert.Equal("new", await File.ReadAllTextAsync(existing));
+            Assert.False(Directory.Exists(Path.Combine(output, "export")));
+            var same = await RunCliAsync(cli, "extract", root.FullName, "-o", root.FullName, "--overwrite");
+            Assert.Equal(2, same.ExitCode);
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task CliSingleAtlasListsAndExportsRegions()
+    {
+        var dir = Directory.CreateTempSubdirectory("galforge-atlas-");
+        try
+        {
+            string cli = Path.Combine(AppContext.BaseDirectory, "galforge.dll");
+            string atlas = Path.Combine(dir.FullName, "poses.atlas.txt");
+            string output = Path.Combine(dir.FullName, "out");
+            await File.WriteAllBytesAsync(Path.Combine(dir.FullName, "page.png"), MakeSolidPng(4, 2, 21, 99, 8, 255));
+            await File.WriteAllTextAsync(atlas, "page.png\nsize: 4,2\na\nbounds: 0,0,2,2\nb\nbounds: 2,0,2,1\n", Encoding.UTF8);
+            var (code, text, error) = await RunCliAsync(cli, "list", atlas, "--json");
+            Assert.True(code == 0, error);
+            Assert.Contains("poses.atlas.txt", text);
+            var (rc, summary, err) = await RunCliAsync(cli, "extract", atlas, "--output", output, "--decode-images", "--json");
+            Assert.True(rc == 0, err + summary);
+            var files = Directory.GetFiles(output, "*.png").Order().ToArray();
+            Assert.Equal(2, files.Length);
+            using var second = SKBitmap.Decode(files[1]);
+            Assert.Equal((2, 1), (second.Width, second.Height));
+            Assert.Equal(new SKColor(21, 99, 8), second.GetPixel(0, 0));
+        }
+        finally { dir.Delete(true); }
     }
 
     [Fact]

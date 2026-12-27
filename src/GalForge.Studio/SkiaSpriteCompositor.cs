@@ -6,8 +6,8 @@ using SkiaSharp;
 namespace GalForge.Studio;
 
 /// <summary>
-/// Composites borrowed RGBA layers into a new image. Both the Skia bitmap and the
-/// returned buffer use straight alpha. No 8-bit premultiplication round trip is needed.
+/// Composites borrowed RGBA layers into a new image. The managed canvas uses straight alpha.
+/// No 8-bit premultiplication round trip is needed.
 /// </summary>
 public sealed class SkiaSpriteCompositor : ISpriteCompositor
 {
@@ -28,8 +28,12 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         if (options.TrimPadding < 0 || options.MaxOutputWidth <= 0 || options.MaxOutputHeight <= 0)
             return Result<DecodedImage>.Fail(DiagnosticCode.InvalidProject, "Invalid padding or output dimensions.");
 
-        using var canvas = Bitmap(composition.CanvasWidth, composition.CanvasHeight);
-        canvas.GetPixelSpan().Clear();
+        var canvas = new DecodedImage(composition.CanvasWidth, composition.CanvasHeight,
+            new byte[checked(composition.CanvasWidth * composition.CanvasHeight * 4)])
+        {
+            CanvasWidth = composition.CanvasWidth,
+            CanvasHeight = composition.CanvasHeight
+        };
         foreach (var layer in composition.Layers.OrderBy(x => x.ZIndex))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -47,7 +51,7 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         return Result<DecodedImage>.Ok(Finish(canvas, options, cancellationToken));
     }
 
-    private static void Draw(SKBitmap canvas, DecodedImage image, SpriteLayerDefinition layer,
+    private static void Draw(DecodedImage canvas, DecodedImage image, SpriteLayerDefinition layer,
         SpriteSourceRect crop, CancellationToken token)
     {
         int left = Math.Max(0, layer.OffsetX), top = Math.Max(0, layer.OffsetY);
@@ -55,13 +59,13 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         int bottom = (int)Math.Min(canvas.Height, (long)layer.OffsetY + crop.Height);
         if (left >= right || top >= bottom) return;
 
-        var target = canvas.GetPixelSpan();
+        var target = canvas.Pixels.AsSpan();
         var pixels = image.Pixels;
         for (int y = top; y < bottom; y++)
         {
             token.ThrowIfCancellationRequested();
             int src = (crop.Y + (y - layer.OffsetY)) * image.Stride + (crop.X + (left - layer.OffsetX)) * 4;
-            int dst = y * canvas.RowBytes + left * 4;
+            int dst = y * canvas.Stride + left * 4;
             for (int x = left; x < right; x++, src += 4, dst += 4)
             {
                 if (pixels[src + 3] == 0) continue;
@@ -98,9 +102,9 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
 
     private static byte Round(double value) => (byte)Math.Clamp((int)(value + .5), 0, 255);
 
-    private static DecodedImage Finish(SKBitmap canvas, SpriteRenderOptions options, CancellationToken token)
+    private static DecodedImage Finish(DecodedImage canvas, SpriteRenderOptions options, CancellationToken token)
     {
-        var pixels = canvas.GetPixelSpan();
+        var pixels = canvas.Pixels.AsSpan();
         int left = 0, top = 0, right = canvas.Width, bottom = canvas.Height;
         if (options.TrimTransparent)
         {
@@ -112,7 +116,7 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
                 token.ThrowIfCancellationRequested();
                 for (int x = 0; x < canvas.Width; x++)
                 {
-                    if (pixels[y * canvas.RowBytes + 4 * x + 3] == 0) continue;
+                    if (pixels[y * canvas.Stride + 4 * x + 3] == 0) continue;
                     left = Math.Min(x, left);
                     top = Math.Min(y, top);
                     right = Math.Max(x + 1, right);
@@ -132,13 +136,16 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
             Math.Min(options.MaxOutputHeight ?? h, h) / (double)h);
         int width = Math.Max(1, (int)Math.Round(w * scale, MidpointRounding.AwayFromZero));
         int height = Math.Max(1, (int)Math.Round(h * scale, MidpointRounding.AwayFromZero));
+        if (scale == 1 && width == canvas.Width && height == canvas.Height)
+            return canvas;
+
         var output = new byte[checked(width * height * 4)];
         for (int y = 0; y < height; y++)
         {
             token.ThrowIfCancellationRequested();
             if (scale == 1)
             {
-                pixels.Slice((top + y) * canvas.RowBytes + left * 4, width * 4).CopyTo(output.AsSpan(y * width * 4));
+                pixels.Slice((top + y) * canvas.Stride + left * 4, width * 4).CopyTo(output.AsSpan(y * width * 4));
                 continue;
             }
 
@@ -151,7 +158,7 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
                 for (int sy = (int)y0; sy < y1; sy++)
                 for (int sx = (int)x0; sx < x1; sx++)
                 {
-                    int p = (top + sy) * canvas.RowBytes + (left + sx) * 4;
+                    int p = (top + sy) * canvas.Stride + (left + sx) * 4;
                     double weight = (Math.Min(sy + 1, y1) - Math.Max(sy, y0)) *
                         (Math.Min(sx + 1, x1) - Math.Max(sx, x0)) * pixels[p + 3];
                     a += weight;

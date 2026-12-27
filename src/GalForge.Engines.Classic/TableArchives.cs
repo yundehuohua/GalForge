@@ -16,8 +16,27 @@ public sealed class BgiArcArchiveFormat() : ClassicArchive("archive.bgi.arc", "B
         for (int i = 0; i < index.Length; i += stride)
         {
             long offset = 16L + index.Length + U32(index, i + width);
-            yield return new(Name(index.AsSpan(i, width)), offset, U32(index, i + width + 4));
+            long size = U32(index, i + width + 4);
+            if (size <= BgiDscCodec.BitStreamOffset || !Magic(s, "DSC FORMAT 1.00\0"u8, offset))
+            {
+                yield return new(Name(index.AsSpan(i, width)), offset, size);
+                continue;
+            }
+            long unpacked = s.ReadUInt32LE(offset + 0x14);
+            yield return new(
+                Name(index.AsSpan(i, width)),
+                offset,
+                size,
+                unpacked,
+                Decode: ctx => DecodeDsc(s, offset, size, ctx));
         }
+    }
+
+    private static byte[] DecodeDsc(IBinarySource s, long offset, long size, OperationContext context)
+    {
+        byte[] packed = Bytes(s, offset, size, context.Limits.MaxMemoryCacheBytes);
+        long maxOutput = Math.Min(context.Limits.MaxMemoryCacheBytes, context.Limits.MaxExtractionBytes);
+        return BgiDscCodec.Decode(packed, maxOutput);
     }
 }
 
@@ -75,28 +94,13 @@ public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc"
         int count = Size(s.ReadUInt32LE(0), c.Limits.MaxEntryCount);
         if (Legacy(s, count))
         {
-            long total = 4 + 12L * count;
-            for (int i = 0; i < count; i++)
-            {
-                long p = 4 + i * 12;
-                string ext = Name(s.ReadBytesAt(p, 4));
-                int n = Size(s.ReadUInt32LE(p + 4), c.Limits.MaxEntryCount);
-                long dir = s.ReadUInt32LE(p + 8);
-                Require(n > 0 && dir >= 4 + 12 * count);
-                long next = i + 1 == count ? s.Length : s.ReadUInt32LE(p + 20);
-                int width = next - dir == 21L * n ? 13 : 9;
-                if (i + 1 == count && (s.ReadUInt32LE(dir + 13) < dir + 17L * n ||
-                    s.ReadUInt32LE(dir + 13) + (long)s.ReadUInt32LE(dir + 9) > s.Length)) width = 13;
-                int stride = width + 8;
-                Size(total += (long)n * stride, c.Limits.MaxIndexBytes);
-                var table = Bytes(s, dir, (long)n * stride, next - dir);
-                for (int j = 0; j < table.Length; j += stride)
-                {
-                    long offset = U32(table, j + width + 4);
-                    Require(offset >= dir + table.Length);
-                    yield return new(Name(table.AsSpan(j, width)) + "." + ext, offset, U32(table, j + width));
-                }
-            }
+            var nine = TryLegacy(s, count, 9, c);
+            var thirteen = nine is { Score: 3 } ? null : TryLegacy(s, count, 13, c);
+            var best = nine is null ? thirteen
+                : thirteen is null ? nine
+                : thirteen.Value.Score > nine.Value.Score ? thirteen : nine;
+            if (best is null) throw new InvalidDataException("Invalid legacy ARC directory.");
+            foreach (var item in best.Value.Items) yield return item;
             yield break;
         }
         var index = Bytes(s, 8, s.ReadUInt32LE(4), c.Limits.MaxIndexBytes);
@@ -110,6 +114,65 @@ public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc"
             at += 2;
         }
         Require(at == index.Length);
+    }
+
+    private static (List<Item> Items, int Score)? TryLegacy(
+        IBinarySource s, int count, int width, OperationContext c)
+    {
+        try
+        {
+            var groups = new List<(string Ext, int Count, long Dir)>(count);
+            long tableEnd = 4 + 12L * count;
+            for (int i = 0; i < count; i++)
+            {
+                long p = 4 + i * 12L;
+                string ext = Name(s.ReadBytesAt(p, 4));
+                int n = Size(s.ReadUInt32LE(p + 4), c.Limits.MaxEntryCount);
+                long dir = s.ReadUInt32LE(p + 8);
+                Require(n > 0 && dir >= 4 + 12L * count);
+                long tableLength = checked((long)n * (width + 8));
+                Bounds(dir, tableLength, s.Length);
+                tableEnd = Math.Max(tableEnd, checked(dir + tableLength));
+                Size(tableEnd, c.Limits.MaxIndexBytes);
+                groups.Add((ext, n, dir));
+            }
+
+            var items = new List<Item>();
+            int zeros = 0;
+            bool firstAfterTable = false;
+            long firstOffset = -1;
+            foreach (var (ext, n, dir) in groups)
+            {
+                int stride = width + 8;
+                byte[] table = Bytes(s, dir, (long)n * stride, c.Limits.MaxIndexBytes);
+                for (int j = 0; j < table.Length; j += stride)
+                {
+                    string baseName = Name(table.AsSpan(j, width));
+                    Require(!string.IsNullOrWhiteSpace(baseName) && !baseName.Any(char.IsControl));
+                    long size = U32(table, j + width), offset = U32(table, j + width + 4);
+                    Require(offset >= tableEnd);
+                    Bounds(offset, size, s.Length);
+                    if (firstOffset < 0) firstOffset = offset;
+                    if (size == 0) zeros++;
+                    items.Add(new(baseName + "." + ext, offset, size));
+                }
+            }
+            firstAfterTable = firstOffset == tableEnd;
+            int score = (zeros == 0 ? 2 : 0) + (firstAfterTable ? 1 : 0);
+            return (items, score);
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+        catch (ArgumentException)
+        {
+            return null;
+        }
+        catch (OverflowException)
+        {
+            return null;
+        }
     }
 }
 
@@ -125,13 +188,25 @@ public sealed class SiglusPckArchiveFormat() : ClassicArchive("archive.siglus.pc
             return n > 0 && n <= limits.MaxEntryCount && 4 + n * 16 <= pos &&
                 pos + s.ReadUInt32LE(4) <= s.Length && Magic(s, "OggS"u8, pos);
         }
-        return n is 84 or 88 or 92 && s.Length >= n && s.ReadUInt32LE(52) >= n &&
-            s.ReadUInt32LE(56) > 0 && s.ReadUInt32LE(56) == s.ReadUInt32LE(72) &&
-            s.ReadUInt32LE(76) <= s.Length;
+        if (n is not (84 or 88 or 92) || s.Length < n) return false;
+        long nameCount = s.ReadUInt32LE(56);
+        long dataCount = s.ReadUInt32LE(72);
+        long nameIndex = s.ReadUInt32LE(52);
+        long names = s.ReadUInt32LE(60);
+        long dataIndex = s.ReadUInt32LE(68);
+        long data = s.ReadUInt32LE(76);
+        return nameCount > 0 && dataCount > 0 &&
+            nameCount <= limits.MaxEntryCount && dataCount <= limits.MaxEntryCount &&
+            nameIndex >= n && nameIndex + 8L * nameCount <= names &&
+            names <= dataIndex && dataIndex + 8L * dataCount <= data && data <= s.Length;
     }
 
-    protected override bool HasProtection(string name, IBinarySource source) =>
-        name.EndsWith(".pck", StringComparison.OrdinalIgnoreCase) && source.ReadUInt32LE(0) >= 88 && source.ReadUInt32LE(84) != 0;
+    protected override bool HasProtection(string name, IBinarySource source)
+    {
+        if (!name.EndsWith(".pck", StringComparison.OrdinalIgnoreCase)) return false;
+        long headerSize = source.ReadUInt32LE(0);
+        return headerSize >= 88 && source.Length >= headerSize && source.ReadUInt32LE(84) != 0;
+    }
 
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
     {
@@ -147,10 +222,12 @@ public sealed class SiglusPckArchiveFormat() : ClassicArchive("archive.siglus.pc
             }
             yield break;
         }
-        int count = Size(s.ReadUInt32LE(56), c.Limits.MaxEntryCount);
+        int nameCount = Size(s.ReadUInt32LE(56), c.Limits.MaxEntryCount);
+        int count = Size(s.ReadUInt32LE(72), c.Limits.MaxEntryCount);
         long ni = s.ReadUInt32LE(52), names = s.ReadUInt32LE(60);
         long di = s.ReadUInt32LE(68), data = s.ReadUInt32LE(76);
-        Require(ni + 8L * count <= names && names <= di && di + 8L * count <= data);
+        Require(count > 0 && nameCount > 0);
+        Require(ni + 8L * nameCount <= names && names <= di && di + 8L * count <= data);
         Size(data, c.Limits.MaxIndexBytes);
         byte[]? key = null;
         if (HasProtection(name, s))
@@ -158,6 +235,12 @@ public sealed class SiglusPckArchiveFormat() : ClassicArchive("archive.siglus.pc
             var hex = Key(c, "siglus_key") ?? throw Protected(true, "siglus_key");
             if (hex.Length != 32 || !hex.All(Uri.IsHexDigit)) throw Protected(false, "siglus_key");
             key = Convert.FromHexString(hex);
+            var sample = SiglusSceneKeyValidator.TryReadSample(s, c.Limits);
+            if (!sample.IsSuccess ||
+                !SiglusSceneKeyValidator.Validate(sample.Value, key).IsValid)
+            {
+                throw Protected(false, "siglus_key");
+            }
         }
         long totalNames = 0;
         for (int i = 0; i < count; i++, ni += 8, di += 8)
@@ -172,8 +255,9 @@ public sealed class SiglusPckArchiveFormat() : ClassicArchive("archive.siglus.pc
             yield return new(path + ".ss", offset, length, Decode: key == null ? null : ctx =>
             {
                 var bytes = Bytes(s, offset, length, ctx.Limits.MaxMemoryCacheBytes);
-                for (int j = 0; j < bytes.Length; j++) bytes[j] ^= key[j % 16];
-                return bytes;
+                return SiglusCrypto.TryDecodeEntry(bytes, key, out byte[] decoded)
+                    ? decoded
+                    : bytes;
             });
         }
     }

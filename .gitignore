@@ -24,6 +24,28 @@ corpus/
 samples-private/
 *.user.json
 .env
+.env.*
+!.env.example
+**/recent.json
+**/settings.json
+*.pfx
+*.p12
+*.key
+*.pem
+*.dmp
+*.mdmp
+
+## Local handoff notes, per-game experiments and generated native binaries
+/PROJECT_STATUS.md
+/scripts/catsystem2_int_probe.py
+/scripts/scheme_extra_*.json
+/native/**/*.dll
+/native/**/*.exe
+/native/**/*.pdb
+/native/**/*.obj
+/native/**/*.lib
+/native/**/*.exp
+/artifacts-*/
 
 ## OS metadata
 Thumbs.db
