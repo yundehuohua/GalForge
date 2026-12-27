@@ -25,7 +25,7 @@ dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self
 | `data/` | 随程序分发的默认数据和许可说明 |
 | `symbols/` | 调试符号，供故障排查使用 |
 
-点击窗口右上角的 **用户数据** 可打开 `%LOCALAPPDATA%\GalForge`。这里的 `settings.json` 保存偏好设置，`recent.json` 保存最近打开记录，`schemes.user.json` 保存个人方案与密钥。更新程序时保留此目录。分享发布包时请勿附带个人数据。
+点击窗口右上角的 **用户数据** 可打开 `%LOCALAPPDATA%\GalForge`。这里的 `settings.json` 保存偏好设置，`recent.json` 保存最近打开记录，`schemes.user.json` 保存个人方案与密钥。更新程序时保留此目录。
 
 **导出前请选好目标目录。** 桌面端遇到已有文件时会询问一次，确认只对本批次生效。取消会停止后续导出，已写出的文件仍会保留。命令行 `extract` 默认保留同名文件并报告冲突，明确需要替换时才加 `--overwrite`。输入目录和输出目录应不同。如果输出目录位于输入目录下，再次导出时会跳过该子目录。
 
