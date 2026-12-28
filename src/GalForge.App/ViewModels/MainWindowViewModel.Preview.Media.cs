@@ -16,8 +16,8 @@ namespace GalForge.App.ViewModels;
 public sealed partial class MainWindowViewModel
 {
     private byte[]? _convertedWav;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel))] private bool _isAudioPlaying;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel))] private bool _isAudioPaused;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel), nameof(CanSeekAudio))] private bool _isAudioPlaying;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel), nameof(CanSeekAudio))] private bool _isAudioPaused;
     public string AudioPlayButtonLabel => IsAudioPlaying ? "暂停" : IsAudioPaused ? "继续" : "播放";
     public bool CanExportAudio => HasAudioPreview && CanOpenRoot;
     public bool CanOpenVideoExternally => HasVideoPreview && CanOpenRoot && !IsMultiSelection && !IsVideoOpening &&
@@ -71,8 +71,7 @@ public sealed partial class MainWindowViewModel
             if (IsAudioPlaying) _audioPlayer.Pause();
             else if (IsAudioPaused) _audioPlayer.Resume();
             else { PlayAudioPreview(); return; }
-            IsAudioPlaying = _audioPlayer.IsPlaying;
-            IsAudioPaused = _audioPlayer.IsPaused;
+            SyncAudioPlayback();
             AudioStatus = IsAudioPaused ? "已暂停" : "正在播放";
         }
         catch (Exception ex) { StopAudioPreview(); OnAudioPlaybackFailed(this, ex); }
@@ -84,7 +83,7 @@ public sealed partial class MainWindowViewModel
         void Apply()
         {
             if (IsClosing || seq != _previewSeq || !HasAudioPreview || _audioPlayer.IsPlaying || _audioPlayer.IsPaused) return;
-            IsAudioPlaying = IsAudioPaused = false;
+            ResetAudioTimeline();
             AudioStatus = $"播放失败：{ex.Message}";
             AddDiagnostic(DiagnosticMessage.Warn(DiagnosticCode.IoError, AudioStatus, SelectedFileNode?.Name));
         }
@@ -100,7 +99,7 @@ public sealed partial class MainWindowViewModel
             if (Volatile.Read(ref _disposed) != 0) return;
             if (seq != Volatile.Read(ref _previewSeq) || _audioPlayer.IsPlaying || !HasAudioPreview) return;
             if (_audioPlayer.IsPaused) return;
-            IsAudioPlaying = IsAudioPaused = false;
+            ResetAudioTimeline(completed: true);
             AudioStatus = $"播放完毕 ({_currentAudioExt})";
         }
 
@@ -357,13 +356,14 @@ public sealed partial class MainWindowViewModel
         {
             string ext = _convertedWav is null ? _currentAudioExt : ".wav";
             _audioPlayer.PlayBytes(_convertedWav ?? _currentAudioBytes, ext);
-            IsAudioPaused = false;
-            IsAudioPlaying = _audioPlayer.IsPlaying;
+            ResetAudioTimeline();
+            AudioDurationSeconds = Math.Max(0, _audioPlayer.Duration.TotalSeconds);
+            SyncAudioPlayback();
             AudioStatus = $"正在播放 ({ext})";
         }
         catch (Exception ex)
         {
-            IsAudioPlaying = IsAudioPaused = false;
+            ResetAudioTimeline();
             AudioStatus = $"播放失败（可配置并启用外部 vgmstream-cli 转换）: {ex.Message}";
             AddDiagnostic(DiagnosticMessage.Warn(DiagnosticCode.UnsupportedVariant, AudioStatus, SelectedFileNode?.Name));
         }
@@ -373,7 +373,7 @@ public sealed partial class MainWindowViewModel
     private void StopAudioPreview()
     {
         _audioPlayer.Stop();
-        IsAudioPlaying = IsAudioPaused = false;
+        ResetAudioTimeline();
         if (HasAudioPreview) AudioStatus = $"已停止 ({_currentAudioExt})";
     }
 }

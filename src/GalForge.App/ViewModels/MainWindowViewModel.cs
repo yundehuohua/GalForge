@@ -71,7 +71,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private bool _suppressTreeSelectionLoad;
     private bool _suppressFileSelectionPreview;
     private bool _suppressSearchFilter;
-    private readonly AudioPreviewService _audioPlayer = new();
+    private readonly AudioPreviewService _audioPlayer;
     private readonly Services.VideoExternalPlayerService _videoPlayer = new();
     private ActiveAnimationHandle? _activeAnimationHandle;
     private readonly object _disposeLock = new();
@@ -311,7 +311,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ISpriteCompositor compositor,
         IRuntimeKeyExtractor runtimeKeyExtractor,
         RecentPathsStore? recentStore = null,
-        AppSettingsStore? settingsStore = null)
+        AppSettingsStore? settingsStore = null,
+        AudioPreviewService? audioPlayer = null)
     {
         _recentStore = recentStore ?? new();
         _settingsStore = settingsStore ?? new();
@@ -328,6 +329,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _runtimeKeyExtractor = runtimeKeyExtractor;
         _diagSink = new ForwardingDiagnosticSink(this);
 
+        _audioPlayer = audioPlayer ?? new AudioPreviewService();
+        _audioTimer.Tick += UpdateAudioPosition;
         _audioPlayer.PlaybackEnded += OnAudioPlaybackEnded;
         _audioPlayer.PlaybackFailed += OnAudioPlaybackFailed;
         DetectedEngines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(PrimaryEngineBadgeText));
@@ -749,6 +752,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         Interlocked.Increment(ref _studioRenderSeq);
         Interlocked.Increment(ref _navSeq);
 
+        _audioTimer.Tick -= UpdateAudioPosition;
+        ResetAudioTimeline();
         _audioPlayer.PlaybackEnded -= OnAudioPlaybackEnded;
         _audioPlayer.PlaybackFailed -= OnAudioPlaybackFailed;
 
@@ -785,7 +790,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
         _trackedLayers.Clear();
         _currentAudioBytes = _convertedWav = null;
-        IsAudioPlaying = IsAudioPaused = HasAudioPreview = false;
+        HasAudioPreview = false;
         StopAndDisposeAnimationSession();
         _previewSubFrames = [];
         ReplacePreviewBitmap(null);

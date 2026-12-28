@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using NAudio.Wave;
 using NVorbis;
 
@@ -13,6 +14,10 @@ public sealed class AudioPreviewService : IDisposable
     private readonly Lock _gate = new();
     private readonly Func<IWavePlayer> _createPlayer;
     private IWavePlayer? _output;
+    private IWaveProvider? _source;
+    private TimeSpan _duration;
+    private TimeSpan _offset;
+    private readonly Stopwatch _clock = new();
     private EventHandler<StoppedEventArgs>? _stopped;
     private long _generation;
     private bool _disposed;
@@ -34,14 +39,16 @@ public sealed class AudioPreviewService : IDisposable
 
     public bool IsPaused
     {
-        get { lock (_gate) return _output?.PlaybackState == PlaybackState.Paused; }
+        get { lock (_gate) return _source is not null && (_output is null || _output.PlaybackState == PlaybackState.Paused); }
     }
 
     public void Pause()
     {
         lock (_gate)
         {
-            if (_output?.PlaybackState == PlaybackState.Playing) _output.Pause();
+            if (_output?.PlaybackState != PlaybackState.Playing) return;
+            _output.Pause();
+            _clock.Stop();
         }
     }
 
@@ -49,13 +56,83 @@ public sealed class AudioPreviewService : IDisposable
     {
         lock (_gate)
         {
-            if (_output?.PlaybackState == PlaybackState.Paused) _output.Play();
+            if (_output is null && _source is not null) StartOutput(_source);
+            else if (_output?.PlaybackState == PlaybackState.Paused)
+            {
+                _output.Play();
+                _clock.Start();
+            }
         }
     }
 
     public bool IsPlaying
     {
         get { lock (_gate) return _output?.PlaybackState == PlaybackState.Playing; }
+    }
+
+    public TimeSpan Duration
+    {
+        get { lock (_gate) return _duration; }
+    }
+
+    public TimeSpan Position
+    {
+        get
+        {
+            lock (_gate)
+            {
+                // Readers can be several buffers ahead. Prefer the device's playback cursor.
+                var elapsed = _clock.Elapsed;
+                if (_output is IWavePosition device)
+                {
+                    try
+                    {
+                        int rate = device.OutputWaveFormat.AverageBytesPerSecond;
+                        if (rate > 0) elapsed = TimeSpan.FromSeconds((double)device.GetPosition() / rate);
+                    }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+                    {
+                        // A device may disappear before PlaybackStopped arrives.
+                    }
+                }
+                return TimeSpan.FromTicks(Math.Clamp(_offset.Ticks + elapsed.Ticks, 0, _duration.Ticks));
+            }
+        }
+    }
+
+    public void Seek(TimeSpan target)
+    {
+        lock (_gate)
+        {
+            if (_source is null || _duration <= TimeSpan.Zero) return;
+            bool paused = IsPaused;
+            target = TimeSpan.FromTicks(Math.Clamp(target.Ticks, 0, _duration.Ticks));
+            try
+            {
+                // Flush pre-buffered audio and finish outstanding reads before changing decoder
+                // position. Reuse the open source, including any Media Foundation temp file.
+                ReleaseOutput(stop: true);
+                if (_vorbisReader is { } vorbis)
+                {
+                    long sample = (long)(target.TotalSeconds * vorbis.SampleRate);
+                    vorbis.SamplePosition = Math.Clamp(sample, 0, Math.Max(0, vorbis.TotalSamples - 1));
+                    _offset = vorbis.TimePosition;
+                }
+                else if (_reader is { } reader)
+                {
+                    reader.CurrentTime = target;
+                    _offset = reader.CurrentTime;
+                }
+
+                // Paused seeks leave the decoder ready without briefly starting the device.
+                if (!paused) StartOutput(_source);
+            }
+            catch
+            {
+                ReleasePlayback(stop: true);
+                throw;
+            }
+        }
     }
 
     public void PlayBytes(byte[] audioBytes, string extension)
@@ -66,20 +143,9 @@ public sealed class AudioPreviewService : IDisposable
             ReleasePlayback(stop: true);
             try
             {
-                var source = OpenSource(audioBytes, NormalizeExt(extension));
-                var output = _output = _createPlayer();
-                output.Init(source);
-                long generation = _generation;
-                var context = SynchronizationContext.Current;
-                _stopped = (_, args) =>
-                {
-                    // Stop/Dispose can join the playback thread. Never wait for _gate on that thread.
-                    void Finish(object? _) => FinishPlayback(generation, args);
-                    if (context is not null) context.Post(Finish, null);
-                    else ThreadPool.QueueUserWorkItem(Finish);
-                };
-                output.PlaybackStopped += _stopped;
-                output.Play();
+                _source = OpenSource(audioBytes, NormalizeExt(extension));
+                _duration = GetDuration();
+                StartOutput(_source);
             }
             catch
             {
@@ -87,6 +153,38 @@ public sealed class AudioPreviewService : IDisposable
                 throw;
             }
         }
+    }
+
+    private TimeSpan GetDuration()
+    {
+        try
+        {
+            if (_vorbisReader is not null) return _vorbisReader.TotalTime;
+            if (_reader is { CanSeek: true }) return _reader.TotalTime;
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException or InvalidOperationException or ArithmeticException)
+        {
+            // Keep sequential playback available if the stream has no usable duration.
+        }
+        return TimeSpan.Zero;
+    }
+
+    private void StartOutput(IWaveProvider source)
+    {
+        var output = _output = _createPlayer();
+        output.Init(source);
+        long generation = _generation;
+        var context = SynchronizationContext.Current;
+        _stopped = (_, args) =>
+        {
+            // Stop/Dispose can join the playback thread. Never wait for _gate on that thread.
+            void Finish(object? _) => FinishPlayback(generation, args);
+            if (context is not null) context.Post(Finish, null);
+            else ThreadPool.QueueUserWorkItem(Finish);
+        };
+        output.PlaybackStopped += _stopped;
+        output.Play();
+        _clock.Restart();
     }
 
     private IWaveProvider OpenSource(byte[] audioBytes, string safeExt)
@@ -198,9 +296,10 @@ public sealed class AudioPreviewService : IDisposable
         lock (_gate) ReleasePlayback(stop: true);
     }
 
-    private void ReleasePlayback(bool stop)
+    private void ReleaseOutput(bool stop)
     {
         ++_generation;
+        _clock.Reset();
         if (_output is { } output)
         {
             _output = null;
@@ -212,7 +311,13 @@ public sealed class AudioPreviewService : IDisposable
             }
             output.Dispose();
         }
+    }
 
+    private void ReleasePlayback(bool stop)
+    {
+        ReleaseOutput(stop);
+        _source = null;
+        _offset = _duration = TimeSpan.Zero;
         _reader?.Dispose();
         _reader = null;
         _vorbisReader?.Dispose();

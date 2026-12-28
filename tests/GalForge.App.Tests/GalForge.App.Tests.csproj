@@ -11,5 +11,7 @@
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="..\..\src\GalForge.App\GalForge.App.csproj" />
     <Using Include="Xunit" />
+    <!-- Eight seconds of generated silence, mono Vorbis at 8 kHz. -->
+    <EmbeddedResource Include="Fixtures/Silence.ogg" />
   </ItemGroup>
 </Project>

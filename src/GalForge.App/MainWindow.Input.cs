@@ -428,7 +428,8 @@ public sealed partial class MainWindow
         {
             _spaceHeldForPan = true;
         }
-        if (e.Key == Key.Space && Vm.SelectedTabIndex == 0 && !IsInteractiveSpaceControl(focused))
+        if (e.Key == Key.Space && Vm.SelectedTabIndex == 0 &&
+            (ReferenceEquals(focused, AudioSeekSlider) || !IsInteractiveSpaceControl(focused)))
         {
             if (Vm.InspectorState == InspectorState.Audio && Vm.ToggleAudioPlaybackCommand.CanExecute(null))
             {

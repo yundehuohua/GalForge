@@ -77,6 +77,13 @@ public sealed partial class MainWindow : Window
         StudioLayersList.AddHandler(PointerPressedEvent, OnStudioLayersPointerPressed, RoutingStrategies.Tunnel);
         DiagnosticsList.AddHandler(PointerPressedEvent, OnDiagnosticsPointerPressed, RoutingStrategies.Tunnel);
 
+        AudioSeekSlider.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            if (e.GetCurrentPoint(AudioSeekSlider).Properties.IsLeftButtonPressed) Vm?.BeginAudioScrub();
+        }, RoutingStrategies.Tunnel);
+        AudioSeekSlider.AddHandler(PointerReleasedEvent, (_, _) => Vm?.EndAudioScrub(),
+            RoutingStrategies.Bubble, handledEventsToo: true);
+        AudioSeekSlider.PointerCaptureLost += (_, _) => Vm?.EndAudioScrub();
         PreviewFocusHost.AddHandler(KeyDownEvent, OnPreviewFocusHostKeyDown, RoutingStrategies.Tunnel);
         PreviewSurface.AddHandler(PointerWheelChangedEvent, OnPreviewSurfacePointerWheelChanged, RoutingStrategies.Tunnel);
         PreviewSurface.AddHandler(PointerPressedEvent, OnPreviewSurfacePointerPressed, RoutingStrategies.Tunnel);

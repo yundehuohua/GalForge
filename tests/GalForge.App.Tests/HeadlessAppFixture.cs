@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
+using GalForge.App.Audio;
 using GalForge.App.Services;
 using GalForge.App.ViewModels;
 using GalForge.Application;
@@ -31,12 +32,22 @@ public sealed class HeadlessAppFixture : IDisposable
     public void Dispose() => Session.Dispose();
 
     public Task RunAsync(Action<MainWindow, MainWindowViewModel, ServiceProvider, string> body, double width = 1360, double height = 860) =>
+        RunAsync((window, vm, services, dir) =>
+        {
+            body(window, vm, services, dir);
+            return Task.CompletedTask;
+        }, width, height);
+
+    public Task RunAsync(Func<MainWindow, MainWindowViewModel, ServiceProvider, string, Task> body,
+        double width = 1360, double height = 860, AudioPreviewService? audio = null) =>
         Session.Dispatch(async () =>
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "GalForgeTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             using var services = GalForgeServices.BuildServiceProvider();
-            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services);
+            var vm = audio is null
+                ? ActivatorUtilities.CreateInstance<MainWindowViewModel>(services)
+                : ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, audio);
             vm.ConfigureStoresForTesting(
                 new RecentPathsStore(Path.Combine(tempDir, "recent.json")),
                 new AppSettingsStore(Path.Combine(tempDir, "settings.json")));
@@ -45,7 +56,7 @@ public sealed class HeadlessAppFixture : IDisposable
             try
             {
                 Layout(window);
-                body(window, vm, services, tempDir);
+                await body(window, vm, services, tempDir);
             }
             finally
             {

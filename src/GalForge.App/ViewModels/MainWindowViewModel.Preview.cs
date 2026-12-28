@@ -111,7 +111,7 @@ public sealed partial class MainWindowViewModel
         PreviewTruncated = false;
         _audioPlayer.Stop();
         _convertedWav = null;
-        IsAudioPlaying = IsAudioPaused = false;
+        ResetAudioTimeline();
         _currentAudioBytes = null;
         _currentAudioExt = null;
         HasAudioPreview = false;

@@ -982,18 +982,28 @@
                     <!-- State: Audio -->
                     <ScrollViewer Padding="20"
                                   IsVisible="{Binding InspectorState, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:InspectorState.Audio}}">
-                      <StackPanel Spacing="14" MaxWidth="340" HorizontalAlignment="Center" VerticalAlignment="Center">
+                      <StackPanel Spacing="14" MaxWidth="380" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                         <PathIcon Classes="i32 audio" Data="{StaticResource Icon.Audio}" HorizontalAlignment="Center" />
                         <TextBlock Classes="detail-title" Text="{Binding SelectedFileNode.Name}" HorizontalAlignment="Center" TextWrapping="Wrap" />
                         <TextBlock Classes="secondary" FontSize="12" Text="{Binding AudioStatus}" HorizontalAlignment="Center" TextWrapping="Wrap" />
-                        <WrapPanel HorizontalAlignment="Center">
-                          <Button Classes="primary" Command="{Binding ToggleAudioPlaybackCommand}" Margin="0,0,6,6">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="4,0">
+                          <TextBlock Classes="mono secondary" Text="{Binding AudioPositionLabel}" VerticalAlignment="Center" />
+                          <Slider x:Name="AudioSeekSlider" Grid.Column="1" Minimum="0" Maximum="{Binding AudioDurationSeconds}"
+                                  Value="{Binding AudioPositionSeconds, Mode=TwoWay}" IsEnabled="{Binding CanSeekAudio}"
+                                  SmallChange="1" LargeChange="10" VerticalAlignment="Center"
+                                  AutomationProperties.Name="音频播放进度" ToolTip.Tip="拖动或点击跳转，方向键微调 1 秒" />
+                          <TextBlock Grid.Column="2" Classes="mono secondary" Text="{Binding AudioDurationLabel}" VerticalAlignment="Center" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                          <Button Classes="primary" Command="{Binding ToggleAudioPlaybackCommand}" MinWidth="88" HorizontalContentAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                               <PathIcon Classes="i12" Data="{Binding IsAudioPlaying, Converter={x:Static conv:GfConverters.PlayPauseIcon}}" />
                               <TextBlock Text="{Binding AudioPlayButtonLabel}" />
                             </StackPanel>
                           </Button>
-                          <Button Classes="secondary" Command="{Binding StopAudioPreviewCommand}" Margin="0,0,6,6" Content="停止" />
+                          <Button Classes="secondary" Command="{Binding StopAudioPreviewCommand}" Content="停止" MinWidth="72" HorizontalContentAlignment="Center" />
+                        </StackPanel>
+                        <WrapPanel HorizontalAlignment="Center">
                           <Button Classes="secondary" Click="OnExportDecodedAudioClick" IsEnabled="{Binding CanExportAudio}" Margin="0,0,6,6" Content="保存音频…" />
                           <Button Classes="secondary" Click="OnExportAudioAsWavClick" IsEnabled="{Binding CanExportAudio}" Margin="0,0,6,6" Content="转 WAV…" />
                           <Button Classes="ghost" Command="{Binding ConvertSelectedAudioWithToolCommand}" IsEnabled="{Binding CanConvertSelectedAudio}"
