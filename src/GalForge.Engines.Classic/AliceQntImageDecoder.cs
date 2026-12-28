@@ -88,11 +88,13 @@ public sealed class AliceQntImageDecoder() : ClassicImage("image.alicesoft.qnt",
         int alignedWidth = checked((width + 1) & ~1);
         int alignedHeight = checked((height + 1) & ~1);
         int rgbUnpackedSize = Size(checked((long)alignedWidth * alignedHeight * 3), c.Limits.MaxDecodedImageBytes);
-        int alphaUnpackedSize = alphaPackedSize > 0
-            ? Size(checked((long)alignedWidth * height), c.Limits.MaxDecodedImageBytes)
+        int alignedAlphaRowSize = alphaPackedSize > 0 ? Size(checked((long)alignedWidth * height), c.Limits.MaxDecodedImageBytes) : 0;
+        int maxAlphaUnpackedSize = alphaPackedSize > 0
+            ? Size(checked((long)alignedWidth * alignedHeight), c.Limits.MaxDecodedImageBytes)
             : 0;
+        int exactAlphaSize = alphaPackedSize > 0 ? Size(checked((long)width * height), c.Limits.MaxDecodedImageBytes) : 0;
 
-        Size(checked((long)rgbPackedSize + rgbUnpackedSize + alphaPackedSize + alphaUnpackedSize),
+        Size(checked((long)rgbPackedSize + rgbUnpackedSize + alphaPackedSize + maxAlphaUnpackedSize),
             c.Limits.MaxMemoryCacheBytes);
 
         byte[] rgbPacked = Bytes(s, headerSize, rgbPackedSize, c.Limits.MaxMemoryCacheBytes, c.CancellationToken);
@@ -100,12 +102,25 @@ public sealed class AliceQntImageDecoder() : ClassicImage("image.alicesoft.qnt",
         c.CancellationToken.ThrowIfCancellationRequested();
 
         byte[]? alphaPlane = null;
+        int alphaStride = alignedWidth;
         if (alphaPackedSize > 0)
         {
             byte[] alphaPacked = Bytes(s, checked((long)headerSize + rgbPackedSize), alphaPackedSize,
                 c.Limits.MaxMemoryCacheBytes, c.CancellationToken);
-            alphaPlane = Inflate(alphaPacked, alphaUnpackedSize, c.Limits.MaxDecodedImageBytes);
+            alphaPlane = InflateBounded(alphaPacked, maxAlphaUnpackedSize, c.CancellationToken);
             c.CancellationToken.ThrowIfCancellationRequested();
+            if (alphaPlane.Length == maxAlphaUnpackedSize || alphaPlane.Length == alignedAlphaRowSize)
+            {
+                alphaStride = alignedWidth;
+            }
+            else if (alphaPlane.Length == exactAlphaSize)
+            {
+                alphaStride = width;
+            }
+            else
+            {
+                Require(false, "Invalid QNT alpha plane length.");
+            }
         }
 
         int channels = alphaPlane is not null ? 4 : 3;
@@ -146,19 +161,17 @@ public sealed class AliceQntImageDecoder() : ClassicImage("image.alicesoft.qnt",
 
         if (alphaPlane is not null)
         {
-            src = 0;
             int dst = 3;
             for (int y = 0; y < height; y++)
             {
                 if ((y & 0x7F) == 0 && y > 0)
                     c.CancellationToken.ThrowIfCancellationRequested();
+                int rowSrc = y * alphaStride;
                 for (int x = 0; x < width; x++)
                 {
-                    rgba[dst] = alphaPlane[src++];
+                    rgba[dst] = alphaPlane[rowSrc + x];
                     dst += 4;
                 }
-
-                src += width & 1;
             }
         }
 
@@ -211,5 +224,35 @@ public sealed class AliceQntImageDecoder() : ClassicImage("image.alicesoft.qnt",
             OffsetX = offsetX,
             OffsetY = offsetY
         }]));
+    }
+
+    private static byte[] InflateBounded(byte[] packed, int maxLength, CancellationToken cancellationToken)
+    {
+        Require(packed.Length >= 6, "Invalid zlib length or checksum.");
+        using var input = new MemoryStream(packed, writable: false);
+        using var z = new System.IO.Compression.ZLibStream(
+            input,
+            System.IO.Compression.CompressionMode.Decompress);
+        using var output = new MemoryStream(Math.Min(maxLength, 65536));
+        byte[] chunk = new byte[Math.Min(Math.Max(maxLength, 1), 65536)];
+        int total = 0;
+        while (total < maxLength)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int read = z.Read(chunk, 0, Math.Min(chunk.Length, maxLength - total));
+            if (read <= 0)
+                break;
+            output.Write(chunk, 0, read);
+            total += read;
+        }
+
+        if (total == maxLength)
+            Require(z.ReadByte() == -1, "Invalid zlib length or checksum.");
+
+        byte[] data = output.ToArray();
+        Require(
+            BinaryPrimitives.ReadUInt32BigEndian(packed.AsSpan(^4)) == Adler(data),
+            "Invalid zlib length or checksum.");
+        return data;
     }
 }

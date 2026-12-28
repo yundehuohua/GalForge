@@ -230,7 +230,8 @@ public sealed class AliceSoftOldDatArchiveFormat()
             long length = pointers[k + 1].Offset - start;
             if (length <= 0) continue;
             Size(items.Count + 1L, limits.MaxEntryCount);
-            string entryPath = FormattableString.Invariant($"{pointers[k].Slot:D4}.bin");
+            string extension = AliceVspImageDecoder.DetectLegacyCgExtension(source, start, length) ?? ".bin";
+            string entryPath = FormattableString.Invariant($"{pointers[k].Slot:D4}{extension}");
             metadataBytes = checked(metadataBytes + checked((long)entryPath.Length * 2L));
             Size(metadataBytes, limits.MaxMetadataBytes);
             items.Add(new Item(entryPath, start, length, length));

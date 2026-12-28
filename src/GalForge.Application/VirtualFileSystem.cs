@@ -922,7 +922,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             ".hfa" or ".mpk" or ".pac" or ".nwk" or ".aos" or ".ykc" or ".crm" or ".nsa" or ".sar"
                 or ".ald" or ".noa" or ".nw" or ".love" or ".zip" or ".apk" or ".jar" or ".004" or ".gaf" when nested
                 => ArchiveEntryCapabilities.NestedArchive,
-            ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif" or ".tif" or ".tiff" or ".tlg" or ".g00" or ".g01" or ".hg3" or ".wip" or ".pna" or ".elg" or ".wcg" or ".psd" or ".tga" or ".dds" or ".mgf" or ".s25"
+            ".png" or ".mng" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif" or ".tif" or ".tiff" or ".tlg" or ".g00" or ".g01" or ".hg3" or ".wip" or ".pna" or ".elg" or ".wcg" or ".psd" or ".tga" or ".dds" or ".mgf" or ".s25"
                 or ".ggp" or ".gg" or ".gg0" or ".gg1" or ".gg2" or ".gg3" or ".ggd" or ".drg" or ".dgd"
                 or ".pb3" or ".pgx" or ".qnt" or ".eri" or ".atlas" or ".agf" or ".rpgmvp" or ".png_" or ".ctex"
                 => ArchiveEntryCapabilities.PreviewImage,

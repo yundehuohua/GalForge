@@ -39,54 +39,81 @@ public sealed class TgaImageDecoder()
         bool gray = imageType is 3 or 11;
         bool mapped = imageType is 1 or 9;
 
-        long pos = 18L + idLength;
-        byte[]? palette = null;
-        if (colorMapType == 1)
+        int pixelCount = checked(width * height);
+        bool hasFooter = HasTga2Footer(src);
+        bool stdOk = TryDecodeBody(
+            src,
+            18L + idLength,
+            colorMapType,
+            mapFirst,
+            mapLength,
+            mapDepth,
+            pixelCount,
+            depth,
+            pixelBytes,
+            rle,
+            gray,
+            mapped,
+            c.CancellationToken,
+            out byte[]? raw,
+            out long endPos,
+            out Exception? stdError);
+
+        if (idLength > 0)
         {
-            int entryBytes = (mapDepth + 7) / 8;
-            long mapBytes = checked((long)mapLength * entryBytes);
-            Bounds(pos, mapBytes, src.Length);
-            palette = DecodePalette(src.AsSpan((int)pos, (int)mapBytes), mapFirst, mapLength, mapDepth);
-            pos += mapBytes;
+            if (!stdOk)
+            {
+                if (TryDecodeBody(
+                        src,
+                        18L,
+                        colorMapType,
+                        mapFirst,
+                        mapLength,
+                        mapDepth,
+                        pixelCount,
+                        depth,
+                        pixelBytes,
+                        rle,
+                        gray,
+                        mapped,
+                        c.CancellationToken,
+                        out byte[]? fallbackRaw,
+                        out long fallbackEndPos,
+                        out _) &&
+                    (fallbackEndPos == src.Length || (hasFooter && fallbackEndPos == src.Length - 26)))
+                {
+                    raw = fallbackRaw;
+                    stdOk = true;
+                }
+            }
+            else if (rle && endPos < src.Length && !hasFooter)
+            {
+                if (TryDecodeBody(
+                        src,
+                        18L,
+                        colorMapType,
+                        mapFirst,
+                        mapLength,
+                        mapDepth,
+                        pixelCount,
+                        depth,
+                        pixelBytes,
+                        rle,
+                        gray,
+                        mapped,
+                        c.CancellationToken,
+                        out byte[]? fallbackRaw,
+                        out long fallbackEndPos,
+                        out _) &&
+                    fallbackEndPos == src.Length)
+                {
+                    raw = fallbackRaw;
+                }
+            }
         }
 
-        int pixelCount = checked(width * height);
-        var raw = new byte[checked(pixelCount * 4)];
-        int pixel = 0;
-        while (pixel < pixelCount)
-        {
-            if ((pixel & 0xFFF) == 0) c.CancellationToken.ThrowIfCancellationRequested();
-            if (pos >= src.Length) throw new EndOfStreamException("TGA pixel data is truncated.");
-            int count = 1;
-            bool run = false;
-            if (rle)
-            {
-                int packet = src[pos++];
-                count = (packet & 0x7F) + 1;
-                run = (packet & 0x80) != 0;
-            }
-            Require(pixel + count <= pixelCount, "TGA RLE packet exceeds image size.");
-            if (run)
-            {
-                Require(pos + pixelBytes <= src.Length, "TGA RLE pixel is truncated.");
-                WritePixel(src.AsSpan((int)pos, pixelBytes), raw.AsSpan(pixel * 4), depth, gray, mapped, palette);
-                pos += pixelBytes;
-                for (int i = 1; i < count; i++)
-                    raw.AsSpan(pixel * 4, 4).CopyTo(raw.AsSpan((pixel + i) * 4, 4));
-                pixel += count;
-            }
-            else
-            {
-                long bytes = checked((long)count * pixelBytes);
-                Require(pos + bytes <= src.Length, "TGA raw pixel data is truncated.");
-                for (int i = 0; i < count; i++)
-                {
-                    WritePixel(src.AsSpan((int)pos, pixelBytes), raw.AsSpan((pixel + i) * 4), depth, gray, mapped, palette);
-                    pos += pixelBytes;
-                }
-                pixel += count;
-            }
-        }
+        if (!stdOk || raw is null)
+            throw stdError ?? new InvalidDataException("Invalid TGA image data.");
 
         bool topDown = (descriptor & 0x20) != 0;
         bool rightToLeft = (descriptor & 0x10) != 0;
@@ -101,6 +128,95 @@ public sealed class TgaImageDecoder()
             }
         }
         return ValueTask.FromResult(new DecodedImageSet([new DecodedImage(width, height, rgba)]));
+    }
+
+    private static bool HasTga2Footer(ReadOnlySpan<byte> src) =>
+        src.Length >= 26 && src[^18..].SequenceEqual("TRUEVISION-XFILE.\0"u8);
+
+    private static bool TryDecodeBody(
+        byte[] src,
+        long startPos,
+        int colorMapType,
+        int mapFirst,
+        int mapLength,
+        int mapDepth,
+        int pixelCount,
+        int depth,
+        int pixelBytes,
+        bool rle,
+        bool gray,
+        bool mapped,
+        CancellationToken ct,
+        out byte[]? raw,
+        out long endPos,
+        out Exception? error)
+    {
+        raw = null;
+        endPos = startPos;
+        error = null;
+        try
+        {
+            long pos = startPos;
+            byte[]? palette = null;
+            if (colorMapType == 1)
+            {
+                int entryBytes = (mapDepth + 7) / 8;
+                long mapBytes = checked((long)mapLength * entryBytes);
+                Bounds(pos, mapBytes, src.Length);
+                palette = DecodePalette(src.AsSpan((int)pos, (int)mapBytes), mapFirst, mapLength, mapDepth);
+                pos += mapBytes;
+            }
+
+            byte[] buffer = new byte[checked(pixelCount * 4)];
+            int pixel = 0;
+            while (pixel < pixelCount)
+            {
+                if ((pixel & 0xFFF) == 0) ct.ThrowIfCancellationRequested();
+                if (pos >= src.Length) throw new EndOfStreamException("TGA pixel data is truncated.");
+                int count = 1;
+                bool run = false;
+                if (rle)
+                {
+                    int packet = src[pos++];
+                    count = (packet & 0x7F) + 1;
+                    run = (packet & 0x80) != 0;
+                }
+                Require(pixel + count <= pixelCount, "TGA RLE packet exceeds image size.");
+                if (run)
+                {
+                    Require(pos + pixelBytes <= src.Length, "TGA RLE pixel is truncated.");
+                    WritePixel(src.AsSpan((int)pos, pixelBytes), buffer.AsSpan(pixel * 4), depth, gray, mapped, palette);
+                    pos += pixelBytes;
+                    for (int i = 1; i < count; i++)
+                        buffer.AsSpan(pixel * 4, 4).CopyTo(buffer.AsSpan((pixel + i) * 4, 4));
+                    pixel += count;
+                }
+                else
+                {
+                    long bytes = checked((long)count * pixelBytes);
+                    Require(pos + bytes <= src.Length, "TGA raw pixel data is truncated.");
+                    for (int i = 0; i < count; i++)
+                    {
+                        WritePixel(src.AsSpan((int)pos, pixelBytes), buffer.AsSpan((pixel + i) * 4), depth, gray, mapped, palette);
+                        pos += pixelBytes;
+                    }
+                    pixel += count;
+                }
+            }
+
+            raw = buffer;
+            endPos = pos;
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is EndOfStreamException or InvalidDataException)
+        {
+            error = ex;
+            return false;
+        }
     }
 
     private static void WritePixel(ReadOnlySpan<byte> pixel, Span<byte> dst, int depth, bool gray, bool mapped,

@@ -595,6 +595,58 @@ public class ClassicWave2ArchiveTests
     }
 
     [Fact]
+    public async Task DxLibDxa8AcceptsRootDirectoryWithNonNegativeNameOffset()
+    {
+        byte[] nameTable = [.. U16(0), .. U16(0), .. "a.txt\0"u8];
+        byte[] payload = "dx8root!"u8.ToArray();
+        var fileEnt = new byte[0x48];
+        L(0x48).CopyTo(fileEnt, 0);
+        L(0x20).CopyTo(fileEnt, 8);
+        L(0).CopyTo(fileEnt, 0x28);
+        L(payload.Length).CopyTo(fileEnt, 0x30);
+        L(-1).CopyTo(fileEnt, 0x38);
+        L(-1).CopyTo(fileEnt, 0x40);
+        var dirEnt = new byte[32];
+        L(0).CopyTo(dirEnt, 0);
+        L(-1).CopyTo(dirEnt, 8);
+        L(1).CopyTo(dirEnt, 16);
+        L(0).CopyTo(dirEnt, 24);
+        byte[] rawIdx = [.. fileEnt, .. nameTable, .. dirEnt];
+        int dirTable = fileEnt.Length + nameTable.Length;
+        long indexOff = 0x40 + payload.Length;
+
+        static byte[] Key8(string text)
+        {
+            byte[] kw = Encoding.ASCII.GetBytes(text);
+            var odd = kw.Where((_, i) => (i & 1) == 0).ToArray();
+            var even = kw.Where((_, i) => (i & 1) == 1).ToArray();
+            uint c0 = Crc32(odd), c1 = Crc32(even);
+            return [(byte)c0, (byte)(c0 >> 8), (byte)(c0 >> 16), (byte)(c0 >> 24),
+                    (byte)c1, (byte)(c1 >> 8), (byte)(c1 >> 16)];
+        }
+
+        byte[] idxKey = Key8("TESTKEY");
+        byte[] encIdx = (byte[])rawIdx.Clone();
+        for (int i = 0; i < encIdx.Length; i++) encIdx[i] ^= idxKey[i % idxKey.Length];
+        byte[] entKey = Key8("TESTKEYA.TXT");
+        byte[] encPay = (byte[])payload.Clone();
+        for (int i = 0; i < encPay.Length; i++) encPay[i] ^= entKey[(payload.Length + i) % entKey.Length];
+        var hdr = new byte[0x40];
+        "DX\x08\0"u8.CopyTo(hdr);
+        I(encIdx.Length).CopyTo(hdr, 4);
+        L(0x40).CopyTo(hdr, 8);
+        L(indexOff).CopyTo(hdr, 0x10);
+        L(0).CopyTo(hdr, 0x18);
+        L(dirTable).CopyTo(hdr, 0x20);
+        I(932).CopyTo(hdr, 0x28);
+        U32(2).CopyTo(hdr, 0x2C);
+        hdr[0x30] = 10;
+        byte[] archive = [.. hdr, .. encPay, .. encIdx];
+
+        await Check(new DxLibDxa8ArchiveFormat(), "root-zero-name.dxa", archive, "a.txt", payload, With("dx_key", "TESTKEY"));
+    }
+
+    [Fact]
     public async Task BlackRainbowPakAndDeepBlueAc()
     {
         byte[] raw = "pngdata!"u8.ToArray();
@@ -897,6 +949,7 @@ public class ClassicWave2ArchiveTests
     public void DetectExtMatchesPngMagicBytesNotUtf8Encoded()
     {
         Assert.Equal(".png", Wave2.DetectExt([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
+        Assert.Equal(".mng", Wave2.DetectExt([0x8A, 0x4D, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]));
         Assert.Equal(".bin", Wave2.DetectExt([0xC2, 0x89, 0x50, 0x4E, 0x47]));
     }
 

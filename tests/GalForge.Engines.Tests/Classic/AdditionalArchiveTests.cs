@@ -202,6 +202,43 @@ public class AdditionalArchiveTests
              .. new byte[223], .. I(0x14c4e), .. I(16), .. I(257), .. I(0)], [7]);
     }
 
+    [Fact]
+    public async Task AliceAldAllowsIndexOnlyMasterVolumeAndRejectsZeroedTable()
+    {
+        var format = new AliceAldArchiveFormat();
+
+        // Valid index-only master volume: table_len=256 (1), ptr[1]=footer=512 (2), valid NL footer.
+        byte[] indexOnly = new byte[528];
+        indexOnly[0] = 1;
+        indexOnly[3] = 2;
+        indexOnly[256] = 13; // sample volume map entry
+        "NL\x01\0\x10\0\0\0"u8.CopyTo(indexOnly.AsSpan(indexOnly.Length - 16));
+
+        using (var src = new MemoryBinarySource(indexOnly))
+        {
+            Assert.True(format.Probe("master.ald", src, Default.Limits).IsMatch);
+            var open = await format.OpenAsync("master.ald", src, Default);
+            Assert.True(open.IsSuccess, open.Error?.Message);
+            await using var session = open.Value;
+            var entries = new List<ArchiveEntry>();
+            await foreach (var e in session.EnumerateEntriesAsync(Default))
+                entries.Add(e);
+            Assert.Empty(entries);
+        }
+
+        // Zeroed/corrupt table (ptr[1] == 0 with no entries) must still fail.
+        byte[] zeroed = new byte[528];
+        zeroed[0] = 1;
+        "NL\x01\0\x10\0\0\0"u8.CopyTo(zeroed.AsSpan(zeroed.Length - 16));
+
+        using (var src = new MemoryBinarySource(zeroed))
+        {
+            var open = await format.OpenAsync("corrupt.ald", src, Default);
+            Assert.False(open.IsSuccess);
+            Assert.Equal(DiagnosticCode.MalformedData, open.Error!.Code);
+        }
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

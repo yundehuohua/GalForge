@@ -120,6 +120,8 @@ public static class ClassicEngineRegistration
         addImage(new PurplePb3ImageDecoder());
         addImage(new Glib2PgxImageDecoder());
         addImage(new AliceQntImageDecoder());
+        addImage(new AlicePmsImageDecoder());
+        addImage(new AliceVspImageDecoder());
         addImage(new WcgImageDecoder());
         addImage(new PsdImageDecoder());
         addImage(new TgaImageDecoder());
@@ -139,6 +141,8 @@ public static class ClassicEngineRegistration
         addImage(new RugpRipImageDecoder());
         addImage(new RugpAgesImageDecoder());
         addImage(new PropellerMgrImageDecoder());
+        addImage(new IvorySgImageDecoder());
+        addImage(new MngImageDecoder());
         addImage(new StandardMagicImageDecoder());
 
         addSpriteMetadata(new KrkrFgimageMetadataReader());

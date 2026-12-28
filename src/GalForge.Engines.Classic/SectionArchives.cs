@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class AliceAldArchiveFormat() : ClassicArchive("archive.alicesoft.ald", "AliceSoft ALD", "AliceSoft / System 3.x", ".ald")
 {
+    protected override bool AllowEmptyArchive => true;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Extension(name) && s.Length >= 528 && limits.MaxProbeBytes >= 8 && (s.Length - 16) % 256 == 0 &&
         Magic(s, "NL\x01\0\x10\0\0\0"u8, s.Length - 16);
@@ -16,10 +18,16 @@ public sealed class AliceAldArchiveFormat() : ClassicArchive("archive.alicesoft.
         Require(length >= 256 && length <= footer);
         var table = Bytes(s, 0, length, c.Limits.MaxIndexBytes);
         long used = length;
+        int yielded = 0;
+        bool sawEofSentinel = false;
         for (int p = 3; p + 2 < table.Length; p += 3)
         {
             long pos = Page(table, p);
-            if (pos == 0 || pos == footer) yield break;
+            if (pos == 0 || pos == footer)
+            {
+                if (pos == footer) sawEofSentinel = true;
+                break;
+            }
             long next = p + 5 < table.Length ? Page(table, p + 3) : 0;
             if (next == 0) next = footer;
             Require(pos >= length && pos < next && next <= footer);
@@ -28,8 +36,10 @@ public sealed class AliceAldArchiveFormat() : ClassicArchive("archive.alicesoft.
             Size(used += header, c.Limits.MaxIndexBytes);
             long len = s.ReadUInt32LE(pos + 4);
             Bounds(pos + header, len, next);
+            yielded++;
             yield return new(NameLenient(Bytes(s, pos + 16, header - 16, 32768)), pos + header, len);
         }
+        Require(yielded > 0 || sawEofSentinel, "Empty archive.");
     }
 }
 

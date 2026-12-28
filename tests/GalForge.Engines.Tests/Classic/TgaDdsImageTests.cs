@@ -33,6 +33,59 @@ public class TgaDdsImageTests
     }
 
     [Fact]
+    public async Task TgaHandlesGenuineAndOmittedImageIdFields()
+    {
+        var decoder = new TgaImageDecoder();
+
+        // 1. Standard TGA with genuine 4-byte Image ID ("TEST") at offsets 18..21.
+        byte[] genuine = [
+            4, 0, 10, 0,0,0,0,0, 0,0, 0,0, 2,0, 1,0, 32, 0x28,
+            (byte)'T', (byte)'E', (byte)'S', (byte)'T',
+            0x81, 10, 20, 30, 40
+        ];
+        await Check(decoder, "genuine.tga", genuine, [30,20,10,40, 30,20,10,40]);
+
+        // 2. Non-standard RLE TGA declaring idLength=1 with pixel data starting immediately at offset 18 (fails at 19).
+        byte[] omittedRle = [
+            1, 0, 10, 0,0,0,0,0, 0,0, 0,0, 2,0, 2,0, 32, 0x28,
+            0x83, 10, 20, 30, 40
+        ];
+        await Check(decoder, "omitted_rle.tga", omittedRle, [
+            30,20,10,40, 30,20,10,40,
+            30,20,10,40, 30,20,10,40
+        ]);
+
+        // 3. Non-standard RLE TGA (idLength=1) where offset 19 accidentally terminates early leaving trailing bytes,
+        //    while offset 18 decodes cleanly to exact EOF with no TGA v2.0 footer.
+        byte[] misalignedEarly = [
+            1, 0, 10, 0,0,0,0,0, 0,0, 0,0, 4,0, 1,0, 32, 0x28,
+            0x00, 0x83, 0x10, 0x20, 0xFF,
+            0x02, 1,2,3,4, 5,6,7,8, 9,10,11,12
+        ];
+        await Check(decoder, "misaligned_early.tga", misalignedEarly, [
+            0x20, 0x10, 0x83, 0xFF,
+            3, 2, 1, 4,
+            7, 6, 5, 8,
+            11, 10, 9, 12
+        ]);
+
+        // 4. Non-standard uncompressed TGA declaring idLength=1 with exact payload length from offset 18.
+        byte[] omittedRaw = [
+            1, 0, 2, 0,0,0,0,0, 0,0, 0,0, 2,0, 1,0, 24, 0x20,
+            0,0,255, 0,255,0
+        ];
+        await Check(decoder, "omitted_raw.tga", omittedRaw, [255,0,0,255, 0,255,0,255]);
+
+        // 5. Genuinely corrupt/truncated RLE TGA with idLength=1 still fails.
+        byte[] corrupt = [
+            1, 0, 10, 0,0,0,0,0, 0,0, 0,0, 2,0, 2,0, 32, 0x28,
+            0x85, 10, 20, 30
+        ];
+        using var badSrc = new MemoryBinarySource(corrupt);
+        Assert.False((await decoder.DecodeAsync("corrupt.tga", badSrc, OperationContext.Default)).IsSuccess);
+    }
+
+    [Fact]
     public async Task DdsDecodesDxt1Dxt5AndUncompressed()
     {
         // DXT1 block: color0 = red (0xF800), color1 = blue (0x001F), all indices 0.

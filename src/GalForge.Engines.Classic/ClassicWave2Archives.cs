@@ -34,9 +34,11 @@ internal static class Wave2
     internal static bool IsCleanName(string s) => s.Length > 0 && !s.Any(char.IsControl);
 
     private static readonly byte[] PngMagic = [0x89, 0x50, 0x4E, 0x47];
+    private static readonly byte[] MngMagic = [0x8A, 0x4D, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
     internal static string DetectExt(ReadOnlySpan<byte> head)
     {
+        if (head.Length >= 8 && head[..8].SequenceEqual(MngMagic)) return ".mng";
         if (head.Length >= 4)
         {
             if (head[..4].SequenceEqual("OggS"u8)) return ".ogg";
@@ -1751,8 +1753,15 @@ public sealed class DxLibDxa8ArchiveFormat()
             long parentOff = Wave2.I64(decoded, (int)dirTable + 8);
             long fileCount = Wave2.I64(decoded, (int)dirTable + 16);
             long filesOff = Wave2.I64(decoded, (int)dirTable + 24);
-            return dirNameOff == -1 && parentOff == -1 && fileCount >= 0 && filesOff >= 0 &&
-                   fileTable + filesOff <= decoded.Length - fileCount * 0x48L;
+            if (parentOff != -1 || dirNameOff < -1 || fileCount < 0 || filesOff < 0 ||
+                fileTable < 0 || fileTable > decoded.Length)
+            {
+                return false;
+            }
+            long tableStart = fileTable + filesOff;
+            if (tableStart < fileTable || tableStart > decoded.Length)
+                return false;
+            return fileCount <= (decoded.Length - tableStart) / 0x48L;
         }
         catch (Exception ex) when (BadInput(ex) || ex is FormatFailure)
         {

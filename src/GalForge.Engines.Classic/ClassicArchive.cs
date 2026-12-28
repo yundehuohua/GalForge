@@ -11,6 +11,8 @@ public abstract class ClassicArchive(string id, string display, string family, p
         string? UnavailableReason = null, Func<OperationContext, IBinarySource>? OpenSource = null,
         bool SkipOpenIntegrityCheck = false);
 
+    protected virtual bool AllowEmptyArchive => false;
+
     protected abstract IEnumerable<Item> Index(string name, IBinarySource source, OperationContext context);
 
     public virtual ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
@@ -57,7 +59,7 @@ public abstract class ClassicArchive(string id, string display, string family, p
                 }
                 items.Add(item);
             }
-            Require(items.Count != 0, "Empty archive.");
+            Require(AllowEmptyArchive || items.Count != 0, "Empty archive.");
             return ValueTask.FromResult(Result<IArchiveSession>.Ok(new Session(this, virtualName, source, items)));
         }
         catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)

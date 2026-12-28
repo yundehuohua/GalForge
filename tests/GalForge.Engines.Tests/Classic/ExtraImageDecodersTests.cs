@@ -266,7 +266,16 @@ public sealed class ExtraImageDecodersTests
         return [.. header, .. gmsBytes, .. payloadData];
     }
 
-    private static byte[] BuildQnt(int version, int headerSize, int offsetX, int offsetY, int width, int height, byte[] bgrOrBgra, bool hasAlpha)
+    private static byte[] BuildQnt(
+        int version,
+        int headerSize,
+        int offsetX,
+        int offsetY,
+        int width,
+        int height,
+        byte[] bgrOrBgra,
+        bool hasAlpha,
+        int alphaLayout = 0)
     {
         int channels = hasAlpha ? 4 : 3;
         int stride = width * channels;
@@ -323,16 +332,27 @@ public sealed class ExtraImageDecodersTests
         byte[] alphaPacked = [];
         if (hasAlpha)
         {
-            byte[] alphaPlane = new byte[alignedW * height];
-            int ap = 0;
-            for (int y = 0; y < height; y++)
+            byte[] alphaPlane = alphaLayout switch
             {
-                for (int x = 0; x < width; x++)
+                0 => new byte[alignedW * height],
+                1 => new byte[alignedW * alignedH],
+                2 => new byte[width * height],
+                _ => new byte[width * height - 1]
+            };
+            int strideAlpha = alphaLayout == 2 ? width : alignedW;
+            if (alphaLayout == 3)
+            {
+                for (int i = 0; i < alphaPlane.Length; i++)
+                    alphaPlane[i] = 0x11;
+            }
+            else
+            {
+                for (int y = 0; y < height; y++)
                 {
-                    alphaPlane[ap++] = filtered[y * stride + x * 4 + 3];
+                    int rowDst = y * strideAlpha;
+                    for (int x = 0; x < width; x++)
+                        alphaPlane[rowDst + x] = filtered[y * stride + x * 4 + 3];
                 }
-
-                ap += width & 1;
             }
 
             alphaPacked = Z(alphaPlane);
@@ -669,6 +689,54 @@ public sealed class ExtraImageDecodersTests
 
         using var trunc = new MemoryBinarySource(qntV2.AsMemory(0, qntV2.Length - 1));
         Assert.False((await decoder.DecodeAsync("trunc.qnt", trunc, Default)).IsSuccess);
+    }
+
+    [Theory]
+    [InlineData(0)] // alignedWidth * height
+    [InlineData(1)] // alignedWidth * alignedHeight
+    [InlineData(2)] // width * height (unpadded)
+    public async Task AliceQntDecodesOddDimensionsAcrossAlphaLayouts(int alphaLayout)
+    {
+        var decoder = new AliceQntImageDecoder();
+        byte[] bgra =
+        [
+            30, 20, 10, 255, 35, 25, 15, 220, 40, 30, 20, 180,
+            50, 40, 30, 160, 55, 45, 35, 140, 60, 50, 40, 120,
+            70, 60, 50, 100, 75, 65, 55, 80,  80, 70, 60, 60
+        ];
+        byte[] qnt = BuildQnt(version: 2, headerSize: 0x44, offsetX: 0, offsetY: 0, width: 3, height: 3, bgra, hasAlpha: true, alphaLayout: alphaLayout);
+        using var src = new MemoryBinarySource(qnt);
+        var ok = await decoder.DecodeAsync("odd.qnt", src, Default);
+        Assert.True(ok.IsSuccess, ok.Error?.Message);
+        using var img = ok.Value;
+        Assert.Equal(
+            [
+                10, 20, 30, 255, 15, 25, 35, 220, 20, 30, 40, 180,
+                30, 40, 50, 160, 35, 45, 55, 140, 40, 50, 60, 120,
+                50, 60, 70, 100, 55, 65, 75, 80,  60, 70, 80, 60
+            ],
+            img.Images[0].Pixels);
+    }
+
+    [Fact]
+    public async Task AliceQntRejectsInvalidAlphaLengthAndCorruptAlphaAdler()
+    {
+        var decoder = new AliceQntImageDecoder();
+        byte[] bgra =
+        [
+            30, 20, 10, 255, 35, 25, 15, 220, 40, 30, 20, 180,
+            50, 40, 30, 160, 55, 45, 35, 140, 60, 50, 40, 120,
+            70, 60, 50, 100, 75, 65, 55, 80,  80, 70, 60, 60
+        ];
+
+        byte[] badAlphaLen = BuildQnt(version: 2, headerSize: 0x44, offsetX: 0, offsetY: 0, width: 3, height: 3, bgra, hasAlpha: true, alphaLayout: 3);
+        using (var src = new MemoryBinarySource(badAlphaLen))
+            Assert.False((await decoder.DecodeAsync("bad_alpha_len.qnt", src, Default)).IsSuccess);
+
+        byte[] validOdd = BuildQnt(version: 2, headerSize: 0x44, offsetX: 0, offsetY: 0, width: 3, height: 3, bgra, hasAlpha: true, alphaLayout: 1);
+        validOdd[^1] ^= 1;
+        using (var src = new MemoryBinarySource(validOdd))
+            Assert.False((await decoder.DecodeAsync("bad_alpha_adler.qnt", src, Default)).IsSuccess);
     }
 
     [Fact]
