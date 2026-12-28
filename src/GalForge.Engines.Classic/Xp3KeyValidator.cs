@@ -21,9 +21,20 @@ public sealed record Xp3ValidationPlan(
 public static class Xp3SchemeValidator
 {
     private const uint AdlerModulus = 65521;
+    private const int AdlerChunkSize = 5552;
+    private const int StreamChunkSize = 1024 * 1024;
+    private const int PrefixProbeLength = 1024;
     private static readonly byte[] PngMagic = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static readonly byte[] JpegMagic = [0xFF, 0xD8, 0xFF];
     private static readonly byte[] Xp3Magic = [88, 80, 51, 13, 10, 32, 10, 26, 139, 103, 1];
+    private static readonly byte[] AsfHeaderMagic =
+    [
+        0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11,
+        0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C
+    ];
+    private static readonly byte[] EbmlMagic = [0x1A, 0x45, 0xDF, 0xA3];
+    private static readonly byte[] MpegPsMagic = [0x00, 0x00, 0x01, 0xBA];
+    private static readonly byte[] MpegSeqMagic = [0x00, 0x00, 0x01, 0xB3];
 
     public static async ValueTask<Result<Xp3ValidationPlan>> LoadPlanAsync(
         string archiveName,
@@ -114,11 +125,26 @@ public static class Xp3SchemeValidator
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (plan.Hxv4 is not null || plan.Files.Count == 0) return [];
-        if (plan.Files.All(file => file.Data.Length > 0 && Adler32(file.Data) == file.Checksum))
+
+        uint?[] rawChecksums = new uint?[plan.Files.Count];
+        bool allRawMatch = true;
+        for (int i = 0; i < plan.Files.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Xp3ValidationFile file = plan.Files[i];
+            if (file.Data.Length == 0 || GetRawChecksum(file, i, rawChecksums) != file.Checksum)
+            {
+                allRawMatch = false;
+                break;
+            }
+        }
+        if (allRawMatch)
             return ["""{"profile":"nocrypt"}"""];
 
         var found = new List<string>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var deferred = new List<(IXp3Transform Transform, string Label, string Json)>();
+        byte[]? scratch = null;
 
         void TryAdd(string json)
         {
@@ -126,36 +152,64 @@ public static class Xp3SchemeValidator
                 found.Add(json);
         }
 
-        foreach (Xp3KnownCxScheme scheme in Xp3KnownCxSchemes.Detectable)
+        void EvaluateCandidate(IXp3Transform transform, string label, string json)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IXp3Transform transform = Xp3CryptoScheme.CreateKnownCxDec(scheme);
-            if (ValidateTransform(plan, transform, $"Cxdec({scheme.Name})", cancellationToken).IsStronglyVerified)
+            if (transform is IXp3HashAfterCrypt { HashAfterCrypt: true } &&
+                !MatchesAllRawChecksums(plan, transform, rawChecksums, cancellationToken))
             {
-                TryAdd(Xp3CryptoScheme.SerializeKnownCxDec(scheme));
-                if (found.Count >= 4) return found;
+                return;
             }
+            if (!PassesPrefixProbe(plan, transform, cancellationToken))
+            {
+                deferred.Add((transform, label, json));
+                return;
+            }
+            if (ValidateTransform(plan, transform, label, ref scratch, rawChecksums, cancellationToken)
+                .IsStronglyVerified)
+            {
+                TryAdd(json);
+            }
+        }
+
+        foreach (Xp3KnownCxScheme scheme in Xp3KnownCxSchemes.Detectable)
+        {
+            EvaluateCandidate(
+                Xp3CryptoScheme.CreateKnownCxDec(scheme),
+                $"Cxdec({scheme.Name})",
+                Xp3CryptoScheme.SerializeKnownCxDec(scheme));
+            if (found.Count >= 4) return found;
         }
 
         foreach (string profile in Xp3CryptoScheme.KeylessProfiles)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            IXp3Transform transform = Xp3CryptoScheme.CreateKeyless(profile);
-            if (ValidateTransform(plan, transform, profile, cancellationToken).IsStronglyVerified)
-            {
-                TryAdd($$"""{"profile":"{{profile}}"}""");
-                if (found.Count >= 4) return found;
-            }
+            EvaluateCandidate(
+                Xp3CryptoScheme.CreateKeyless(profile),
+                profile,
+                $$"""{"profile":"{{profile}}"}""");
+            if (found.Count >= 4) return found;
         }
 
         foreach (Xp3ExtraScheme scheme in Xp3ExtraSchemes.Detectable)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            IXp3Transform transform = Xp3CryptoScheme.CreateExtra(scheme);
-            if (ValidateTransform(plan, transform, scheme.Name, cancellationToken).IsStronglyVerified)
+            EvaluateCandidate(
+                Xp3CryptoScheme.CreateExtra(scheme),
+                scheme.Name,
+                Xp3CryptoScheme.SerializeExtra(scheme));
+            if (found.Count >= 4) return found;
+        }
+
+        if (found.Count == 0)
+        {
+            foreach (var (transform, label, json) in deferred)
             {
-                TryAdd(Xp3CryptoScheme.SerializeExtra(scheme));
-                if (found.Count >= 4) return found;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (ValidateTransform(plan, transform, label, ref scratch, rawChecksums, cancellationToken)
+                    .IsStronglyVerified)
+                {
+                    TryAdd(json);
+                    if (found.Count >= 4) return found;
+                }
             }
         }
 
@@ -168,12 +222,13 @@ public static class Xp3SchemeValidator
         CancellationToken cancellationToken = default)
     {
         foundKey = 0;
+        byte[]? scratch = null;
         for (int key = 0; key <= 255; key++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             IXp3Transform transform = Xp3CryptoScheme.CreateStripe((byte)key);
             if (!PassesPrefixProbe(plan, transform, cancellationToken)) continue;
-            var validation = ValidateTransform(plan, transform, "stripe", cancellationToken);
+            var validation = ValidateTransform(plan, transform, "stripe", ref scratch, null, cancellationToken);
             if (validation.IsStronglyVerified)
             {
                 foundKey = (byte)key;
@@ -194,22 +249,26 @@ public static class Xp3SchemeValidator
     {
         foundKey = 0;
         var candidates = new SortedSet<byte>();
+        byte[]? scratch = null;
+        Span<byte> prefixBuffer = stackalloc byte[512];
         foreach (Xp3ValidationFile file in plan.Files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int prefixLength = Math.Min(file.Data.Length, 512);
+            if (file.Data.Length == 0) continue;
+            int prefixLength = Math.Min(file.Data.Length, prefixBuffer.Length);
+            Span<byte> prefix = prefixBuffer[..prefixLength];
             for (int key = 0; key <= 255; key++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                byte[] prefix = file.Data.AsSpan(0, prefixLength).ToArray();
-                for (int i = 0; i < prefix.Length; i++) prefix[i] ^= (byte)key;
+                byte xorKey = (byte)key;
+                for (int i = 0; i < prefixLength; i++)
+                    prefix[i] = (byte)(file.Data[i] ^ xorKey);
                 if (!LooksDecoded(file.Name, prefix)) continue;
 
-                byte[] plain = (byte[])file.Data.Clone();
-                for (int i = 0; i < plain.Length; i++) plain[i] ^= (byte)key;
-                if (Adler32(plain) == file.Checksum)
+                var singleByte = new ByteXorTransform([xorKey]);
+                if (MatchesStreamingAdler32(singleByte, file, ref scratch, cancellationToken))
                 {
-                    candidates.Add((byte)key);
+                    candidates.Add(xorKey);
                 }
             }
         }
@@ -218,7 +277,13 @@ public static class Xp3SchemeValidator
             cancellationToken.ThrowIfCancellationRequested();
             var transform = new ByteXorTransform([key]);
             if (!PassesPrefixProbe(plan, transform, cancellationToken)) continue;
-            RuntimeKeyValidation validation = ValidateTransform(plan, transform, $"XP3 单字节 XOR（{key:X2}）", cancellationToken);
+            RuntimeKeyValidation validation = ValidateTransform(
+                plan,
+                transform,
+                $"XP3 单字节 XOR（{key:X2}）",
+                ref scratch,
+                null,
+                cancellationToken);
             if (!validation.IsStronglyVerified) continue;
             foundKey = key;
             return new RuntimeKeyValidation(
@@ -230,12 +295,28 @@ public static class Xp3SchemeValidator
         return RuntimeKeyValidation.Invalid;
     }
 
-    private sealed class ByteXorTransform(byte[] key) : IXp3Transform
+    private sealed class ByteXorTransform(byte[] key) : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= key[i % key.Length];
+            if (key.Length == 0) return;
+            if (key.Length == 1)
+            {
+                byte single = key[0];
+                for (int i = 0; i < data.Length; i++)
+                    data[i] ^= single;
+                return;
+            }
+            int keyIndex = (int)(offset % key.Length);
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] ^= key[keyIndex];
+                keyIndex++;
+                if (keyIndex == key.Length) keyIndex = 0;
+            }
         }
     }
 
@@ -245,25 +326,66 @@ public static class Xp3SchemeValidator
         string label,
         CancellationToken cancellationToken)
     {
+        byte[]? scratch = null;
+        return ValidateTransform(plan, transform, label, ref scratch, null, cancellationToken);
+    }
+
+    private static RuntimeKeyValidation ValidateTransform(
+        Xp3ValidationPlan plan,
+        IXp3Transform transform,
+        string label,
+        ref byte[]? scratch,
+        uint?[]? rawChecksums,
+        CancellationToken cancellationToken)
+    {
         bool isNoCrypt = transform is Xp3CryptoScheme.NoCryptTransform;
         bool hashAfterCrypt = transform is IXp3HashAfterCrypt { HashAfterCrypt: true };
+        bool canStream = !hashAfterCrypt &&
+                         transform is IXp3StreamingTransform &&
+                         transform is not IXp3FileAwareTransform &&
+                         transform is not IXp3EntryTransform;
         int verified = 0;
         int evaluated = 0;
-        foreach (Xp3ValidationFile file in plan.Files)
+        for (int fileIndex = 0; fileIndex < plan.Files.Count; fileIndex++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            Xp3ValidationFile file = plan.Files[fileIndex];
             if (file.Data.Length == 0) continue;
             if (!isNoCrypt && transform is IXp3NamedTransform named && named.IsPlaintextEntry(file.Name))
                 continue;
             if (!isNoCrypt && !hashAfterCrypt &&
                 string.Equals(file.Name, "startup.tjs", StringComparison.OrdinalIgnoreCase) &&
-                Adler32(file.Data) == file.Checksum)
+                GetRawChecksum(file, fileIndex, rawChecksums) == file.Checksum)
                 continue;
 
             evaluated++;
-            byte[] data = (byte[])file.Data.Clone();
-            if (hashAfterCrypt && Adler32(data) != file.Checksum)
+            if (hashAfterCrypt && GetRawChecksum(file, fileIndex, rawChecksums) != file.Checksum)
                 return RuntimeKeyValidation.Invalid;
+
+            if (canStream)
+            {
+                bool matched;
+                try
+                {
+                    matched = MatchesStreamingAdler32(
+                        (IXp3StreamingTransform)transform,
+                        file,
+                        ref scratch,
+                        cancellationToken);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or IndexOutOfRangeException)
+                {
+                    return RuntimeKeyValidation.Invalid;
+                }
+                if (!matched)
+                    return RuntimeKeyValidation.Invalid;
+                verified++;
+                continue;
+            }
+
+            byte[] buffer = EnsureBuffer(ref scratch, file.Data.Length);
+            Span<byte> data = buffer.AsSpan(0, file.Data.Length);
+            file.Data.AsSpan().CopyTo(data);
 
             try
             {
@@ -297,6 +419,67 @@ public static class Xp3SchemeValidator
                 ? $"{label} 密文 Adler-32 与解码头部均匹配（{verified}/{evaluated} 个受保护条目）"
                 : $"{label} 解密后 Adler-32 校验通过（{verified}/{evaluated} 个受保护条目）",
             strong ? 0.99 : 0.85);
+    }
+
+    private static bool MatchesStreamingAdler32(
+        IXp3StreamingTransform streaming,
+        Xp3ValidationFile file,
+        ref byte[]? scratch,
+        CancellationToken cancellationToken)
+    {
+        int chunkCapacity = Math.Min(file.Data.Length, StreamChunkSize);
+        byte[] chunkBuffer = EnsureBuffer(ref scratch, chunkCapacity);
+        uint first = 1, second = 0;
+        long totalLength = file.Data.Length;
+        for (int offset = 0; offset < file.Data.Length; offset += StreamChunkSize)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int count = Math.Min(StreamChunkSize, file.Data.Length - offset);
+            Span<byte> span = chunkBuffer.AsSpan(0, count);
+            file.Data.AsSpan(offset, count).CopyTo(span);
+            streaming.ApplyRange(span, offset, totalLength, file.Checksum);
+            UpdateAdler32(span, ref first, ref second);
+        }
+        return ((second << 16) | first) == file.Checksum;
+    }
+
+    private static bool MatchesAllRawChecksums(
+        Xp3ValidationPlan plan,
+        IXp3Transform transform,
+        uint?[] rawChecksums,
+        CancellationToken cancellationToken)
+    {
+        bool isNoCrypt = transform is Xp3CryptoScheme.NoCryptTransform;
+        int evaluated = 0;
+        for (int i = 0; i < plan.Files.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Xp3ValidationFile file = plan.Files[i];
+            if (file.Data.Length == 0) continue;
+            if (!isNoCrypt && transform is IXp3NamedTransform named && named.IsPlaintextEntry(file.Name))
+                continue;
+            evaluated++;
+            if (GetRawChecksum(file, i, rawChecksums) != file.Checksum)
+                return false;
+        }
+        return evaluated > 0;
+    }
+
+    private static uint GetRawChecksum(Xp3ValidationFile file, int index, uint?[]? rawChecksums)
+    {
+        if (rawChecksums is null)
+            return Adler32(file.Data);
+        ref uint? cached = ref rawChecksums[index];
+        if (!cached.HasValue)
+            cached = Adler32(file.Data);
+        return cached.Value;
+    }
+
+    private static byte[] EnsureBuffer(ref byte[]? buffer, int length)
+    {
+        if (buffer is null || buffer.Length < length)
+            buffer = new byte[length];
+        return buffer;
     }
 
     private static RuntimeKeyValidation ValidateEntryTransform(
@@ -345,14 +528,34 @@ public static class Xp3SchemeValidator
         IXp3Transform transform,
         CancellationToken cancellationToken)
     {
+        bool isNoCrypt = transform is Xp3CryptoScheme.NoCryptTransform;
+        Span<byte> prefixBuffer = stackalloc byte[PrefixProbeLength];
         foreach (Xp3ValidationFile file in plan.Files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            int length = Math.Min(file.Data.Length, 1024);
-            byte[] prefix = file.Data.AsSpan(0, length).ToArray();
+            if (file.Data.Length == 0) continue;
+            if (!isNoCrypt && transform is IXp3NamedTransform named && named.IsPlaintextEntry(file.Name))
+                continue;
+
+            int length = Math.Min(file.Data.Length, prefixBuffer.Length);
+            Span<byte> prefix = prefixBuffer[..length];
+            file.Data.AsSpan(0, length).CopyTo(prefix);
             try
             {
-                transform.Apply(prefix, file.Checksum);
+                if (transform is IXp3StreamingTransform streaming &&
+                    transform is not IXp3FileAwareTransform &&
+                    transform is not IXp3EntryTransform)
+                {
+                    streaming.ApplyRange(prefix, 0, file.Data.Length, file.Checksum);
+                }
+                else if (transform is IXp3FileAwareTransform fileAware)
+                {
+                    fileAware.ApplyFile(prefix, file.Checksum, file.Name);
+                }
+                else
+                {
+                    transform.Apply(prefix, file.Checksum);
+                }
             }
             catch (Exception ex) when (ex is InvalidDataException or IndexOutOfRangeException)
             {
@@ -369,8 +572,14 @@ public static class Xp3SchemeValidator
         string extension = Path.GetExtension(name).ToLowerInvariant();
         if (data.StartsWith(PngMagic)) return true;
         if (data.StartsWith("OggS"u8)) return true;
-        if (data.StartsWith("RIFF"u8) && data.Length >= 12 && data.Slice(8, 4).SequenceEqual("WAVE"u8))
-            return true;
+        if (data.StartsWith("RIFF"u8) && data.Length >= 12)
+        {
+            ReadOnlySpan<byte> formType = data.Slice(8, 4);
+            if (formType.SequenceEqual("WAVE"u8) ||
+                formType.SequenceEqual("AVI "u8) ||
+                formType.SequenceEqual("WEBP"u8))
+                return true;
+        }
         if (data.StartsWith(JpegMagic)) return true;
         if (data.StartsWith("BM"u8) && data.Length >= 14) return true;
         if (data.StartsWith("8BPS"u8)) return true;
@@ -378,6 +587,25 @@ public static class Xp3SchemeValidator
             return true;
         if (data.StartsWith("PK\x03\x04"u8)) return true;
         if (data.StartsWith(Xp3Magic)) return true;
+        if (data.StartsWith(AsfHeaderMagic)) return true;
+        if (IsIsoBmffHeader(data)) return true;
+        if (data.StartsWith(EbmlMagic)) return true;
+        if (data.StartsWith(MpegPsMagic) || data.StartsWith(MpegSeqMagic)) return true;
+        if (data.StartsWith("FLV\x01"u8)) return true;
+        if (data.Length >= 4 &&
+            ((data.StartsWith("BIK"u8) && data[3] is >= (byte)'a' and <= (byte)'z') ||
+             data.StartsWith("KB2"u8)))
+            return true;
+        if (data.Length >= 32 && data.StartsWith("CRID"u8)) return true;
+        if (data.StartsWith("Entis\x1A\x00\x00"u8)) return true;
+        if (data.StartsWith(".RMF"u8)) return true;
+        if (data.StartsWith("fLaC"u8)) return true;
+        if (data.StartsWith("GIF87a"u8) || data.StartsWith("GIF89a"u8)) return true;
+        if (data.StartsWith("PSB\0"u8)) return true;
+        if (data.StartsWith("TJS2100\0"u8)) return true;
+        if (data.Length >= 8 &&
+            (data.StartsWith("FWS"u8) || data.StartsWith("CWS"u8) || data.StartsWith("ZWS"u8)))
+            return true;
 
         int sample = Math.Min(data.Length, 512);
         if (sample >= 32)
@@ -414,14 +642,53 @@ public static class Xp3SchemeValidator
         return false;
     }
 
+    private static bool IsIsoBmffHeader(ReadOnlySpan<byte> data)
+    {
+        if (data.Length < 12 || !data.Slice(4, 4).SequenceEqual("ftyp"u8))
+            return false;
+        uint boxSize = BinaryPrimitives.ReadUInt32BigEndian(data);
+        if (boxSize != 0 && boxSize is < 16 or > 4096)
+            return false;
+        return IsAsciiBrand(data.Slice(8, 4));
+    }
+
+    private static bool IsAsciiBrand(ReadOnlySpan<byte> brand)
+    {
+        if (brand.Length != 4 || brand[0] == (byte)' ')
+            return false;
+        foreach (byte b in brand)
+        {
+            bool valid = b is >= (byte)'0' and <= (byte)'9'
+                or >= (byte)'A' and <= (byte)'Z'
+                or >= (byte)'a' and <= (byte)'z'
+                or (byte)' ' or (byte)'-' or (byte)'_' or (byte)'.';
+            if (!valid) return false;
+        }
+        return true;
+    }
+
+    private static void UpdateAdler32(ReadOnlySpan<byte> data, ref uint first, ref uint second)
+    {
+        int index = 0;
+        while (index < data.Length)
+        {
+            int count = Math.Min(AdlerChunkSize, data.Length - index);
+            ReadOnlySpan<byte> block = data.Slice(index, count);
+            for (int i = 0; i < block.Length; i++)
+            {
+                first += block[i];
+                second += first;
+            }
+            first %= AdlerModulus;
+            second %= AdlerModulus;
+            index += count;
+        }
+    }
+
     internal static uint Adler32(ReadOnlySpan<byte> data)
     {
         uint first = 1, second = 0;
-        foreach (byte value in data)
-        {
-            first = (first + value) % AdlerModulus;
-            second = (second + first) % AdlerModulus;
-        }
+        UpdateAdler32(data, ref first, ref second);
         return (second << 16) | first;
     }
 }

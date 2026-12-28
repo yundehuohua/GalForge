@@ -81,6 +81,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             item.File.Hash is uint hash && hash != 0 && item.File.Raw > 0);
         bool hasProtectedNonEmpty = hasFlagProtectedNonEmpty || hasAdlerNonEmpty;
         bool sawEncryptedSample = false;
+        var verifiedFiles = new HashSet<FileInfo>(ReferenceEqualityComparer.Instance);
         if (selected is null && hasProtectedNonEmpty)
         {
             if (callerSuppliedKey)
@@ -104,7 +105,8 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                     s,
                     detectionFiles,
                     c,
-                    out sawEncryptedSample);
+                    out sawEncryptedSample,
+                    out verifiedFiles);
             }
             if (selected is null)
             {
@@ -172,10 +174,61 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 };
                 metadata = protectedMetadata;
             }
-            yield return new(itemPath, direct ? first.Offset : 0, file.Packed, file.Raw,
-                direct ? null : ctx => Extract(
-                    s, file, selected, parsed.Hxv4, parsed.Hxv4Payload, ctx),
-                metadata);
+            bool isVerified = verifiedFiles.Contains(file);
+            Segment? streamingPart = null;
+            IXp3StreamingTransform? streamingTransform = null;
+            if (!direct &&
+                file.Raw > 0 &&
+                file.Parts is [{ Compressed: false } singlePart] &&
+                singlePart.Size == file.Raw &&
+                selected is IXp3StreamingTransform streaming &&
+                selected is not IXp3FileAwareTransform &&
+                selected is not IXp3EntryTransform &&
+                selected is not IXp3HashAfterCrypt { HashAfterCrypt: true } &&
+                !IsProtectedArchiveNotice(file.Name) &&
+                !(selected is IXp3NamedTransform named && named.IsPlaintextEntry(file.Name)) &&
+                (isVerified ||
+                 (file.Protected &&
+                  !IsStartupTjs(file.Name) &&
+                  file.Raw > 256 * 1024 &&
+                  !StartsWithSingleByteXorMarker(s, singlePart))))
+            {
+                streamingPart = singlePart;
+                streamingTransform = streaming;
+            }
+            if (streamingPart is not null && streamingTransform is not null)
+            {
+                Segment capturedPart = streamingPart;
+                IXp3StreamingTransform capturedTransform = streamingTransform;
+                long capturedRaw = file.Raw;
+                uint capturedHash = file.Hash ?? 0;
+                yield return new(
+                    itemPath,
+                    0,
+                    file.Packed,
+                    file.Raw,
+                    Decode: null,
+                    Metadata: metadata,
+                    OpenSource: _ => new Xp3StreamingBinarySource(
+                        s.Slice(capturedPart.Offset, capturedPart.Size),
+                        capturedTransform,
+                        0,
+                        capturedRaw,
+                        capturedHash),
+                    SkipOpenIntegrityCheck: isVerified);
+            }
+            else
+            {
+                yield return new(
+                    itemPath,
+                    direct ? first.Offset : 0,
+                    file.Packed,
+                    file.Raw,
+                    direct ? null : ctx => Extract(
+                        s, file, selected, parsed.Hxv4, parsed.Hxv4Payload, ctx),
+                    Metadata: metadata,
+                    SkipOpenIntegrityCheck: isVerified);
+            }
         }
     }
 
@@ -651,14 +704,17 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         IBinarySource source,
         IReadOnlyList<FileInfo> files,
         OperationContext context,
-        out bool sawEncrypted)
+        out bool sawEncrypted,
+        out HashSet<FileInfo> verifiedFiles)
     {
         sawEncrypted = false;
+        var matchedFiles = new HashSet<FileInfo>(ReferenceEqualityComparer.Instance);
+        verifiedFiles = matchedFiles;
         ResourceLimits limits = context.Limits;
         CancellationToken cancellationToken = context.CancellationToken;
         long sampleBudget = Math.Min(Math.Max(1L, limits.MaxMemoryCacheBytes / 2), 32L * 1024 * 1024);
         long remainingBudget = sampleBudget;
-        var samples = new List<(byte[] Data, uint Checksum, string Name)>(files.Count);
+        var samples = new List<(FileInfo File, byte[] Data, uint Checksum, string Name)>(files.Count);
         var largeCandidates = new List<FileInfo>(2);
         foreach (FileInfo file in files)
         {
@@ -681,7 +737,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             {
                 byte[] data = ReadFileBody(source, file, remainingBudget, cancellationToken);
                 remainingBudget -= data.Length;
-                samples.Add((data, checksum, file.Name));
+                samples.Add((file, data, checksum, file.Name));
                 if (remainingBudget <= 0) break;
             }
             catch (OperationCanceledException)
@@ -693,7 +749,8 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             }
         }
 
-        var evalSamples = new List<(byte[] Data, uint Checksum, string Name)>(samples.Count);
+        var evalSamples = new List<(FileInfo File, byte[] Data, uint Checksum, string Name)>(samples.Count);
+        var plaintextVerified = new HashSet<FileInfo>(ReferenceEqualityComparer.Instance);
         bool hasEncryptedSample = false;
         bool sawPlaintextSample = false;
         foreach (var sample in samples)
@@ -707,6 +764,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             if (Adler(sample.Data) == sample.Checksum)
             {
                 sawPlaintextSample = true;
+                plaintextVerified.Add(sample.File);
                 continue;
             }
             if (IsSingleByteXorMarker(sample.Data))
@@ -728,6 +786,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 if (RawLargeFileMatches(source, file, cancellationToken))
                 {
                     sawPlaintextSample = true;
+                    plaintextVerified.Add(file);
                     continue;
                 }
                 hasEncryptedSample = true;
@@ -737,7 +796,10 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         }
 
         if (!hasEncryptedSample && (samples.Count > 0 || sawPlaintextSample))
+        {
+            verifiedFiles = plaintextVerified;
             return Xp3CryptoScheme.CreateKeyless("nocrypt");
+        }
         if (evalSamples.Count == 0 && largeSamples.Count == 0)
             return null;
 
@@ -747,8 +809,9 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         bool Matches(IXp3Transform candidate, bool allowPrefixShortcut, out bool prefixRejected)
         {
             prefixRejected = false;
+            matchedFiles.Clear();
             int verified = 0;
-            foreach (var (data, checksum, entryName) in evalSamples)
+            foreach (var (file, data, checksum, entryName) in evalSamples)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (candidate is IXp3NamedTransform named && named.IsPlaintextEntry(entryName))
@@ -764,9 +827,15 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 }
                 catch (InvalidDataException)
                 {
+                    matchedFiles.Clear();
                     return false;
                 }
-                if (Adler(decoded) != checksum) return false;
+                if (Adler(decoded) != checksum)
+                {
+                    matchedFiles.Clear();
+                    return false;
+                }
+                matchedFiles.Add(file);
                 verified++;
             }
 
@@ -788,12 +857,19 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                             cancellationToken))
                     {
                         if (rejected) prefixRejected = true;
+                        matchedFiles.Clear();
                         return false;
                     }
+                    matchedFiles.Add(file);
                     verified++;
                 }
             }
-            return verified > 0;
+            if (verified == 0)
+            {
+                matchedFiles.Clear();
+                return false;
+            }
+            return true;
         }
 
         bool onlyLargeSamples = evalSamples.Count == 0 && largeSamples.Count > 0;
@@ -875,6 +951,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             if (Matches(candidate, allowPrefixShortcut: false, out _)) return candidate;
         }
 
+        matchedFiles.Clear();
         return null;
     }
 
@@ -1002,8 +1079,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 (data[0] == (byte)'F' && data[1] == (byte)'W' && data[2] == (byte)'S') ||
                 (data[0] == (byte)'T' && data[1] == (byte)'L' && data[2] == (byte)'G') ||
                 (data[0] == (byte)'P' && data[1] == (byte)'S' && data[2] == (byte)'B') ||
-                (data[0] == (byte)'F' && data[1] == (byte)'L' && data[2] == (byte)'V') ||
-                (data[0] == (byte)'<' || data[0] == (byte)'#'))
+                (data[0] == (byte)'F' && data[1] == (byte)'L' && data[2] == (byte)'V'))
             {
                 return true;
             }
@@ -1326,6 +1402,14 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         return true;
     }
 
+    private static bool StartsWithSingleByteXorMarker(IBinarySource source, Segment part)
+    {
+        if (part.Size < 16) return false;
+        Span<byte> prefix = stackalloc byte[16];
+        source.ReadExactlyAt(part.Offset, prefix);
+        return IsSingleByteXorMarker(prefix);
+    }
+
     private static bool IsSingleByteXorMarker(ReadOnlySpan<byte> data)
     {
         ReadOnlySpan<byte> marker = "//!XP3FIRSTFILE!"u8;
@@ -1442,11 +1526,99 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         { throw Protected(false, "xp3_xor_key", "xp3_cxdec_scheme"); }
     }
 
-    private sealed class Xor(byte[] key) : IXp3Transform
+    private sealed class Xor(byte[] key) : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
-            for (int i = 0; i < file.Length; i++) file[i] ^= key[i % key.Length];
+            if (data.IsEmpty) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
+            if (key.Length == 0) return;
+            int keyLen = key.Length;
+            int keyPos = (int)(offset % keyLen);
+            for (int i = 0; i < data.Length; i++)
+            {
+                data[i] ^= key[keyPos];
+                keyPos++;
+                if (keyPos == keyLen) keyPos = 0;
+            }
         }
     }
+}
+
+internal sealed class Xp3StreamingBinarySource : IBinarySource
+{
+    private readonly IBinarySource _slice;
+    private readonly IXp3StreamingTransform _transform;
+    private readonly long _entryBaseOffset;
+    private readonly long _totalEntryLength;
+    private readonly uint _checksum;
+    private int _disposed;
+
+    public Xp3StreamingBinarySource(
+        IBinarySource slice,
+        IXp3StreamingTransform transform,
+        long entryBaseOffset,
+        long totalEntryLength,
+        uint checksum)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(entryBaseOffset);
+        ArgumentOutOfRangeException.ThrowIfNegative(totalEntryLength);
+        _slice = slice;
+        _transform = transform;
+        _entryBaseOffset = entryBaseOffset;
+        _totalEntryLength = totalEntryLength;
+        _checksum = checksum;
+    }
+
+    public long Length => _slice.Length;
+
+    public int ReadAt(long offset, Span<byte> destination)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        if (offset < 0 || offset >= _slice.Length || destination.IsEmpty)
+            return 0;
+        int max = (int)Math.Min(destination.Length, _slice.Length - offset);
+        int read = _slice.ReadAt(offset, destination[..max]);
+        if (read <= 0) return 0;
+        _transform.ApplyRange(destination[..read], checked(_entryBaseOffset + offset), _totalEntryLength, _checksum);
+        return read;
+    }
+
+    public ValueTask<int> ReadAtAsync(long offset, Memory<byte> destination, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return ValueTask.FromResult(ReadAt(offset, destination.Span));
+    }
+
+    public IBinarySource Slice(long offset, long length)
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        Bounds(offset, length, _slice.Length);
+        return new Xp3StreamingBinarySource(
+            _slice.Slice(offset, length),
+            _transform,
+            checked(_entryBaseOffset + offset),
+            _totalEntryLength,
+            _checksum);
+    }
+
+    public Stream OpenRead()
+    {
+        ObjectDisposedException.ThrowIf(_disposed != 0, this);
+        return new BinarySourceReadStream(this);
+    }
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
+            _slice.Dispose();
+    }
+
+    public ValueTask DisposeAsync() => Interlocked.Exchange(ref _disposed, 1) == 0
+        ? _slice.DisposeAsync()
+        : ValueTask.CompletedTask;
 }

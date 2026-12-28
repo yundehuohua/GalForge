@@ -583,7 +583,12 @@ internal static class Xp3CryptoScheme
     {
         public static readonly NoCryptTransform Instance = new();
         public void Apply(Span<byte> file, uint checksum) { }
-        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum) { }
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
+        {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
+        }
     }
 
     private sealed class FateTransform : IXp3Transform, IXp3HashAfterCrypt
@@ -651,65 +656,94 @@ internal static class Xp3CryptoScheme
 
         public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             int start = (int)(offset % key.Length);
             for (int i = 0; i < data.Length; i++)
                 data[i] ^= key[(start + i) % key.Length];
         }
     }
 
-    private sealed class SmxTransform(int mask, byte[] keySeq) : IXp3Transform
+    private sealed class SmxTransform(int mask, byte[] keySeq) : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             byte startKey = (byte)(checksum >> keySeq[0]);
             Span<byte> key = stackalloc byte[Math.Min(keySeq.Length - 1, 256)];
             for (int i = 0; i < key.Length; i++)
                 key[i] = (byte)(checksum >> keySeq[i + 1]);
-            int firstEnd = Math.Min(file.Length, 101);
+            int firstEnd = offset < 101 ? (int)Math.Min(data.Length, 101 - offset) : 0;
             for (int i = 0; i < firstEnd; i++)
-                file[i] ^= startKey;
-            for (int i = 101; i < file.Length; i++)
-                file[i] ^= key[i & mask];
+                data[i] ^= startKey;
+            for (int i = firstEnd; i < data.Length; i++)
+                data[i] ^= key[(int)((offset + i) & mask)];
         }
     }
 
-    private sealed class SmileTransform(uint keyXor, byte firstXor, byte zeroXor) : IXp3Transform
+    private sealed class SmileTransform(uint keyXor, byte firstXor, byte zeroXor)
+        : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             uint hash = checksum ^ keyXor;
             byte key = (byte)(hash ^ (hash >> 8) ^ (hash >> 16) ^ (hash >> 24));
             if (key == 0) key = zeroXor;
-            if (file.Length > 0)
+            if (offset == 0)
             {
                 byte first = (hash & 0xFF) == 0 ? firstXor : (byte)hash;
-                file[0] ^= first;
+                data[0] ^= first;
             }
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= key;
+            for (int i = 0; i < data.Length; i++)
+                data[i] ^= key;
         }
     }
 
-    private sealed class PuCaTransform(uint[] hashTable, byte[] keyTable) : IXp3Transform
+    private sealed class PuCaTransform(uint[] hashTable, byte[] keyTable)
+        : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             int index = Array.IndexOf(hashTable, checksum);
             if (index >= 0 && index < keyTable.Length)
             {
                 byte singleKey = keyTable[index];
-                for (int i = 0; i < file.Length; i++)
-                    file[i] ^= singleKey;
+                for (int i = 0; i < data.Length; i++)
+                    data[i] ^= singleKey;
                 return;
             }
-            ProfileTransform.ApplyPuCaFallback(file, checksum);
+            ProfileTransform.ApplyPuCaFallbackRange(data, offset, checksum);
         }
     }
 
-    private sealed class NekoWorksTransform(byte[] defaultKey) : IXp3Transform
+    private sealed class NekoWorksTransform(byte[] defaultKey) : IXp3Transform, IXp3StreamingTransform
     {
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             uint hash = checksum & 0x7FFFFFFFu;
             hash = (hash << 31) | hash;
             Span<byte> key = stackalloc byte[31];
@@ -718,12 +752,12 @@ internal static class Xp3CryptoScheme
                 key[i] = (byte)(defaultKey[i] ^ (byte)hash);
                 hash = ((hash & 0xFFFFFFFEu) << 23) | (hash >> 8);
             }
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= key[i % 31];
+            for (int i = 0; i < data.Length; i++)
+                data[i] ^= key[(int)((offset + i) % 31)];
         }
     }
 
-    private sealed class NinkiSeiyuuTransform : IXp3Transform
+    private sealed class NinkiSeiyuuTransform : IXp3Transform, IXp3StreamingTransform
     {
         private readonly byte[] _tbl2;
         private readonly byte[] _tbl3;
@@ -734,8 +768,14 @@ internal static class Xp3CryptoScheme
             _tbl3 = BuildTable3(3080, key1, key2, key3);
         }
 
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             Span<byte> tbl1 = stackalloc byte[31];
             uint v48 = checksum & 0x7FFFFFFFu;
             for (int i = 0; i < 31; i++)
@@ -743,11 +783,12 @@ internal static class Xp3CryptoScheme
                 tbl1[i] = (byte)v48;
                 v48 = (v48 >> 8) | ((uint)(byte)v48 << 23);
             }
-            for (int i = 0; i < file.Length; i++)
+            for (int i = 0; i < data.Length; i++)
             {
-                byte value = (byte)(file[i] ^ tbl1[i % 0x1F]);
-                int tIndex = i % 0x3D;
-                file[i] = unchecked((byte)(value + (byte)(_tbl2[tIndex] ^ _tbl3[tIndex])));
+                long pos = offset + i;
+                byte value = (byte)(data[i] ^ tbl1[(int)(pos % 0x1F)]);
+                int tIndex = (int)(pos % 0x3D);
+                data[i] = unchecked((byte)(value + (byte)(_tbl2[tIndex] ^ _tbl3[tIndex])));
             }
         }
 
@@ -800,6 +841,8 @@ internal static class Xp3CryptoScheme
         public void ApplyRange(Span<byte> data, long fileOffset, long totalLength, uint checksum)
         {
             if (data.Length == 0) return;
+            if (fileOffset < 0 || fileOffset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             long split = Math.Min((long)(checksum & mask) + offset, totalLength);
             long chunkEnd = fileOffset + data.Length;
             DecodeRange(data, fileOffset, chunkEnd, 0, split, checksum);
@@ -849,7 +892,7 @@ internal static class Xp3CryptoScheme
     private sealed class ProfileTransform(
         string profile,
         uint Seed = 0,
-        byte StripeKey = 0) : IXp3Transform
+        byte StripeKey = 0) : IXp3Transform, IXp3StreamingTransform
     {
         private static readonly byte[] AlteredPinkKeyTable =
         [
@@ -871,114 +914,134 @@ internal static class Xp3CryptoScheme
             0x1C, 0xD8, 0x62, 0x3F, 0xFD, 0xCF, 0x01, 0x3A, 0xE7, 0xC2, 0x19, 0x38, 0x6C, 0xC3, 0x90, 0x3E
         ];
 
-        public void Apply(Span<byte> file, uint checksum)
+        public void Apply(Span<byte> file, uint checksum) =>
+            ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
+            if (data.Length == 0) return;
+            if (offset < 0 || offset + data.Length > totalLength)
+                throw new InvalidDataException("XP3 streamed range is outside the file.");
             switch (profile)
             {
                 case "yuzu":
-                    ApplyUniform(file, YuzuKey(checksum));
+                    ApplyUniform(data, YuzuKey(checksum));
                     break;
                 case "yuzu-riddle":
-                    ApplyYuzuRiddle(file, checksum);
+                    ApplyYuzuRiddle(data, offset, checksum);
                     break;
                 case "hash":
-                    ApplyUniform(file, (byte)checksum);
+                    ApplyUniform(data, (byte)checksum);
                     break;
                 case "flyingshine":
-                    ApplyFlyingShine(file, checksum);
+                    ApplyFlyingShine(data, checksum);
                     break;
                 case "poringsoft":
-                    ApplyUniform(file, (byte)~(checksum + 1));
+                    ApplyUniform(data, (byte)~(checksum + 1));
                     break;
                 case "dieselmine":
-                    ApplyDieselmine(file, checksum);
+                    ApplyDieselmine(data, offset, checksum);
                     break;
                 case "applique":
-                    if (file.Length > 5)
-                        ApplyUniform(file[5..], (byte)(checksum >> 12));
+                {
+                    int start = offset < 5 ? (int)Math.Min(5 - offset, data.Length) : 0;
+                    if (start < data.Length)
+                        ApplyUniform(data[start..], (byte)(checksum >> 12));
                     break;
+                }
                 case "natsupochi":
-                    ApplyUniform(file, (byte)(checksum >> 3));
+                    ApplyUniform(data, (byte)(checksum >> 3));
                     break;
                 case "nephrite":
-                    for (int i = 0; i < file.Length; i++)
-                        file[i] ^= (i & 1) != 0 ? (byte)i : (byte)checksum;
+                    for (int i = 0; i < data.Length; i++)
+                    {
+                        long pos = offset + i;
+                        data[i] ^= (pos & 1) != 0 ? (byte)pos : (byte)checksum;
+                    }
                     break;
                 case "damegane":
-                    for (int i = 0; i < file.Length; i++)
-                        file[i] ^= (i & 1) != 0 ? (byte)checksum : (byte)i;
+                    for (int i = 0; i < data.Length; i++)
+                    {
+                        long pos = offset + i;
+                        data[i] ^= (pos & 1) != 0 ? (byte)checksum : (byte)pos;
+                    }
                     break;
                 case "sourire":
-                    ApplyUniform(file, (byte)(checksum ^ 0xCD));
+                    ApplyUniform(data, (byte)(checksum ^ 0xCD));
                     break;
                 case "hibiki":
-                    ApplyHibiki(file, checksum);
+                    ApplyHibiki(data, offset, checksum);
                     break;
                 case "okiba":
-                    ApplyOkiba(file, checksum);
+                    ApplyOkiba(data, offset, checksum);
                     break;
                 case "seiten":
-                    ApplySeiten(file, checksum);
+                    ApplySeiten(data, offset, checksum);
                     break;
                 case "alteredpink":
-                    for (int i = 0; i < file.Length; i++)
-                        file[i] ^= AlteredPinkKeyTable[i & 0xFF];
+                    for (int i = 0; i < data.Length; i++)
+                        data[i] ^= AlteredPinkKeyTable[(int)((offset + i) & 0xFF)];
                     break;
                 case "honeycomb":
-                    ApplyHoneyComb(file, checksum);
+                    ApplyHoneyComb(data, checksum);
                     break;
                 case "kano2":
-                    for (int i = 0; i < file.Length; i += 8)
-                        file[i] ^= (byte)checksum;
+                {
+                    int rem = (int)(offset & 7);
+                    int start = rem == 0 ? 0 : 8 - rem;
+                    byte key = (byte)checksum;
+                    for (int i = start; i < data.Length; i += 8)
+                        data[i] ^= key;
                     break;
+                }
                 case "miburo":
-                    ApplyMiburo(file, checksum);
+                    ApplyMiburo(data, offset, checksum);
                     break;
                 case "syangrilasmart":
-                    ApplySyangrilaSmart(file, checksum);
+                    ApplySyangrilaSmart(data, offset, checksum);
                     break;
                 case "akabei":
-                    ApplySeedTable(file, checksum, Seed, useModulo31: false);
+                    ApplySeedTable(data, offset, checksum, Seed, useModulo31: false);
                     break;
                 case "mado":
-                    ApplySeedTable(file, checksum, Seed, useModulo31: true);
+                    ApplySeedTable(data, offset, checksum, Seed, useModulo31: true);
                     break;
                 case "haikuo":
-                    ApplyUniform(file, (byte)(checksum ^ (checksum >> 8)));
+                    ApplyUniform(data, (byte)(checksum ^ (checksum >> 8)));
                     break;
                 case "highrunning":
-                    ApplyHighRunning(file, checksum);
+                    ApplyHighRunning(data, offset, checksum);
                     break;
                 case "festival":
-                    ApplyUniform(file, (byte)~(checksum >> 7));
+                    ApplyUniform(data, (byte)~(checksum >> 7));
                     break;
                 case "hybrid":
-                    ApplyUniform(file, (byte)(checksum >> 5));
+                    ApplyUniform(data, (byte)(checksum >> 5));
                     break;
                 case "pinpoint":
-                    for (int i = 0; i < file.Length; i++)
+                    for (int i = 0; i < data.Length; i++)
                     {
-                        int bits = BitOperations.PopCount(file[i]);
+                        int bits = BitOperations.PopCount(data[i]);
                         if (bits != 0)
-                            file[i] = RotByteL(file[i], bits);
+                            data[i] = RotByteL(data[i], bits);
                     }
                     break;
                 case "exa":
-                    for (int i = 0; i < file.Length; i++)
-                        file[i] ^= (byte)(checksum >> (i % 5));
+                    for (int i = 0; i < data.Length; i++)
+                        data[i] ^= (byte)(checksum >> (int)((offset + i) % 5));
                     break;
                 case "kiss":
-                    ApplyKiss(file, checksum);
+                    ApplyKiss(data, offset, checksum);
                     break;
                 case "puca":
-                    ApplyPuCaFallback(file, checksum);
+                    ApplyPuCaFallbackRange(data, offset, checksum);
                     break;
                 case "rhapsody":
-                    ApplyRhapsody(file, checksum);
+                    ApplyRhapsody(data, offset, checksum);
                     break;
                 case "stripe":
-                    for (int i = 0; i < file.Length; i++)
-                        file[i] = unchecked((byte)((file[i] ^ StripeKey) + 1));
+                    for (int i = 0; i < data.Length; i++)
+                        data[i] = unchecked((byte)((data[i] ^ StripeKey) + 1));
                     break;
                 default:
                     throw new InvalidDataException($"Unknown XP3 profile '{profile}'.");
@@ -1008,50 +1071,55 @@ internal static class Xp3CryptoScheme
                 file[i] = RotByteR((byte)(file[i] ^ xor), shift);
         }
 
-        private static void ApplyDieselmine(Span<byte> file, uint checksum)
+        private static void ApplyDieselmine(Span<byte> data, long offset, uint checksum)
         {
             byte key = (byte)checksum;
             byte k1 = unchecked((byte)(21 * key));
             byte k2 = unchecked((byte)(-32 * key));
             byte k3 = unchecked((byte)(43 * key));
             byte k4 = unchecked((byte)(-54 * key));
-            for (int i = 0; i < file.Length; i++)
+            for (int i = 0; i < data.Length; i++)
             {
-                if (i < 123) file[i] ^= k1;
-                else if (i < 246) file[i] = unchecked((byte)(file[i] + k2));
-                else if (i < 369) file[i] ^= k3;
-                else file[i] = unchecked((byte)(file[i] + k4));
+                long pos = offset + i;
+                if (pos < 123) data[i] ^= k1;
+                else if (pos < 246) data[i] = unchecked((byte)(data[i] + k2));
+                else if (pos < 369) data[i] ^= k3;
+                else data[i] = unchecked((byte)(data[i] + k4));
             }
         }
 
-        private static void ApplyHibiki(Span<byte> file, uint checksum)
+        private static void ApplyHibiki(Span<byte> data, long offset, uint checksum)
         {
             byte key1 = (byte)(checksum >> 5);
             byte key2 = (byte)(checksum >> 8);
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= ((i & 4) != 0 || i <= 0x64) ? key1 : key2;
+            for (int i = 0; i < data.Length; i++)
+            {
+                long pos = offset + i;
+                data[i] ^= ((pos & 4) != 0 || pos <= 0x64) ? key1 : key2;
+            }
         }
 
-        private static void ApplyOkiba(Span<byte> file, uint checksum)
+        private static void ApplyOkiba(Span<byte> data, long offset, uint checksum)
         {
-            int firstEnd = Math.Min(file.Length, 0x65);
+            int firstEnd = offset < 0x65 ? (int)Math.Min(data.Length, 0x65 - offset) : 0;
             byte firstKey = (byte)(checksum >> 4);
             for (int i = 0; i < firstEnd; i++)
-                file[i] ^= firstKey;
+                data[i] ^= firstKey;
+            if (firstEnd >= data.Length) return;
             uint swapped = ((checksum & 0x00FF0000u) << 8)
                          | ((checksum & 0xFF000000u) >> 8)
                          | ((checksum & 0x0000FF00u) >> 8)
                          | ((checksum & 0x000000FFu) << 8);
-            for (int i = 0x65; i < file.Length; i++)
-                file[i] ^= (byte)(swapped >> (8 * ((i - 0x65) & 3)));
+            for (int i = firstEnd; i < data.Length; i++)
+                data[i] ^= (byte)(swapped >> (8 * (int)((offset + i - 0x65) & 3)));
         }
 
-        private static void ApplySeiten(Span<byte> file, uint checksum)
+        private static void ApplySeiten(Span<byte> data, long offset, uint checksum)
         {
-            for (int i = 0; i < file.Length; i++)
+            for (int i = 0; i < data.Length; i++)
             {
-                uint key = checksum ^ (uint)i;
-                byte v = file[i];
+                uint key = checksum ^ (uint)(offset + i);
+                byte v = data[i];
                 if ((key & 2) != 0)
                 {
                     int shift = (int)(key & 0x18);
@@ -1063,7 +1131,7 @@ internal static class Xp3CryptoScheme
                     v = unchecked((byte)(v + (byte)key));
                 if ((key & 8) != 0)
                     v = unchecked((byte)(v - (byte)(key >> (int)(key & 0x10))));
-                file[i] = v;
+                data[i] = v;
             }
         }
 
@@ -1075,7 +1143,7 @@ internal static class Xp3CryptoScheme
             ApplyUniform(file, key);
         }
 
-        private static void ApplyMiburo(Span<byte> file, uint checksum)
+        private static void ApplyMiburo(Span<byte> data, long offset, uint checksum)
         {
             const int KeySize = 29;
             uint hash = checksum & 0x1FFFFFFFu;
@@ -1086,11 +1154,11 @@ internal static class Xp3CryptoScheme
                 key[i] = (byte)hash;
                 hash = (hash >> 8) | ((hash << 0x15) & 0xFF000000u);
             }
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= key[i % KeySize];
+            for (int i = 0; i < data.Length; i++)
+                data[i] ^= key[(int)((offset + i) % KeySize)];
         }
 
-        private static void ApplySyangrilaSmart(Span<byte> file, uint checksum)
+        private static void ApplySyangrilaSmart(Span<byte> data, long offset, uint checksum)
         {
             Span<byte> key =
             [
@@ -1100,21 +1168,23 @@ internal static class Xp3CryptoScheme
                 (byte)(checksum >> 1),
                 (byte)(checksum >> 4)
             ];
-            int firstEnd = Math.Min(file.Length, 0x65);
+            int firstEnd = offset < 0x65 ? (int)Math.Min(data.Length, 0x65 - offset) : 0;
             for (int i = 0; i < firstEnd; i++)
-                file[i] ^= key[4];
-            for (int i = 0x65; i < file.Length; i++)
-                file[i] ^= key[i & 3];
+                data[i] ^= key[4];
+            for (int i = firstEnd; i < data.Length; i++)
+                data[i] ^= key[(int)((offset + i) & 3)];
         }
 
-        private static void ApplyYuzuRiddle(Span<byte> file, uint checksum)
+        private static void ApplyYuzuRiddle(Span<byte> data, long offset, uint checksum)
         {
-            ApplyRiddleFirstBytes(file, checksum, DefaultRiddleKey1, DefaultRiddleKey2);
-            int first = Math.Min(8, file.Length);
-            ApplyUniform(file[first..], YuzuKey(checksum));
+            if (offset < 8)
+                ApplyRiddleFirstBytesRange(data, offset, checksum, DefaultRiddleKey1, DefaultRiddleKey2);
+            int first = offset < 8 ? (int)Math.Min(8 - offset, data.Length) : 0;
+            if (first < data.Length)
+                ApplyUniform(data[first..], YuzuKey(checksum));
         }
 
-        private static void ApplySeedTable(Span<byte> file, uint checksum, uint seed, bool useModulo31)
+        private static void ApplySeedTable(Span<byte> data, long offset, uint checksum, uint seed, bool useModulo31)
         {
             Span<byte> key = stackalloc byte[0x20];
             uint hash = (checksum ^ seed) & 0x7FFFFFFFu;
@@ -1126,34 +1196,39 @@ internal static class Xp3CryptoScheme
             }
             if (useModulo31)
             {
-                for (int i = 0; i < file.Length; i++)
-                    file[i] ^= key[i % 0x1F];
+                for (int i = 0; i < data.Length; i++)
+                    data[i] ^= key[(int)((offset + i) % 0x1F)];
             }
             else
             {
-                for (int i = 0; i < file.Length; i++)
-                    file[i] ^= key[i & 0x1F];
+                for (int i = 0; i < data.Length; i++)
+                    data[i] ^= key[(int)((offset + i) & 0x1F)];
             }
         }
 
-        private static void ApplyHighRunning(Span<byte> file, uint checksum)
+        private static void ApplyHighRunning(Span<byte> data, long offset, uint checksum)
         {
             byte key = (byte)checksum;
             if (key == 0) return;
-            for (int i = 0; i < file.Length; i++)
+            for (int i = 0; i < data.Length; i++)
             {
-                if (i % key != 0) file[i] ^= key;
+                if ((offset + i) % key != 0) data[i] ^= key;
             }
         }
 
-        private static void ApplyKiss(Span<byte> file, uint checksum)
+        private static void ApplyKiss(Span<byte> data, long offset, uint checksum)
         {
             uint key = checksum ^ (checksum >> 19) ^ 0x4A9EEFF0u;
-            for (int i = 0; i < file.Length; i += 16)
-                file[i] ^= (byte)(key ^ i);
+            int rem = (int)(offset & 15);
+            int start = rem == 0 ? 0 : 16 - rem;
+            for (int i = start; i < data.Length; i += 16)
+                data[i] ^= (byte)(key ^ (uint)(offset + i));
         }
 
-        internal static void ApplyPuCaFallback(Span<byte> file, uint checksum)
+        internal static void ApplyPuCaFallback(Span<byte> file, uint checksum) =>
+            ApplyPuCaFallbackRange(file, 0, checksum);
+
+        internal static void ApplyPuCaFallbackRange(Span<byte> data, long offset, uint checksum)
         {
             Span<byte> table = stackalloc byte[32];
             uint hash = checksum;
@@ -1164,34 +1239,39 @@ internal static class Xp3CryptoScheme
                 BinaryPrimitives.WriteUInt32LittleEndian(table[i..], hash);
                 hash >>= 1;
             }
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= (byte)(~table[(i >> 5) & 0x1F] ^ table[i & 0x1F]);
+            for (int i = 0; i < data.Length; i++)
+            {
+                long pos = offset + i;
+                data[i] ^= (byte)(~table[(int)((pos >> 5) & 0x1F)] ^ table[(int)(pos & 0x1F)]);
+            }
         }
 
-        private static void ApplyRhapsody(Span<byte> file, uint checksum)
+        private static void ApplyRhapsody(Span<byte> data, long offset, uint checksum)
         {
             Span<byte> key = stackalloc byte[12];
             BinaryPrimitives.WriteUInt32LittleEndian(key[..4], checksum);
             BinaryPrimitives.WriteUInt32LittleEndian(key[4..8], 0x6E1DA9B2u);
             BinaryPrimitives.WriteUInt32LittleEndian(key[8..12], 0x0040C800u);
-            for (int i = 0; i < file.Length; i++)
-                file[i] ^= key[i % key.Length];
+            for (int i = 0; i < data.Length; i++)
+                data[i] ^= key[(int)((offset + i) % key.Length)];
         }
     }
 
-    private static void ApplyRiddleFirstBytes(Span<byte> file, uint hash, uint key1, uint key2)
+    private static void ApplyRiddleFirstBytes(Span<byte> file, uint hash, uint key1, uint key2) =>
+        ApplyRiddleFirstBytesRange(file, 0, hash, key1, key2);
+
+    private static void ApplyRiddleFirstBytesRange(Span<byte> data, long offset, uint hash, uint key1, uint key2)
     {
+        if (offset >= 8 || data.Length == 0) return;
         uint lo = hash ^ key2;
         uint hi = (hash << 13) ^ hash;
         hi ^= hi >> 17;
         hi ^= (hi << 5) ^ key1;
         ulong key = ((ulong)hi << 32) | lo;
-        int first = Math.Min(8, file.Length);
-        for (int i = 0; i < first; i++)
-        {
-            file[i] ^= (byte)key;
-            key >>= 8;
-        }
+        int start = (int)offset;
+        int end = (int)Math.Min(8L, offset + data.Length);
+        for (int i = start; i < end; i++)
+            data[i - start] ^= (byte)(key >> (8 * i));
     }
 
     internal sealed class CxDecTransform(

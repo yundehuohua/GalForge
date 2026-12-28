@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 
 namespace GalForge.Engines.Classic;
@@ -7,7 +8,8 @@ public abstract class ClassicArchive(string id, string display, string family, p
 {
     protected sealed record Item(string Path, long Offset, long Size, long? Unpacked = null,
         Func<OperationContext, byte[]>? Decode = null, IReadOnlyDictionary<string,string>? Metadata = null,
-        string? UnavailableReason = null, Func<OperationContext, IBinarySource>? OpenSource = null);
+        string? UnavailableReason = null, Func<OperationContext, IBinarySource>? OpenSource = null,
+        bool SkipOpenIntegrityCheck = false);
 
     protected abstract IEnumerable<Item> Index(string name, IBinarySource source, OperationContext context);
 
@@ -24,26 +26,33 @@ public abstract class ClassicArchive(string id, string display, string family, p
                 Size(items.Count + 1L, context.Limits.MaxEntryCount);
                 Require(!string.IsNullOrWhiteSpace(item.Path) && !item.Path.Any(char.IsControl));
                 Bounds(item.Offset, item.Size, source.Length);
-                if (item.Decode is not null &&
+                if ((item.Decode is not null || item.OpenSource is not null) &&
+                    !item.SkipOpenIntegrityCheck &&
                     item.Metadata?.TryGetValue("xp3.integrityHash", out var integrityHash) == true &&
                     string.Equals(integrityHash, "adlr", StringComparison.OrdinalIgnoreCase) &&
                     item.Metadata.TryGetValue("adlr", out var adlrText) == true &&
                     uint.TryParse(adlrText, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint expectedHash))
                 {
-                    byte[] decoded = item.Decode(context);
-                    if (Adler(decoded) != expectedHash)
+                    uint actualHash;
+                    if (item.OpenSource is not null)
                     {
-                        throw new FormatFailure(
-                            DiagnosticCode.ProtectedResource,
-                            "XP3 密钥不正确：受保护条目的 Adler 校验失败。",
-                            new ProtectionRequirement(
-                                FormatId,
-                                DisplayName,
-                                "XP3 密钥不正确：受保护条目的 Adler 校验失败。",
-                                [
-                                    new ProtectionParameterSpec("xp3_xor_key", "XP3 XOR key", "请重新填写正确的 xp3_xor_key 或 Cxdec Scheme JSON。"),
-                                    new ProtectionParameterSpec("xp3_cxdec_scheme", "Cxdec Scheme JSON", "可使用公开方案参数或重新启动游戏提取。")
-                                ]));
+                        try
+                        {
+                            using IBinarySource entrySource = item.OpenSource(context);
+                            actualHash = ComputeAdler32(entrySource, context.CancellationToken);
+                        }
+                        catch (Exception ex) when (ex is InvalidDataException or ArgumentException)
+                        {
+                            throw CreateXp3KeyMismatchFailure();
+                        }
+                    }
+                    else
+                    {
+                        actualHash = Adler(item.Decode!(context));
+                    }
+                    if (actualHash != expectedHash)
+                    {
+                        throw CreateXp3KeyMismatchFailure();
                     }
                 }
                 items.Add(item);
@@ -53,6 +62,52 @@ public abstract class ClassicArchive(string id, string display, string family, p
         }
         catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)
         { return ValueTask.FromResult(Failure<IArchiveSession>(e, virtualName)); }
+    }
+
+    private FormatFailure CreateXp3KeyMismatchFailure() =>
+        new(
+            DiagnosticCode.ProtectedResource,
+            "XP3 密钥不正确：受保护条目的 Adler 校验失败。",
+            new ProtectionRequirement(
+                FormatId,
+                DisplayName,
+                "XP3 密钥不正确：受保护条目的 Adler 校验失败。",
+                [
+                    new ProtectionParameterSpec("xp3_xor_key", "XP3 XOR key", "请重新填写正确的 xp3_xor_key 或 Cxdec Scheme JSON。"),
+                    new ProtectionParameterSpec("xp3_cxdec_scheme", "Cxdec Scheme JSON", "可使用公开方案参数或重新启动游戏提取。")
+                ]));
+
+    private static uint ComputeAdler32(IBinarySource source, CancellationToken cancellationToken)
+    {
+        const int bufferSize = 1024 * 1024;
+        long length = source.Length;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent((int)Math.Min(bufferSize, Math.Max(1L, length)));
+        try
+        {
+            uint a = 1, b = 0;
+            long position = 0;
+            while (position < length)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                int count = (int)Math.Min(buffer.Length, length - position);
+                int read = source.ReadAt(position, buffer.AsSpan(0, count));
+                if (read <= 0)
+                    throw new InvalidDataException("Unexpected end of stream while verifying Adler-32.");
+                for (int i = 0; i < read; i++)
+                {
+                    a += buffer[i];
+                    if (a >= 65521) a -= 65521;
+                    b += a;
+                    if (b >= 65521) b -= 65521;
+                }
+                position += read;
+            }
+            return (b << 16) | a;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
     }
 
     private sealed class Session(ClassicArchive format, string name, IBinarySource source, List<Item> entries) : IArchiveSession
