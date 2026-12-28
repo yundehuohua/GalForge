@@ -13,6 +13,13 @@ public static class SafePathValidator
 
     private static readonly char[] InvalidSegmentChars = ['<', '>', ':', '"', '|', '?', '*'];
 
+    public static bool IsReservedDeviceName(ReadOnlySpan<char> segment)
+    {
+        int dot = segment.IndexOf('.');
+        var stem = dot < 0 ? segment : segment[..dot];
+        return ReservedDeviceNames.GetAlternateLookup<ReadOnlySpan<char>>().Contains(stem);
+    }
+
     public static bool IsReparsePoint(string path)
     {
         try
@@ -85,8 +92,7 @@ public static class SafePathValidator
                     relativePath);
             }
 
-            string stem = seg.Split('.')[0];
-            if (ReservedDeviceNames.Contains(stem))
+            if (IsReservedDeviceName(seg))
             {
                 return Result<string>.Fail(
                     DiagnosticCode.PathValidationFailed,

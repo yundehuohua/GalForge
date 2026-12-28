@@ -12,7 +12,6 @@ public sealed record AppSettings(
 
 public sealed class AppSettingsStore(string? filePath = null)
 {
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _path = Path.GetFullPath(filePath ?? Path.Combine(GalForgePaths.UserDataDirectory, "settings.json"));
 
     public AppSettings Load()
@@ -20,7 +19,7 @@ public sealed class AppSettingsStore(string? filePath = null)
         try
         {
             using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (file.Length <= 64 * 1024 && JsonSerializer.Deserialize<AppSettings>(file, Json) is
+            if (file.Length <= 64 * 1024 && JsonSerializer.Deserialize<AppSettings>(file, JsonSerializerOptions.Web) is
                 { VgmstreamPath: not null, VgmstreamArgs: not null } settings)
                 return settings;
         }
@@ -33,22 +32,6 @@ public sealed class AppSettingsStore(string? filePath = null)
 
     public Task<AppSettings> LoadAsync(CancellationToken cancellationToken = default) => Task.Run(Load, cancellationToken);
 
-    public async Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        string temp = $"{_path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await File.WriteAllBytesAsync(temp, JsonSerializer.SerializeToUtf8Bytes(settings, Json), cancellationToken)
-                .ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temp, _path, overwrite: true);
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        }
-    }
+    public Task SaveAsync(AppSettings settings, CancellationToken cancellationToken = default) =>
+        AtomicFile.WriteJsonAsync(_path, settings, cancellationToken);
 }

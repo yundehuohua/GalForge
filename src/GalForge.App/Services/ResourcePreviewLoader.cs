@@ -1,0 +1,305 @@
+using System.Text;
+using Avalonia.Media.Imaging;
+using GalForge.App.Presentation;
+using GalForge.Application;
+using GalForge.Core.Archives;
+using GalForge.Core.IO;
+using GalForge.Core.Media;
+using GalForge.Core.Operations;
+using GalForge.Core.Vfs;
+using SkiaSharp;
+
+namespace GalForge.App.Services;
+
+internal readonly record struct PreviewFrame(BitmapInterop.PremulBgraFrame Pixels, string Label);
+
+// A successful bitmap or animation transfers ownership to the inspector. Discard stale
+// results before publishing them so native resources never wait for garbage collection.
+internal abstract record ResourcePreview
+{
+    public sealed record Frames(PreviewFrame[] Items, string? Note = null,
+        ISkeletonAnimationSession? Animation = null) : ResourcePreview;
+    public sealed record Image(Bitmap Bitmap, string Info, string? Note) : ResourcePreview;
+    public sealed record Audio(byte[] Bytes, string Extension, string Status) : ResourcePreview;
+    public sealed record Video(VideoFormatInfo Format) : ResourcePreview;
+    public sealed record Text(string Content, string Info, bool Truncated, string? Note) : ResourcePreview;
+    public sealed record Binary(string Hex, string? Note, DiagnosticMessage? Diagnostic = null) : ResourcePreview;
+    public sealed record Error(string Message, DiagnosticMessage? Diagnostic = null) : ResourcePreview;
+
+    public void Discard()
+    {
+        if (this is Image image) image.Bitmap.Dispose();
+        if (this is Frames frames) frames.Animation?.Dispose();
+    }
+}
+
+internal sealed class ResourcePreviewLoader(FormatRegistry registry)
+{
+    private const int MaxFrames = 32;
+    private const long MaxFrameBytes = 96L * 1024 * 1024;
+    private const int MaxDimension = 16384;
+    private const int ScaledDimension = 2048;
+    private const long MaxEncodedBytes = 64L * 1024 * 1024;
+    private const int TextLimit = 256 * 1024;
+
+    public async Task<ResourcePreview> LoadAsync(IVirtualFileSystem vfs, VfsNode node, OperationContext context)
+    {
+        var ct = context.CancellationToken;
+        var opened = await vfs.OpenSourceAsync(node.Id, context).ConfigureAwait(false);
+        if (!opened.IsSuccess)
+        {
+            ct.ThrowIfCancellationRequested();
+            return new ResourcePreview.Error(UiFormat.LocalizeDiagnostic(opened.Error!, node.Name), opened.Error);
+        }
+
+        await using var source = opened.Value;
+        ct.ThrowIfCancellationRequested();
+        var prefix = new byte[(int)Math.Clamp(source.Length, 0, 4096)];
+        int read = prefix.Length == 0 ? 0 : await source.ReadAtAsync(0, prefix, ct).ConfigureAwait(false);
+        if (read > 0 && VideoFormatSniffer.Detect(node.Name, prefix.AsSpan(0, read)) is { } video)
+            return new ResourcePreview.Video(video);
+
+        var ctx = context.WithCompanionResolver(vfs.CreateCompanionResolver(node.Id));
+        if (registry.MatchAnimation(node.Name, source, ctx.Limits) is { } animation)
+        {
+            var result = await LoadAnimationAsync(animation.Provider, node, source, ctx).ConfigureAwait(false);
+            if (result is not null) return result;
+        }
+
+        // Keep the first decoder error for the hex fallback, but allow a later decoder to succeed.
+        DiagnosticMessage? diagnostic = null;
+        string? note = null;
+        if (registry.MatchImage(node.Name, source, ctx.Limits) is { } image)
+        {
+            var decoded = await image.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
+            if (decoded.IsSuccess)
+            {
+                using var set = decoded.Value;
+                return PrepareFrames(node.Name, set.Images, ct);
+            }
+            ct.ThrowIfCancellationRequested();
+            diagnostic = decoded.Error!;
+            note = $"图像解码失败：{diagnostic.Message}";
+        }
+
+        string ext = Path.GetExtension(node.Name).ToLowerInvariant();
+        if (source.Length <= MaxEncodedBytes && ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif")
+            return await LoadBitmapAsync(node, source, diagnostic, ct).ConfigureAwait(false);
+
+        if (registry.MatchAudio(node.Name, source, ctx.Limits) is { } audio)
+        {
+            var decoded = await audio.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (decoded.IsSuccess)
+            {
+                var data = decoded.Value;
+                return new ResourcePreview.Audio(data.Data, data.SuggestedExtension ?? "." + data.ContainerFormat,
+                    $"已解码音频 ({data.ContainerFormat}) · {UiFormat.Size(data.Data.Length)}");
+            }
+            diagnostic ??= decoded.Error!;
+            note ??= $"音频解码提示：{decoded.Error!.Message}";
+        }
+
+        if (source.Length <= MaxEncodedBytes && ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".hca" or ".adx" or ".wem")
+        {
+            var raw = await source.ReadAllBytesBoundedAsync(MaxEncodedBytes, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            return new ResourcePreview.Audio(raw, ext, $"音频 ({ext}) · {UiFormat.Size(raw.Length)}");
+        }
+
+        if (registry.MatchText(node.Name, source, ctx.Limits) is { } text)
+        {
+            var decoded = await text.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (decoded.IsSuccess) return PrepareScript(node, decoded.Value);
+            diagnostic ??= decoded.Error!;
+            note ??= $"脚本解码提示：{decoded.Error!.Message}";
+        }
+
+        if ((node.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 ||
+            ext is ".txt" or ".json" or ".ks" or ".xml" or ".ini" or ".ast" or ".ipt" or ".sinfo" or ".rpy")
+        {
+            int length = (int)Math.Min(source.Length, TextLimit);
+            bool truncated = source.Length > length;
+            var bytes = await ReadPrefixAsync(source, prefix, read, length, ct).ConfigureAwait(false);
+            string content = DecodeText(bytes, truncated, out string encoding);
+            return new ResourcePreview.Text(content, $"{node.Name} · 编码={encoding} · {UiFormat.Size(node.Size)}",
+                truncated, truncated ? UiFormat.TextPreviewLimit(length) : null);
+        }
+
+        int peek = (int)Math.Min(source.Length, 512);
+        var head = await ReadPrefixAsync(source, prefix, read, peek, ct).ConfigureAwait(false);
+        return new ResourcePreview.Binary(UiFormat.HexDump(head.Span), note, diagnostic);
+    }
+
+    private static async ValueTask<ReadOnlyMemory<byte>> ReadPrefixAsync(
+        IBinarySource source, byte[] prefix, int read, int length, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (read >= length) return prefix.AsMemory(0, length);
+
+        byte[] bytes = new byte[length];
+        prefix.AsSpan(0, read).CopyTo(bytes);
+        await source.ReadExactlyAtAsync(read, bytes.AsMemory(read), ct).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        return bytes;
+    }
+
+    private static async Task<ResourcePreview?> LoadAnimationAsync(ISkeletonAnimationProvider provider,
+        VfsNode node, IBinarySource source, OperationContext ctx)
+    {
+        var opened = await provider.OpenAnimationAsync(node.Name, source, ctx).ConfigureAwait(false);
+        if (!opened.IsSuccess)
+            return node.IsCompanionGroup ? new ResourcePreview.Binary(string.Empty,
+                $"此资源组暂不支持骨骼渲染（{opened.Error?.Message}）；双击可进入查看原始资源。") : null;
+
+        var session = opened.Value;
+        var ct = ctx.CancellationToken;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var frame = session.RenderFrame(session.Animations.FirstOrDefault()?.Name,
+                session.SkinsOrExpressions.FirstOrDefault(), 0f, 0, 0, ct);
+            if (frame.IsSuccess)
+            {
+                using var image = frame.Value;
+                var pixels = BitmapInterop.PreparePremulBgra(image, ct);
+                string info = $"{node.Name} · {session.EngineFamily} 骨骼动画 · {image.Width}×{image.Height} · {session.Animations.Count} 动作";
+                string? note = node.IsCompanionGroup ? "提示：双击该模型可进入资源组目录查看/提取原始贴图与动作文件。" : null;
+                return new ResourcePreview.Frames([new(pixels, info)], note, session);
+            }
+        }
+        catch
+        {
+            session.Dispose();
+            throw;
+        }
+        session.Dispose();
+        return null;
+    }
+
+    private static ResourcePreview PrepareFrames(string name, IReadOnlyList<DecodedImage> images, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (images.Count == 0) return new ResourcePreview.Error("图像不包含可预览的帧。");
+        var frames = new List<PreviewFrame>(Math.Min(images.Count, MaxFrames));
+        long remaining = MaxFrameBytes;
+        for (int i = 0; i < images.Count && i < MaxFrames; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            var image = images[i];
+            long bytes = (long)image.Width * image.Height * 4;
+            string size = $"{image.Width}×{image.Height}";
+            if (image.Width > MaxDimension || image.Height > MaxDimension)
+            {
+                if (i > 0) break;
+                return new ResourcePreview.Error($"图像尺寸 {size} 超出预览上限（{MaxDimension}px），请直接解包查看。");
+            }
+            if (bytes > remaining)
+            {
+                if (i > 0) break;
+                return new ResourcePreview.Error($"图像尺寸 {size}（{UiFormat.Size(bytes)}）超出预览内存预算（{UiFormat.Size(MaxFrameBytes)}），请直接解包查看。");
+            }
+
+            string label = images.Count > 1 ? $"{name} [{i + 1}/{images.Count}]" : name;
+            frames.Add(new(BitmapInterop.PreparePremulBgra(image, ct),
+                $"{label} · {size} · 偏移({image.OffsetX},{image.OffsetY})"));
+            remaining -= bytes;
+        }
+
+        string? note = frames.Count < images.Count
+            ? $"此图像包含 {images.Count} 个子图，预览仅载入前 {frames.Count} 个；解包或送入立绘合成可查看全部。"
+            : null;
+        return new ResourcePreview.Frames(frames.ToArray(), note);
+    }
+
+    private static async Task<ResourcePreview> LoadBitmapAsync(
+        VfsNode node, IBinarySource source, DiagnosticMessage? diagnostic, CancellationToken ct)
+    {
+        try
+        {
+            var bytes = await source.ReadAllBytesBoundedAsync(MaxEncodedBytes, ct).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+
+            // SKCodec closes its stream. Decode from a separate view of the same byte array.
+            SKImageInfo info;
+            using (var probe = new MemoryStream(bytes, writable: false))
+            using (var codec = SKCodec.Create(probe))
+                info = codec?.Info ?? default;
+
+            using var stream = new MemoryStream(bytes, writable: false);
+            bool known = info.Width > 0 && info.Height > 0;
+            bool scale = known && (info.Width > MaxDimension || info.Height > MaxDimension ||
+                (long)info.Width * info.Height * 4 > MaxFrameBytes);
+            Bitmap bitmap = !scale ? new Bitmap(stream)
+                : info.Width >= info.Height ? Bitmap.DecodeToWidth(stream, ScaledDimension)
+                : Bitmap.DecodeToHeight(stream, ScaledDimension);
+            if (ct.IsCancellationRequested)
+            {
+                bitmap.Dispose();
+                ct.ThrowIfCancellationRequested();
+            }
+
+            string actual = $"{bitmap.PixelSize.Width}×{bitmap.PixelSize.Height}";
+            string original = known ? $"{info.Width}×{info.Height}" : actual;
+            string? note = scale ? $"原图尺寸 {original} 较大，预览已自动缩放至 {actual} 以节省内存；解包将保留原图。" : null;
+            return new ResourcePreview.Image(bitmap, $"{node.Name} · {original} ({UiFormat.Size(node.Size)})", note);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            return new ResourcePreview.Error($"标准图像预览失败：{ex.Message}", diagnostic);
+        }
+    }
+
+    private static ResourcePreview.Text PrepareScript(VfsNode node, DecodedText decoded)
+    {
+        bool truncated = decoded.Text.Length > TextLimit;
+        int end = truncated && char.IsHighSurrogate(decoded.Text[TextLimit - 1]) ? TextLimit - 1 : TextLimit;
+        string text = truncated ? decoded.Text[..end] : decoded.Text;
+        string size = decoded.DecodedBytes is { Length: > 0 } bytes
+            ? $"{UiFormat.Size(bytes.Length)} 解码后" : UiFormat.Size(node.Size);
+        return new(text, $"{node.Name} · {decoded.DisplayFormat} · {size}", truncated,
+            truncated ? $"仅预览解码后前 {end:N0} 个字符，请解包获取完整文本" : null);
+    }
+
+    internal static string DecodeText(ReadOnlyMemory<byte> bytes, bool truncated, out string encodingName)
+    {
+        // Leave an incomplete trailing character buffered when the preview stops before EOF.
+        string Decode(Encoding encoding, int skip = 0)
+        {
+            var data = bytes.Span[skip..];
+            if (!truncated) return encoding.GetString(data);
+            int count = encoding.GetDecoder().GetCharCount(data, flush: false);
+            return string.Create(count, (encoding, bytes, skip), static (destination, state) =>
+                state.encoding.GetDecoder().GetChars(state.bytes.Span[state.skip..], destination, flush: false));
+        }
+
+        if (bytes.Span.StartsWith(Encoding.UTF8.Preamble))
+        {
+            encodingName = "UTF-8 BOM";
+            return Decode(Encoding.UTF8, 3);
+        }
+        if (bytes.Span.StartsWith(Encoding.Unicode.Preamble))
+        {
+            encodingName = "UTF-16 LE";
+            return Decode(Encoding.Unicode, 2);
+        }
+        if (bytes.Span.StartsWith(Encoding.BigEndianUnicode.Preamble))
+        {
+            encodingName = "UTF-16 BE";
+            return Decode(Encoding.BigEndianUnicode, 2);
+        }
+
+        try
+        {
+            encodingName = "UTF-8";
+            return Decode(new UTF8Encoding(false, true));
+        }
+        catch (DecoderFallbackException)
+        {
+            encodingName = "Shift-JIS (CP932)";
+            return Decode(Encoding.GetEncoding(932));
+        }
+    }
+}

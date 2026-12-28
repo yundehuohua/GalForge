@@ -31,7 +31,19 @@ public static partial class BatchSpriteExporter
     /// group sort order, or the group ID. An omitted optional choice yields an empty token.
     /// Counts larger than Int32.MaxValue saturate and cannot be executed.
     /// </summary>
-    public static BatchExportPlan BuildPlan(SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits)
+    public static BatchExportPlan BuildPlan(SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits) =>
+        Plan(definition, filenameTemplate, limits, includeItems: true);
+
+    /// <summary>Count combinations and name conflicts without allocating layer lists for the editor.</summary>
+    public static (int TotalCombinations, int CollisionCount, bool ExceedsLimit) Summarize(
+        SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits)
+    {
+        var plan = Plan(definition, filenameTemplate, limits, includeItems: false);
+        return (plan.TotalCombinations, plan.CollisionPaths.Count, plan.ExceedsLimit);
+    }
+
+    private static BatchExportPlan Plan(SpriteCompositionDefinition definition,
+        string filenameTemplate, ResourceLimits limits, bool includeItems)
     {
         var groups = definition.Groups.Where(g => g.MutuallyExclusive).OrderBy(g => g.SortOrder).ToArray();
         var byGroup = definition.Layers.ToLookup(l => l.GroupId);
@@ -46,16 +58,24 @@ public static partial class BatchSpriteExporter
         }
         if (count > limits.MaxBatchCombinations) return new((int)count, [], [], true);
 
-        var exclusive = groups.Select(g => g.GroupId).ToHashSet();
-        var fixedIds = definition.Layers.Where(l => l.Visible && (l.GroupId is null || !exclusive.Contains(l.GroupId)))
-            .Select(l => l.LayerId).ToArray();
-        var items = new List<BatchExportItem>((int)count);
+        // The default template ends in a unique numeric index, even after filename sanitization.
+        if (!includeItems && (count <= 1 || filenameTemplate == "{name}_{index:D4}.png"))
+            return new((int)count, [], [], false);
+
+        string[]? fixedIds = null;
+        if (includeItems)
+        {
+            var exclusive = groups.Select(g => g.GroupId).ToHashSet();
+            fixedIds = definition.Layers.Where(l => l.Visible && (l.GroupId is null || !exclusive.Contains(l.GroupId)))
+                .Select(l => l.LayerId).ToArray();
+        }
+        var items = new List<BatchExportItem>(includeItems ? (int)count : 0);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var collisions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int n = 0; n < count; n++)
         {
-            var active = new List<string>(fixedIds);
+            var active = fixedIds is null ? null : new List<string>(fixedIds);
             int remainder = n;
             // Mixed radix enumeration avoids building intermediate Cartesian products.
             for (int i = groups.Length - 1; i >= 0; i--)
@@ -63,7 +83,7 @@ public static partial class BatchSpriteExporter
                 int choice = remainder % sizes[i] - (groups[i].Required ? 0 : 1);
                 remainder /= sizes[i];
                 var layer = choice < 0 ? null : choices[i][choice];
-                if (layer != null) active.Add(layer.LayerId);
+                if (layer != null) active?.Add(layer.LayerId);
                 tokens[groups[i].GroupId] = tokens[$"group{i + 1}"] = layer?.DisplayName ?? "";
             }
 
@@ -76,7 +96,7 @@ public static partial class BatchSpriteExporter
                 return tokens.GetValueOrDefault(key, match.Value);
             }));
             if (!seen.Add(path)) collisions.Add(path);
-            items.Add(new(path, active));
+            if (active is not null) items.Add(new(path, active));
         }
         return new((int)count, items, collisions.ToArray(), false);
     }

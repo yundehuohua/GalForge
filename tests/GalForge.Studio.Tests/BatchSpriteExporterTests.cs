@@ -37,6 +37,20 @@ public class BatchSpriteExporterTests
         Assert.Equal("a_b_c_.png", Plan("a/b:c?.png. ").Items.First().RelativeOutputPath);
     }
 
+    [Theory]
+    [InlineData("{name}_{index:D4}.png", 6)]
+    [InlineData("{name}_{index:D4}.png", 5)]
+    [InlineData("{body}_{face}.png", 6)]
+    [InlineData("{body}.png", 6)]
+    [InlineData("same.png", 6)]
+    public void EditorSummaryMatchesExecutablePlan(string template, int limit)
+    {
+        var limits = new ResourceLimits { MaxBatchCombinations = limit };
+        var plan = BatchSpriteExporter.BuildPlan(Project, template, limits);
+        var summary = BatchSpriteExporter.Summarize(Project, template, limits);
+        Assert.Equal((plan.TotalCombinations, plan.CollisionPaths.Count, plan.ExceedsLimit), summary);
+    }
+
     [Fact]
     public void LimitsAreEnforcedBeforeMaterializingEvenWhenProductOverflows()
     {

@@ -10,7 +10,6 @@ public sealed class RecentPathsStore
     public const int MaxEntries = 8;
     private const int MaxFileBytes = 2 * 1024 * 1024;
     private static readonly SemaphoreSlim Gate = new(1, 1);
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly string _filePath;
 
     public RecentPathsStore(string? filePath = null)
@@ -60,7 +59,7 @@ public sealed class RecentPathsStore
         await Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() =>
+            return await Task.Run(async () =>
             {
                 var entries = new List<RecentPathEntry>(MaxEntries);
                 try
@@ -80,7 +79,10 @@ public sealed class RecentPathsStore
                 ct.ThrowIfCancellationRequested();
                 if (edit?.Invoke(entries) == true)
                 {
-                    try { Save(entries, ct); }
+                    try
+                    {
+                        await AtomicFile.WriteJsonAsync(_filePath, entries, ct).ConfigureAwait(false);
+                    }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
                         // Return the in-memory result if the profile is read-only.
@@ -99,7 +101,7 @@ public sealed class RecentPathsStore
     {
         using var stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         if (stream.Length > MaxFileBytes) return;
-        var records = JsonSerializer.Deserialize<RecentPathEntry?[]>(stream, Json);
+        var records = JsonSerializer.Deserialize<RecentPathEntry?[]>(stream, JsonSerializerOptions.Web);
         if (records is null) return;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var record in records)
@@ -112,24 +114,6 @@ public sealed class RecentPathsStore
             else if (Path.GetPathRoot(path) is { } root && !Directory.Exists(root))
                 entries.Add(record with { FullPath = path }); // disconnected drive or network share
             if (entries.Count == MaxEntries) break;
-        }
-    }
-
-    private void Save(List<RecentPathEntry> entries, CancellationToken ct)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(_filePath)!);
-        string temp = $"{_filePath}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                JsonSerializer.Serialize(stream, entries, Json);
-            ct.ThrowIfCancellationRequested();
-            File.Move(temp, _filePath, overwrite: true);
-        }
-        finally
-        {
-            try { if (File.Exists(temp)) File.Delete(temp); }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
     }
 

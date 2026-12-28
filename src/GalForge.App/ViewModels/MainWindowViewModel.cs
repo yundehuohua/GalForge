@@ -201,8 +201,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public string AnimationTimeLabel => $"{AnimationTimeSeconds:0.00}s / {AnimationDurationSeconds:0.00}s";
 
     // Multi-frame preview support (for .g00 / .pimg / .hg3 / .crx decoded image sets)
-    private BitmapInterop.PremulBgraFrame[] _previewSubFrames = [];
-    private string[] _previewSubFrameMeta = [];
     [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewSubImageLabel), nameof(HasMultiplePreviewFrames)),
      NotifyCanExecuteChangedFor(nameof(PrevPreviewFrameCommand)), NotifyCanExecuteChangedFor(nameof(NextPreviewFrameCommand))]
     private int _previewSubImageIndex;
@@ -320,6 +318,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         // Default DI construction permits a headless host to inject isolated stores before initialization.
         if (settingsStore is not null) ApplySettings(settingsStore.Load());
         _registry = registry;
+        _previewLoader = new ResourcePreviewLoader(registry);
         _detector = detector;
         _extractor = extractor;
         _extractionService = extractionService;
@@ -667,31 +666,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         }
     }
 
-    private static async Task WriteFileAtomicallyAsync(string outputPath, byte[] data, CancellationToken ct)
-    {
-        string fullPath = Path.GetFullPath(outputPath);
-        string? dir = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        string tempPath = Path.Combine(dir ?? ".", $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
-        try
-        {
-            await File.WriteAllBytesAsync(tempPath, data, ct).ConfigureAwait(false);
-            ct.ThrowIfCancellationRequested();
-            File.Move(tempPath, fullPath, overwrite: true);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(tempPath)) File.Delete(tempPath);
-            }
-            catch
-            {
-                // Best-effort cleanup of temp file.
-            }
-        }
-    }
-
     private long BeginBusyOperation(bool indeterminate, out CancellationTokenSource cts)
     {
         if (!CanOpenRoot) throw new InvalidOperationException("当前任务正在进行中或窗口正在关闭");
@@ -814,12 +788,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         IsAudioPlaying = IsAudioPaused = HasAudioPreview = false;
         StopAndDisposeAnimationSession();
         _previewSubFrames = [];
-        _previewSubFrameMeta = [];
-        var oldPreview = PreviewBitmap;
-        PreviewBitmap = null;
-        oldPreview?.Dispose();
-        var oldStudio = StudioPreviewBitmap;
-        StudioPreviewBitmap = null;
-        oldStudio?.Dispose();
+        ReplacePreviewBitmap(null);
+        ReplaceStudioBitmap(null);
     }
 }

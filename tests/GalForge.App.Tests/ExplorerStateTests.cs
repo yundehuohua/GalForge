@@ -7,6 +7,32 @@ namespace GalForge.App.Tests;
 [Collection("ViewModels")]
 public sealed class ExplorerStateTests(ViewModelHost host)
 {
+    [Fact]
+    public Task SelectionExpandsFoldersOnceWhileCurrentListStaysFlat() => host.Run(async (vm, dir) =>
+    {
+        var input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        var child = Directory.CreateDirectory(Path.Combine(input, "parts")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(child, "body.txt"), "body");
+        await File.WriteAllTextAsync(Path.Combine(input, "title.txt"), "title");
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.DecodeImagesOnExtract = false;
+        var folder = vm.VisibleEntries.Single(item => item.Name == "parts");
+        vm.UpdateSelectedFileNodes([folder, folder]);
+
+        var selected = Path.Combine(dir, "selected");
+        await vm.ExtractSelectedAsync(selected);
+        Assert.Equal("body", await File.ReadAllTextAsync(Path.Combine(selected, "parts", "body.txt")));
+        Assert.False(File.Exists(Path.Combine(selected, "title.txt")));
+        Assert.Contains("成功 1, 失败 0", vm.StatusText);
+        Assert.False(vm.IsBusy);
+
+        var listed = Path.Combine(dir, "listed");
+        await vm.ExtractCurrentListAsync(listed);
+        Assert.Equal("title", await File.ReadAllTextAsync(Path.Combine(listed, "title.txt")));
+        Assert.False(Directory.Exists(Path.Combine(listed, "parts")));
+        Assert.False(vm.IsBusy);
+    });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
