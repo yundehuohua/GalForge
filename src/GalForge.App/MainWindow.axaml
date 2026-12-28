@@ -318,9 +318,9 @@
                 </WrapPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                  <Button Classes="ghost small" Content="完整识别" Command="{Binding InspectFullyCommand}"
+                  <Button Classes="ghost small" Content="全局扫描" Command="{Binding InspectFullyCommand}"
                           IsEnabled="{Binding CanOpenRoot}"
-                          ToolTip.Tip="从根目录重新打开并深入扫描子目录和未知条目。外置盘可能较慢，可随时取消。" />
+                          ToolTip.Tip="当前层已自动识别。点击将返回根目录并额外扫描其子目录中的引擎特征，可随时取消。" />
                   <Button Classes="ghost small"
                           IsVisible="{Binding DetectedEngines.Count, Converter={x:Static conv:GfConverters.IsPositive}}"
                           ToolTip.Tip="查看识别到的引擎详情与样本定位">

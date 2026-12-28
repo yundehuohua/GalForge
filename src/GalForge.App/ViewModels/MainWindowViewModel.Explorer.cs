@@ -395,7 +395,7 @@ public sealed partial class MainWindowViewModel
         CanNavigateForward = _forwardStack.Count > 0;
         var summary = BuildFolderSummary(target.Node, items, target.Parent is null ? OpenedRootPath : null);
         CurrentFolderSummary = summary;
-        UpdateSuggestedJumpHint(target, summary);
+        ShowLevelReport(target);
         StatusText = $"{summary.Path} · {items.Count:N0} 项";
 
         if (selectAfter is { } sel)
@@ -447,6 +447,18 @@ public sealed partial class MainWindowViewModel
         {
             var vfs = _vfs;
             if (vfs is null || TreeRoots.Count == 0 || string.IsNullOrWhiteSpace(relativePath)) return;
+
+            if (_showingLevelReport)
+            {
+                bool inArchive = IsInsideArchive(_committedTreeNode);
+                var row = _allCurrentEntries.FirstOrDefault(n =>
+                    string.Equals(inArchive ? n.DisplayPath : n.Name, relativePath, StringComparison.Ordinal));
+                if (row is null) return;
+                SelectedTabIndex = 0;
+                ResetEntryFilters();
+                SelectRow(row);
+                return;
+            }
 
             string[] segments = relativePath.Replace('\\', '/')
                 .Split('/', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -606,6 +618,11 @@ public sealed partial class MainWindowViewModel
             if (!CanOpenRoot) return;
             var vfs = _vfs;
             if (vfs is null || SelectedTreeNode is not { IsPlaceholder: false } current) return;
+            if (current.Parent is null && current.Node.Kind == VfsNodeKind.File && !UiFormat.IsContainer(current.Node))
+            {
+                await OpenPathAsync(OpenedRootPath, switchToExplorer: false);
+                return;
+            }
             using (var read = new BrowseActivity(this, _navCts?.Token ?? _lifetime.Token, current.Node.Name))
             {
                 await vfs.InvalidateArchiveAsync(current.Node.Id, read.Token);
@@ -808,9 +825,9 @@ public sealed partial class MainWindowViewModel
     }
 
     public Task<bool> OpenPathAsync(string path, bool switchToExplorer = true) =>
-        OpenRootCoreAsync(path, switchToExplorer, quick: true);
+        OpenRootCoreAsync(path, switchToExplorer, scanEntireRoot: false);
 
-    private async Task<bool> OpenRootCoreAsync(string path, bool switchToExplorer, bool quick)
+    private async Task<bool> OpenRootCoreAsync(string path, bool switchToExplorer, bool scanEntireRoot)
     {
         if (!CanOpenRoot || string.IsNullOrWhiteSpace(path)) return false;
         CancelReads();
@@ -823,7 +840,7 @@ public sealed partial class MainWindowViewModel
         {
             var ctx = await WaitForReadAsync(Task.Run(() => BuildContext(path, ct, read), ct), ct);
             var opened = await WaitForReadAsync(
-                VirtualFileSystem.OpenPathAsync(path, _registry, ctx, quickBrowse: quick).AsTask(), ct,
+                VirtualFileSystem.OpenForExplorerAsync(path, _registry, ctx).AsTask(), ct,
                 static late => late.IsSuccess ? DisposeVfsAsync(late.Value) : Task.CompletedTask);
             if (!opened.IsSuccess)
             {
@@ -857,7 +874,7 @@ public sealed partial class MainWindowViewModel
                 items = listing.Value;
             }
 
-            var reportRes = quick ? default : await WaitForReadAsync(_detector.InspectDirectoryAsync(path, ctx).AsTask(), ct);
+            var reportRes = !scanEntireRoot ? default : await WaitForReadAsync(_detector.InspectDirectoryAsync(path, ctx).AsTask(), ct);
             var discovered = await WaitForReadAsync(Task.Run(() => PlaintextConfigKeyDetector.TryScanGameFolder(path), ct), ct);
             ct.ThrowIfCancellationRequested();
             if (IsClosing || opSeq != Volatile.Read(ref _busyOpSeq)) return false;
@@ -874,8 +891,6 @@ public sealed partial class MainWindowViewModel
             RootLabel = _vfs.RootLabel;
             HasOpenedRoot = true;
             if (switchToExplorer) SelectedTabIndex = 0;
-            if (quick) InspectionSummary = "快速浏览 · 正在抽样识别…";
-            else ApplyInspection(reportRes, quick: false);
 
             TreeRoots.Add(root);
             SetTreeSelection(root);
@@ -896,7 +911,7 @@ public sealed partial class MainWindowViewModel
                 root.Node.Kind == VfsNodeKind.Directory, DateTimeOffset.UtcNow);
             RecentPaths.ReplaceAll(RecentPaths.Prepend(recent).DistinctBy(r => r.FullPath, StringComparer.OrdinalIgnoreCase)
                 .Take(RecentPathsStore.MaxEntries).ToArray());
-            if (quick) _ = Track(SampleAfterOpenAsync(path, _vfs, _navCts.Token));
+            if (scanEntireRoot) ApplyInspection(reportRes);
             _ = Track(AddRecentAsync(recent, _lifetime.Token));
             return true;
         }

@@ -56,7 +56,8 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         ct.ThrowIfCancellationRequested();
         var prefix = new byte[(int)Math.Clamp(source.Length, 0, 4096)];
         int read = prefix.Length == 0 ? 0 : await source.ReadAtAsync(0, prefix, ct).ConfigureAwait(false);
-        if (read > 0 && VideoFormatSniffer.Detect(node.Name, prefix.AsSpan(0, read)) is { } video)
+        var video = read > 0 ? VideoFormatSniffer.Detect(node.Name, prefix.AsSpan(0, read)) : null;
+        if (video is { SignatureMatched: true })
             return new ResourcePreview.Video(video);
 
         var ctx = context.WithCompanionResolver(vfs.CreateCompanionResolver(node.Id));
@@ -83,7 +84,8 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         }
 
         string ext = Path.GetExtension(node.Name).ToLowerInvariant();
-        if (source.Length <= MaxEncodedBytes && ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif")
+        if (source.Length <= MaxEncodedBytes && node.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewImage) &&
+            ext is ".png" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif")
             return await LoadBitmapAsync(node, source, diagnostic, ct).ConfigureAwait(false);
 
         if (registry.MatchAudio(node.Name, source, ctx.Limits) is { } audio)
@@ -100,7 +102,8 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
             note ??= $"音频解码提示：{decoded.Error!.Message}";
         }
 
-        if (source.Length <= MaxEncodedBytes && ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".hca" or ".adx" or ".wem")
+        if (source.Length <= MaxEncodedBytes && node.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewAudio) &&
+            ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".hca" or ".adx" or ".wem")
         {
             var raw = await source.ReadAllBytesBoundedAsync(MaxEncodedBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
@@ -126,6 +129,9 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
             return new ResourcePreview.Text(content, $"{node.Name} · 编码={encoding} · {UiFormat.Size(node.Size)}",
                 truncated, truncated ? UiFormat.TextPreviewLimit(length) : null);
         }
+
+        if (video is not null)
+            return new ResourcePreview.Video(video);
 
         int peek = (int)Math.Min(source.Length, 512);
         var head = await ReadPrefixAsync(source, prefix, read, peek, ct).ConfigureAwait(false);

@@ -42,14 +42,15 @@ public sealed class VideoEntryPreviewTests(ViewModelHost host)
     });
 
     [Fact]
-    public Task LargeArchiveVideoIsPromotedAfterSelectedPreview() => host.Run(async (vm, dir) =>
+    public Task LargeArchiveVideoIsDetectedBeforeSelection() => host.Run(async (vm, dir) =>
     {
         string archivePath = Path.Combine(dir, "large.stub");
         await File.WriteAllBytesAsync(archivePath, [1]);
 
         Assert.True(await vm.OpenPathAsync(archivePath), vm.StatusText);
         var node = Assert.Single(vm.VisibleEntries, n => n.Name == "movie.bin");
-        Assert.True((node.Capabilities & ArchiveEntryCapabilities.PreviewVideo) == 0);
+        Assert.True((node.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0);
+        Assert.Equal(1, vm.CurrentFolderSummary?.Videos);
 
         vm.SelectedFileNode = node;
         await ViewModelHost.WaitForPreview(vm);

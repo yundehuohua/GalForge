@@ -29,6 +29,9 @@ public sealed record VfsNode(
     string? EngineFamily = null,
     IReadOnlyDictionary<string, string>? Metadata = null)
 {
+    /// <summary>Detected entry format. FormatId retains the owning archive for extraction.</summary>
+    public string? ContentFormatId { get; init; }
+
     /// <summary>Archive entries are shown with their archive-relative path so same-named files in different folders stay distinguishable.</summary>
     public string ListLabel => Kind is VfsNodeKind.ArchiveEntry or VfsNodeKind.Archive &&
         DisplayPath.Length > Name.Length && DisplayPath.EndsWith("/" + Name, StringComparison.Ordinal)

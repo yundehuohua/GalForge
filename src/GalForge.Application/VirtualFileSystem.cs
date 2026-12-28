@@ -31,13 +31,19 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     public string RootLabel { get; }
     public VfsNode Root { get; }
 
-    private readonly bool _quickBrowse;
+    private enum ListingMode { Standard, Quick, Explorer }
+
+    private readonly ListingMode _mode;
+    private readonly ConcurrentDictionary<string, LevelReport> _reports = new(StringComparer.Ordinal);
+
+    public LevelReport? GetLevelReport(VfsNodeId id) => _reports.GetValueOrDefault(id.Value);
+
     private readonly HashSet<string> _archiveExtensions;
 
-    private VirtualFileSystem(FormatRegistry registry, string rootPath, VfsNode root, NodeRecord rootRecord, bool quickBrowse)
+    private VirtualFileSystem(FormatRegistry registry, string rootPath, VfsNode root, NodeRecord rootRecord, ListingMode mode)
     {
         _registry = registry;
-        _quickBrowse = quickBrowse;
+        _mode = mode;
         _archiveExtensions = registry.ArchiveFormats.SelectMany(f => f.KnownExtensions)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         _rootPath = rootPath;
@@ -50,15 +56,23 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         string path,
         FormatRegistry registry,
         OperationContext context,
-        bool quickBrowse = false)
+        bool quickBrowse = false) =>
+        OpenAsync(path, registry, context, quickBrowse ? ListingMode.Quick : ListingMode.Standard);
+
+    public static ValueTask<Result<VirtualFileSystem>> OpenForExplorerAsync(
+        string path, FormatRegistry registry, OperationContext context) =>
+        OpenAsync(path, registry, context, ListingMode.Explorer);
+
+    private static ValueTask<Result<VirtualFileSystem>> OpenAsync(
+        string path, FormatRegistry registry, OperationContext context, ListingMode mode)
     {
         ArgumentNullException.ThrowIfNull(registry);
         context.CancellationToken.ThrowIfCancellationRequested();
 
-        return new(Task.Run(() => OpenPath(path, registry, context, quickBrowse), context.CancellationToken));
+        return new(Task.Run(() => OpenPath(path, registry, context, mode), context.CancellationToken));
     }
 
-    private static Result<VirtualFileSystem> OpenPath(string path, FormatRegistry registry, OperationContext context, bool quickBrowse)
+    private static Result<VirtualFileSystem> OpenPath(string path, FormatRegistry registry, OperationContext context, ListingMode mode)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(path))
@@ -80,7 +94,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             if (string.IsNullOrEmpty(name)) name = fullPath;
             var node = new VfsNode(id, null, name, "/", VfsNodeKind.Directory, null, ArchiveEntryCapabilities.Directory);
             var rec = new NodeRecord(node, HostPath: fullPath, HostRoot: fullPath, SessionKey: null, Entry: null, Depth: 0);
-            return Result<VirtualFileSystem>.Ok(new VirtualFileSystem(registry, fullPath, node, rec, quickBrowse));
+            return Result<VirtualFileSystem>.Ok(new VirtualFileSystem(registry, fullPath, node, rec, mode));
         }
 
         if (File.Exists(fullPath))
@@ -93,29 +107,47 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             string? family = null;
             var kind = VfsNodeKind.File;
 
+            LevelReport? singleReport = null;
             using (var file = new FileBinarySource(fullPath))
             {
-                using var prefix = ProbeSource.Wrap(file, context.Limits);
-                IBinarySource src = prefix ?? (IBinarySource)file;
-                var arch = registry.MatchArchive(fi.Name, src, context.Limits);
-                if (arch is not null)
+                if (mode == ListingMode.Explorer)
                 {
-                    kind = VfsNodeKind.Archive;
-                    caps |= ArchiveEntryCapabilities.NestedArchive;
-                    if (arch.Value.Format is ICompanionGroupFormat) caps |= ArchiveEntryCapabilities.CompanionGroup;
-                    if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
-                    formatId = arch.Value.Format.FormatId;
-                    family = arch.Value.Format.EngineFamily;
+                    var inspection = new LevelInspection(registry, context);
+                    var detected = inspection.Probe(fi.Name, fi.Name, file, caps | ClassifyByExtension(fi.Name));
+                    caps = detected.Capabilities;
+                    formatId = detected.FormatId;
+                    family = detected.Family;
+                    if ((caps & ArchiveEntryCapabilities.NestedArchive) != 0)
+                        kind = VfsNodeKind.Archive;
+                    else
+                        singleReport = inspection.Finish();
                 }
                 else
                 {
-                    caps |= ClassifyMediaCapabilities(registry, fi.Name, src, context.Limits);
+                    using var prefix = ProbeSource.Wrap(file, context.Limits);
+                    IBinarySource src = prefix ?? (IBinarySource)file;
+                    var arch = registry.MatchArchive(fi.Name, src, context.Limits);
+                    if (arch is not null)
+                    {
+                        kind = VfsNodeKind.Archive;
+                        caps |= ArchiveEntryCapabilities.NestedArchive;
+                        if (arch.Value.Format is ICompanionGroupFormat) caps |= ArchiveEntryCapabilities.CompanionGroup;
+                        if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
+                        formatId = arch.Value.Format.FormatId;
+                        family = arch.Value.Format.EngineFamily;
+                    }
+                    else
+                    {
+                        caps |= ClassifyMediaCapabilities(registry, fi.Name, src, context.Limits);
+                    }
                 }
             }
 
             var node = new VfsNode(id, null, fi.Name, fi.Name, kind, fi.Length, caps, formatId, family);
             var rec = new NodeRecord(node, HostPath: fullPath, HostRoot: hostRoot, SessionKey: null, Entry: null, Depth: 0);
-            return Result<VirtualFileSystem>.Ok(new VirtualFileSystem(registry, hostRoot, node, rec, quickBrowse));
+            var vfs = new VirtualFileSystem(registry, hostRoot, node, rec, mode);
+            if (singleReport is not null) vfs._reports[id.Value] = singleReport;
+            return Result<VirtualFileSystem>.Ok(vfs);
         }
 
         return Result<VirtualFileSystem>.Fail(DiagnosticCode.IoError, $"Path does not exist: {fullPath}", fullPath);
@@ -172,6 +204,13 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                     return Result<IReadOnlyList<VfsNode>>.Ok(cachedChildren);
                 }
 
+                var inspection = _mode == ListingMode.Explorer
+                    ? new LevelInspection(
+                        _registry,
+                        rec.Node.Kind == VfsNodeKind.Directory
+                            ? context
+                            : context.WithCompanionResolver(CreateCompanionResolver(nodeId)))
+                    : null;
                 if (rec.Node.Kind == VfsNodeKind.Directory && rec.HostPath is not null)
                 {
                     if (!ValidateHostNodePath(rec.HostRoot, rec.HostPath, out var pathErr))
@@ -198,7 +237,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                             return Result<IReadOnlyList<VfsNode>>.Fail(DiagnosticCode.ResourceLimitExceeded,
                                 $"Directory entry count exceeds limit ({context.Limits.MaxEntryCount}).", rec.HostPath);
                         if ((pending.Count & 63) == 0)
-                            context.Progress?.Report(new("browse.directory", pending.Count, CurrentItem: info.Name));
+                            context.Progress?.Report(new(inspection is null ? "browse.directory" : "browse.formats", pending.Count, CurrentItem: info.Name));
 
                         var childId = NewNodeId();
                         string rel = CombineDisplay(rec.Node.DisplayPath, info.Name);
@@ -215,11 +254,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                         string? formatId = null;
                         string? family = null;
                         var hint = ClassifyByExtension(fi.Name);
-                        bool candidate = _archiveExtensions.Contains(fi.Extension) ||
-                            ClassifyByExtension(fi.Name, nested: true).HasFlag(ArchiveEntryCapabilities.NestedArchive);
-                        if (_quickBrowse && (fi.Attributes.HasFlag(FileAttributes.Offline) ||
-                            (!candidate && (hint != ArchiveEntryCapabilities.None || sampled++ >= 24))))
+                        bool candidate = _mode == ListingMode.Quick && (_archiveExtensions.Contains(fi.Extension) ||
+                            ClassifyByExtension(fi.Name, nested: true).HasFlag(ArchiveEntryCapabilities.NestedArchive));
+                        if ((_mode != ListingMode.Standard && fi.Attributes.HasFlag(FileAttributes.Offline)) ||
+                            (_mode == ListingMode.Quick && !candidate && (hint != ArchiveEntryCapabilities.None || sampled++ >= 24)))
                         {
+                            inspection?.Skip();
                             caps |= hint;
                             if (fi.Extension.ToLowerInvariant() is ".g00" or ".hg3" or ".pna")
                                 caps |= ArchiveEntryCapabilities.SpriteMetadata;
@@ -229,25 +269,37 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                             try
                             {
                                 using var input = new FileBinarySource(fi.FullName);
-                                using var prefix = ProbeSource.Wrap(input, context.Limits);
-                                IBinarySource src = prefix ?? (IBinarySource)input;
-                                var arch = _registry.MatchArchive(fi.Name, src, context.Limits);
-                                if (arch is not null)
+                                if (inspection is not null)
                                 {
-                                    kind = VfsNodeKind.Archive;
-                                    caps |= ArchiveEntryCapabilities.NestedArchive;
-                                    if (arch.Value.Format is ICompanionGroupFormat) caps |= ArchiveEntryCapabilities.CompanionGroup;
-                                    if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
-                                    formatId = arch.Value.Format.FormatId;
-                                    family = arch.Value.Format.EngineFamily;
+                                    var detected = inspection.Probe(fi.Name, fi.Name, input, caps | hint);
+                                    caps = detected.Capabilities;
+                                    formatId = detected.FormatId;
+                                    family = detected.Family;
+                                    if ((caps & ArchiveEntryCapabilities.NestedArchive) != 0) kind = VfsNodeKind.Archive;
                                 }
                                 else
-                                    caps |= ClassifyMediaCapabilities(_registry, fi.Name, src, context.Limits);
+                                {
+                                    using var prefix = ProbeSource.Wrap(input, context.Limits);
+                                    IBinarySource src = prefix ?? (IBinarySource)input;
+                                    var arch = _registry.MatchArchive(fi.Name, src, context.Limits);
+                                    if (arch is not null)
+                                    {
+                                        kind = VfsNodeKind.Archive;
+                                        caps |= ArchiveEntryCapabilities.NestedArchive;
+                                        if (arch.Value.Format is ICompanionGroupFormat) caps |= ArchiveEntryCapabilities.CompanionGroup;
+                                        if (arch.Value.Probe.IsProtected) caps |= ArchiveEntryCapabilities.Protected;
+                                        formatId = arch.Value.Format.FormatId;
+                                        family = arch.Value.Format.EngineFamily;
+                                    }
+                                    else
+                                        caps |= ClassifyMediaCapabilities(_registry, fi.Name, src, context.Limits);
+                                }
                             }
                             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                             {
                                 // One locked file can still be listed. Don't keep opening files on a missing drive.
                                 if (!Directory.Exists(rec.HostPath)) throw;
+                                inspection?.Skip();
                                 caps |= hint;
                             }
                         }
@@ -261,7 +313,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                         return dir != 0 ? dir : StringComparer.OrdinalIgnoreCase.Compare(a.Node.Name, b.Node.Name);
                     });
 
-                    return PublishChildren(nodeId, pending, context.CancellationToken);
+                    return PublishChildren(nodeId, pending, inspection, context.CancellationToken);
                 }
 
                 if (rec.Node.Kind == VfsNodeKind.Archive || (rec.Node.Capabilities & ArchiveEntryCapabilities.NestedArchive) != 0)
@@ -291,8 +343,8 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                     {
                         context.CancellationToken.ThrowIfCancellationRequested();
                         count++;
-                        if ((count & 127) == 1)
-                            context.Progress?.Report(new("browse.entries", count, CurrentItem: rec.Node.Name));
+                        if ((count & 63) == 1)
+                            context.Progress?.Report(new(inspection is null ? "browse.entries" : "browse.formats", count, CurrentItem: entry.NormalizedPath));
                         if (count > context.Limits.MaxEntryCount)
                         {
                             return Result<IReadOnlyList<VfsNode>>.Fail(
@@ -310,28 +362,50 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                             ? entry.Capabilities
                             : entry.Capabilities | ClassifyByExtension(entry.NormalizedPath, nested: true);
                         if (rec.Node.IsCompanionGroup) caps &= ~ArchiveEntryCapabilities.NestedArchive;
-                        if (inspect && (caps & ArchiveEntryCapabilities.NestedArchive) != 0)
+                        string? contentFormat = null;
+                        if (inspection is not null)
                         {
-                            caps = await VerifyNestedArchiveAsync(_registry, session, entry, caps, context).ConfigureAwait(false);
-                        }
-                        // Some sessions decompress the entire entry on OpenEntrySourceAsync.
-                        // Keep listing I/O bounded. Preview and extraction still inspect the selected data.
-                        long cost = Math.Max(entry.PackedSize ?? 0, entry.UnpackedSize ?? long.MaxValue);
-                        if (inspect && (!_quickBrowse || (samplesLeft > 0 && cost >= 0 && cost <= sampleBytesLeft &&
-                            (caps & ArchiveEntryCapabilities.NestedArchive) == 0)) &&
-                            (caps & (ArchiveEntryCapabilities.PreviewImage |
-                                                  ArchiveEntryCapabilities.PreviewAudio |
-                                                  ArchiveEntryCapabilities.PreviewText |
-                                                  ArchiveEntryCapabilities.PreviewVideo |
-                                                  ArchiveEntryCapabilities.SpriteMetadata)) == 0 &&
-                            !string.Equals(entry.Metadata?.GetValueOrDefault("xp3.protected"), "true", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (_quickBrowse)
+                            if ((caps & ArchiveEntryCapabilities.Directory) != 0)
                             {
-                                samplesLeft--;
-                                sampleBytesLeft -= cost;
+                                // Directory entries inside an archive are not files; do not count them as skipped.
                             }
-                            caps |= await SniffEntryCapabilitiesAsync(_registry, session, entry, context).ConfigureAwait(false);
+                            else if (!inspect || (caps & ArchiveEntryCapabilities.Protected) != 0)
+                            {
+                                inspection.Skip();
+                            }
+                            else
+                            {
+                                var detected = await inspection.ProbeEntryAsync(session, entry, caps, !rec.Node.IsCompanionGroup)
+                                    .ConfigureAwait(false);
+                                caps = detected.Capabilities;
+                                contentFormat = detected.FormatId;
+                            }
+                        }
+                        else
+                        {
+                            if (inspect && (caps & ArchiveEntryCapabilities.NestedArchive) != 0)
+                            {
+                                caps = await VerifyNestedArchiveAsync(_registry, session, entry, caps, context).ConfigureAwait(false);
+                            }
+                            // Some sessions decompress the entire entry on OpenEntrySourceAsync.
+                            // Keep listing I/O bounded. Preview and extraction still inspect the selected data.
+                            long cost = Math.Max(entry.PackedSize ?? 0, entry.UnpackedSize ?? long.MaxValue);
+                            if (inspect && (_mode != ListingMode.Quick || (samplesLeft > 0 && cost >= 0 && cost <= sampleBytesLeft &&
+                                (caps & ArchiveEntryCapabilities.NestedArchive) == 0)) &&
+                                (caps & (ArchiveEntryCapabilities.PreviewImage |
+                                                      ArchiveEntryCapabilities.PreviewAudio |
+                                                      ArchiveEntryCapabilities.PreviewText |
+                                                      ArchiveEntryCapabilities.PreviewVideo |
+                                                      ArchiveEntryCapabilities.SpriteMetadata)) == 0 &&
+                                !string.Equals(entry.Metadata?.GetValueOrDefault("xp3.protected"), "true", StringComparison.OrdinalIgnoreCase))
+                            {
+                                if (_mode == ListingMode.Quick)
+                                {
+                                    samplesLeft--;
+                                    sampleBytesLeft -= cost;
+                                }
+                                caps |= await SniffEntryCapabilitiesAsync(_registry, session, entry, context).ConfigureAwait(false);
+                            }
                         }
                         var kind = (caps & ArchiveEntryCapabilities.NestedArchive) != 0
                             ? VfsNodeKind.Archive
@@ -347,12 +421,15 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                             caps,
                             session.FormatId,
                             session.EngineFamily,
-                            entry.Metadata);
+                            entry.Metadata)
+                        {
+                            ContentFormatId = contentFormat
+                        };
 
                         pending.Add(new NodeRecord(childNode, null, rec.HostRoot, sessionKey, entry, rec.Depth + 1));
                     }
 
-                    return PublishChildren(nodeId, pending, context.CancellationToken);
+                    return PublishChildren(nodeId, pending, inspection, context.CancellationToken);
                 }
 
                 return Result<IReadOnlyList<VfsNode>>.Ok(Array.Empty<VfsNode>());
@@ -368,7 +445,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         }
     }
 
-    private Result<IReadOnlyList<VfsNode>> PublishChildren(VfsNodeId parent, List<NodeRecord> pending, CancellationToken ct)
+    private Result<IReadOnlyList<VfsNode>> PublishChildren(VfsNodeId parent, List<NodeRecord> pending, LevelInspection? inspection, CancellationToken ct)
     {
         // Publish only a complete listing. A failed or cancelled enumeration leaves no orphan IDs.
         ct.ThrowIfCancellationRequested();
@@ -380,6 +457,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             _nodes[record.Node.Id.Value] = record;
         }
         var snapshot = Array.AsReadOnly(children);
+        if (inspection is not null) _reports[parent.Value] = inspection.Finish();
         _childrenCache[parent.Value] = snapshot;
         return Result<IReadOnlyList<VfsNode>>.Ok(snapshot);
     }
@@ -485,6 +563,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         }
         _autoRecoveryAttempted.TryRemove(key, out _);
         _indexes.TryRemove(key, out _);
+        _reports.TryRemove(key, out _);
         if (_sessions.TryRemove(key, out var session))
             await session.DisposeAsync().ConfigureAwait(false);
     }
@@ -528,6 +607,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             var sessions = _sessions.OrderByDescending(pair => _nodes[pair.Key].Depth).ToArray();
             _sessions.Clear();
             _indexes.Clear();
+            _reports.Clear();
             _childrenCache.Clear();
             _nodes.Clear();
             _autoRecoveryAttempted.Clear();

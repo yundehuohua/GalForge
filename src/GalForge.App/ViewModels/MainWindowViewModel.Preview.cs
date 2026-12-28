@@ -128,7 +128,7 @@ public sealed partial class MainWindowViewModel
 
         bool IsCurrent() => seq == Volatile.Read(ref _previewSeq) && !ct.IsCancellationRequested && ReferenceEquals(vfs, _vfs);
 
-        PreviewInfo = $"{node.Name} ({FormatSize(node.Size)}) · {node.FormatId ?? "原始文件"}";
+        PreviewInfo = $"{node.Name} ({FormatSize(node.Size)}) · {node.ContentFormatId ?? node.FormatId ?? "原始文件"}";
 
         if (node.Kind == VfsNodeKind.Directory)
         {
@@ -160,7 +160,9 @@ public sealed partial class MainWindowViewModel
 
         if ((node.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0)
         {
-            VideoFormatInfo? known = node.Name.EndsWith(".mei", StringComparison.OrdinalIgnoreCase)
+            bool isMei = string.Equals(node.ContentFormatId ?? node.FormatId, "video.entis.mei", StringComparison.OrdinalIgnoreCase) ||
+                         node.Name.EndsWith(".mei", StringComparison.OrdinalIgnoreCase);
+            VideoFormatInfo? known = isMei
                 ? new VideoFormatInfo("video.entis.mei", "Entis MEI 视频", ".mei", true, RequiresSpecializedPlayer: true)
                 : null;
             ApplyVideoPreviewState(known, node.Size);
@@ -253,7 +255,7 @@ public sealed partial class MainWindowViewModel
             InvalidateActivePreview();
         }
         bool failed = _containerFailures.TryGetValue(node.Id.Value, out var failure);
-        PreviewInfo = $"{node.Name} · {UiFormat.Size(node.Size)} · {node.FormatId ?? "封包"}";
+        PreviewInfo = $"{node.Name} · {UiFormat.Size(node.Size)} · {node.ContentFormatId ?? node.FormatId ?? "封包"}";
         if (failed && !UiFormat.IsKeyError(failure!))
         {
             PreviewErrorText = UiFormat.LocalizeDiagnostic(failure!, node.Name);

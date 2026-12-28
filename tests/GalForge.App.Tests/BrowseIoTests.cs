@@ -21,7 +21,7 @@ public sealed class BrowseIoTests(ViewModelHost host)
             string game = Directory.CreateDirectory(Path.Combine(dir, "first")).FullName;
             string other = Directory.CreateDirectory(Path.Combine(dir, "second")).FullName;
             string path = Path.Combine(game, "blocked.slow");
-            await File.WriteAllBytesAsync(path, [1,2,3,4]);
+            await File.WriteAllBytesAsync(path, [1, 2, 3, 4]);
             Assert.True(await vm.OpenPathAsync(game));
             var row = Assert.Single(vm.VisibleEntries);
             var root = vm.SelectedTreeNode;
@@ -94,7 +94,7 @@ public sealed class BrowseIoTests(ViewModelHost host)
         return host.Run(async (vm, dir) =>
         {
             string path = Path.Combine(dir, "interrupted.slow");
-            await File.WriteAllBytesAsync(path, [1,2,3,4]);
+            await File.WriteAllBytesAsync(path, [1, 2, 3, 4]);
             Assert.True(await vm.OpenPathAsync(dir));
             var previous = Assert.Single(vm.VisibleEntries);
             Assert.False(await vm.OpenPathAsync(path));
@@ -108,21 +108,39 @@ public sealed class BrowseIoTests(ViewModelHost host)
     }
 
     [Fact]
-    public Task QuickListingAvoidsInflatingEveryUnknownEntryAndFullInspectionIsAvailable()
+    public Task OpeningArchiveAutomaticallyInspectsAllReadableEntriesIncludingLargeFiles()
     {
         var format = new CountingArchive();
         return host.Run(async (vm, dir) =>
         {
             string path = Path.Combine(dir, "many.slow");
-            await File.WriteAllBytesAsync(path, [1,2,3,4]);
+            await File.WriteAllBytesAsync(path, [1, 2, 3, 4]);
             Assert.True(await vm.OpenPathAsync(path), vm.StatusText);
             Assert.Equal(1001, vm.VisibleEntries.Count);
-            Assert.Equal(24, format.Reads);
-            Assert.Equal(0, format.LargeReads);
+            Assert.Equal(1001, format.Reads);
+            Assert.Equal(1, format.LargeReads);
             await vm.InspectFullyCommand.ExecuteAsync(null);
             Assert.Equal(1001, vm.VisibleEntries.Count);
-            Assert.Equal(1025, format.Reads);
-            Assert.Equal(1, format.LargeReads);
+            Assert.Equal(2002, format.Reads);
+            Assert.Equal(2, format.LargeReads);
+        }, configure: registry => registry.AddArchiveFormat(format));
+    }
+
+    [Fact]
+    public Task UnreadableEntryDoesNotStopInspectionOfLaterFiles()
+    {
+        var format = new CountingArchive { FailOneEntry = true };
+        return host.Run(async (vm, dir) =>
+        {
+            string path = Path.Combine(dir, "partial.slow");
+            await File.WriteAllBytesAsync(path, [1, 2, 3, 4]);
+            Assert.True(await vm.OpenPathAsync(path), vm.StatusText);
+            Assert.Equal(1001, format.Reads);
+            Assert.Equal(1001, vm.VisibleEntries.Count);
+            Assert.Contains("跳过 1 项", vm.InspectionSummary);
+            var last = vm.VisibleEntries.Single(n => n.Name == "1000.unknown");
+            Assert.True(last.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewImage));
+            Assert.Equal(1, vm.CurrentFolderSummary?.Images);
         }, configure: registry => registry.AddArchiveFormat(format));
     }
 
@@ -133,7 +151,7 @@ public sealed class BrowseIoTests(ViewModelHost host)
         try
         {
             for (int i = 0; i < 300; i++)
-                await File.WriteAllBytesAsync(Path.Combine(folder.FullName, $"asset{i:D4}.png"), [1,2,3,4]);
+                await File.WriteAllBytesAsync(Path.Combine(folder.FullName, $"asset{i:D4}.png"), [1, 2, 3, 4]);
             var format = new CountingArchive();
             var registry = new FormatRegistry().AddArchiveFormat(format);
             var ctx = OperationContext.Default;
@@ -161,6 +179,7 @@ public sealed class BrowseIoTests(ViewModelHost host)
         public IReadOnlyList<string> KnownExtensions => [".slow"];
         public bool Stall;
         public bool Disconnect;
+        public bool FailOneEntry;
         public int Reads, LargeReads, Probes;
         public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -198,7 +217,10 @@ public sealed class BrowseIoTests(ViewModelHost host)
             {
                 if (id.Value == 0) format.LargeReads++;
                 format.Reads++;
-                return ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(new byte[] { 1, 2, 3, 4 })));
+                if (format.FailOneEntry && id.Value == 5) throw new InvalidDataException("Truncated entry");
+                byte[] bytes = format.FailOneEntry && id.Value == 1000
+                    ? StandardImagePreviewTests.CreatePngBytes(3, 2) : [1, 2, 3, 4];
+                return ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(bytes)));
             }
 
             public ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId id, OperationContext context)

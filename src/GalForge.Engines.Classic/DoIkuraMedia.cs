@@ -382,24 +382,7 @@ public sealed class StandardMagicImageDecoder()
         if (StandardExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase))
             return false;
         if (s.Length < 12) return false;
-        byte[] head = s.ReadBytesAt(0, (int)Math.Min(64, s.Length));
-        ReadOnlySpan<byte> pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
-        if (head.Length >= 8 && head.AsSpan(0, 8).SequenceEqual(pngSignature))
-            return true;
-        if (head.Length >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF)
-            return true;
-        if (head.Length >= 6 && head[0] == 'G' && head[1] == 'I' && head[2] == 'F' && head[3] == '8' &&
-            (head[4] == '7' || head[4] == '9') && head[5] == 'a')
-            return true;
-        if (head.Length >= 12 && head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F' &&
-            head[8] == 'W' && head[9] == 'E' && head[10] == 'B' && head[11] == 'P')
-            return true;
-        if (head.Length >= 18 && head[0] == 'B' && head[1] == 'M')
-        {
-            uint dib = U32(head, 14);
-            return dib is 12 or 40 or 52 or 56 or 64 or 108 or 124;
-        }
-        return false;
+        return StandardImageSniffer.Detect(s.ReadBytesAt(0, (int)Math.Min(64, s.Length))) is not null;
     }
 
     protected override ValueTask<DecodedImageSet> Decode(string name, IBinarySource s, OperationContext c)
