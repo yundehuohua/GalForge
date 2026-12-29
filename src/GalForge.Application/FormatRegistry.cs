@@ -9,6 +9,7 @@ namespace GalForge.Application;
 public sealed class FormatRegistry
 {
     private readonly List<IArchiveFormat> _archives = new();
+    private readonly List<IArchiveWriter> _writers = new();
     private readonly List<IImageDecoder> _images = new();
     private readonly List<IAudioDecoder> _audio = new();
     private readonly List<ISpriteMetadataReader> _spriteMetadata = new();
@@ -16,6 +17,7 @@ public sealed class FormatRegistry
     private readonly List<ISkeletonAnimationProvider> _animations = new();
 
     public IReadOnlyList<IArchiveFormat> ArchiveFormats => _archives;
+    public IReadOnlyList<IArchiveWriter> ArchiveWriters => _writers;
     public IReadOnlyList<IImageDecoder> ImageDecoders => _images;
     public IReadOnlyList<IAudioDecoder> AudioDecoders => _audio;
     public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => _spriteMetadata;
@@ -27,6 +29,27 @@ public sealed class FormatRegistry
         ArgumentNullException.ThrowIfNull(format);
         _archives.Add(format);
         return this;
+    }
+
+    public FormatRegistry AddArchiveWriter(IArchiveWriter writer)
+    {
+        ArgumentNullException.ThrowIfNull(writer);
+        _writers.Add(writer);
+        return this;
+    }
+
+    public IArchiveWriter? FindArchiveWriter(string formatIdOrExtension)
+    {
+        var byId = _writers.FirstOrDefault(w => w.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
+        if (byId is not null) return byId;
+        var matches = WritersForExtension(formatIdOrExtension).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    internal IEnumerable<IArchiveWriter> WritersForExtension(string extension)
+    {
+        string key = "." + extension.TrimStart('.');
+        return _writers.Where(w => w.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
     }
 
     public FormatRegistry AddImageDecoder(IImageDecoder decoder)

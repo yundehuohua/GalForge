@@ -45,11 +45,14 @@ public static class GalForgeServices
                 f => registry.AddArchiveFormat(f),
                 d => registry.AddImageDecoder(d),
                 a => registry.AddAudioDecoder(a));
+            ClassicWriterRegistration.Register(w => registry.AddArchiveWriter(w));
+            ModernWriterRegistration.Register(w => registry.AddArchiveWriter(w));
             return registry;
         });
         services.AddSingleton<EngineDetector>();
         services.AddSingleton<ISpriteCompositor>(_ => StudioRegistration.CreateCompositor());
         services.AddSingleton<ExtractionOrchestrator>();
+        services.AddSingleton<ArchiveRepackService>();
         return services;
     }
 

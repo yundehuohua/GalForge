@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Application;
+using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
@@ -30,6 +31,11 @@ string command = args[0].ToLowerInvariant();
 var parsed = CliArgs.Parse(args[1..]);
 if (parsed.Errors.Count > 0)
 {
+    if (command == "pack" && parsed.Json)
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData, string.Join(" ", parsed.Errors)), true, jsonOptions);
+        return 2;
+    }
     foreach (string error in parsed.Errors)
     {
         Console.Error.WriteLine($"Argument error: {error}");
@@ -71,6 +77,7 @@ try
         "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
         "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
         "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
+        "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), jsonOptions),
         "runtime-key" => await RunRuntimeKeyAsync(parsed, runtimeKeyExtractor, catalog, ctx, jsonOptions),
         "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
         "render-anim" => await RunRenderAnimAsync(parsed, registry, compositor, extractionService, ctx, jsonOptions),
@@ -257,6 +264,57 @@ static async Task<int> RunExtractAsync(
     }
 
     return totalFailed == 0 ? 0 : 1;
+}
+
+static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, ArchiveRepackService service,
+    JsonSerializerOptions jsonOptions)
+{
+    if (cli.ListFormats && cli.Positionals.Count == 0 && cli.Output is null)
+    {
+        if (cli.Json)
+            Console.WriteLine(JsonSerializer.Serialize(registry.ArchiveWriters, jsonOptions));
+        else
+            foreach (var writer in registry.ArchiveWriters)
+                Console.WriteLine($"{writer.FormatId,-26} {string.Join(", ", writer.SupportedExtensions),-12} {writer.DisplayName}" +
+                    (writer.SupportsCompression ? " (compression)" : ""));
+        return 0;
+    }
+    if (cli.ListFormats || cli.Positionals.Count != 1 || string.IsNullOrWhiteSpace(cli.Output))
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
+            "Usage: galforge pack --list-formats | galforge pack <input-dir> --output <archive-path> [--format <id>]"),
+            cli.Json, jsonOptions);
+        return 2;
+    }
+
+    using var cancellation = new CancellationTokenSource();
+    void Cancel(object? sender, ConsoleCancelEventArgs e)
+    {
+        e.Cancel = true;
+        cancellation.Cancel();
+    }
+    Console.CancelKeyPress += Cancel;
+    try
+    {
+        var result = await service.RepackAsync(cli.Positionals[0], cli.Output, cli.Format,
+            new ArchiveWriteOptions(cli.Compress ?? true, cli.Variant), cli.Overwrite,
+            new OperationContext { CancellationToken = cancellation.Token });
+        if (!result.IsSuccess)
+        {
+            OutputError(result.Error!, cli.Json, jsonOptions);
+            return 1;
+        }
+        var summary = result.Value;
+        Console.WriteLine(cli.Json ? JsonSerializer.Serialize(summary, jsonOptions)
+            : $"Packed {summary.EntryCount} files into {summary.OutputPath} ({summary.FormatId}, {summary.OutputBytes:N0} bytes).");
+        return 0;
+    }
+    catch (OperationCanceledException)
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Packing cancelled."), cli.Json, jsonOptions);
+        return 130;
+    }
+    finally { Console.CancelKeyPress -= Cancel; }
 }
 
 static async Task<int> RunComposeAsync(
@@ -890,6 +948,9 @@ static void PrintHelp()
           detect <path> [--json]                            Inspect a game folder or archive
           list <path> [--json] [--key k=v]                  List files/entries via VFS
           extract <path> --output <dir> [options]           Extract files safely
+          pack --list-formats [--json]                      List writable archive formats
+          pack <input-dir> --output <archive-path> [options]
+                                                            Pack a directory into an archive
           runtime-key <game-folder> --exe <path> --format <id> --key-name <name>
                                                             Launch/attach, instrument archive reads, and scan memory for keys
           compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants
@@ -901,7 +962,11 @@ static void PrintHelp()
           --decode-images        Auto-decode supported images to PNG during extract
           --decode-scripts       Decode BGI/Ethornell DSC scripts and script tables to readable TXT
           --flat                 Do not preserve archive subdirectories
-          --overwrite            Allow extract or render-anim to replace existing output files
+          --overwrite            Allow pack, extract or render-anim to replace existing output files
+          --format, -f <id>      Archive format for pack (inferred from extension when unique)
+          --compress | --no-compress
+                                 Enable (default) or disable XP3 / ZIP compression
+          --variant <name>       PFS v8 (default) or v6, BGI v1 (default) or arc20
           --format, -f png|webp|psd  Output format for compose
           --trim                 Trim transparent margins on compose
           --rle                  Use PackBits RLE compression for PSD output
@@ -969,6 +1034,9 @@ internal sealed class CliArgs
     public bool Save { get; private set; }
     public bool ShowSecret { get; private set; }
     public bool Overwrite { get; private set; }
+    public bool ListFormats { get; private set; }
+    public bool? Compress { get; private set; }
+    public string? Variant { get; private set; }
 
     public static CliArgs Parse(string[] args)
     {
@@ -992,6 +1060,16 @@ internal sealed class CliArgs
             switch (a)
             {
                 case "--json": r.Json = true; break;
+                case "--list-formats": r.ListFormats = true; break;
+                case "--compress" or "--no-compress":
+                    bool compress = a == "--compress";
+                    if (r.Compress.HasValue && r.Compress != compress)
+                        r.Errors.Add("--compress and --no-compress cannot be combined.");
+                    r.Compress = compress;
+                    break;
+                case "--variant":
+                    if (TryTakeValue(a, ref i, out string variant)) r.Variant = variant;
+                    break;
                 case "--decode-images": r.DecodeImages = true; break;
                 case "--decode-scripts": r.DecodeScripts = true; break;
                 case "--flat": r.Flat = true; break;

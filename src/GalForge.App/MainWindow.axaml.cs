@@ -9,6 +9,7 @@ using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
 using Avalonia.Threading;
+using GalForge.App.Dialogs;
 using GalForge.App.Interaction;
 using GalForge.App.ViewModels;
 using GalForge.Core.Vfs;
@@ -381,6 +382,15 @@ public sealed partial class MainWindow : Window
                 await vm.OpenPathAsync(local, switchToExplorer: true);
             }
         }, "打开资源包");
+
+    private async void OnRepackClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanOpenRoot: true } vm) return;
+            vm.RepackOverwrite = false;
+            vm.RepackMessage = string.Empty;
+            await new RepackDialog { DataContext = vm }.ShowDialog(this);
+        }, "打包封包");
 
     private async void OnPastePathOpenClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
