@@ -70,7 +70,7 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 
 打开游戏目录或单个封包即可使用。导出原文件时会保留引擎内部的图像、音频和脚本格式；需要 PNG / WAV / OGG / TXT 时可在界面勾选“自动转标准格式”或 CLI 使用 `--decode-images` / `--decode-scripts`。
 
-桌面端默认先列出当前目录，再在后台抽样识别引擎。常见媒体优先按扩展名分类，封包里的未知媒体只抽查少量小条目，选中预览或转换时再读取实际内容。点击顶部 **完整识别** 可从根路径重新打开并深入扫描。命令行默认保留完整识别。
+桌面端每次进入目录或封包，都会自动完整检查当前层的所有可读文件，包括大文件、扩展名未知或没有扩展名的文件。检查不会递归进入子目录或嵌套封包，也不会扫描父目录。后退或返回上级时会复用已缓存的识别结果，按 **F5** 可重新检查当前层。需要跨目录查找引擎特征时，点击顶部 **全局扫描**。命令行默认执行完整识别。
 
 | 引擎或文件标识 | 可读取的格式 | 限制与附加能力 |
 | :--- | :--- | :--- |
@@ -116,7 +116,10 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 
 | 引擎 | 支持范围 | 备注 |
 | :--- | :--- | :--- |
-| Unity | `.bundle` / `.unity3d` / `.assets`（`AssetsTools.NET` 3.0.6 MIT） | `Texture2D` / `Sprite` 裁剪转 PNG、`TextAsset`、偏移头诊断；Unity 3.x/4.x（v9–v15）旧版 Serialized Assets 按 class id 枚举并无损原始抽取；大型 `.assets` 使用受限临时文件流式打开 |
+| Unity | `.bundle` / `.unity3d` / `.assets`（`AssetsTools.NET` 3.0.6 MIT） | 支持偏移头诊断、`Texture2D` 转 PNG、`Sprite` 裁剪和 `TextAsset` 提取。大型 `.assets` 按需流式读取。Unity 3.x/4.x（v9–v15）旧版序列化文件按 class ID 枚举，可无损提取原始对象。 |
+| Unity 序列化对象 | 无类型树（TypeTree）的 `.assets` | 回退到原始对象解析，读取纹理、精灵和文本，定位 `AudioClip` 和 `VideoClip` 的外部数据。枚举时跳过尺寸为 `0x0` 且没有静态像素数据的运行时占位 `Texture2D`。 |
+| Unity 流式资源 | `.resource` / `.resS` | `.resource` 可作为容器打开，按内容拆出 FSB5 音频库和 MP4 视频。`.resS` 提供纹理数据视图，需从同目录的配套 `.assets` 读取纹理名称、偏移和格式。 |
+| FMOD FSB5 | `audio.fsb5`（v0 / v1），独立 `.fsb` 或 Unity 中的音频库 | 支持 Vorbis（内置 161 套 setup 码本）、8/16/24/32 位整数 PCM 和 32 位浮点 PCM。可将音频库中的首条音频转换为 WAV。 |
 | Electron / TyranoScript | `.asar` | 零拷贝切片浏览与解包 |
 | RPG Maker MV / MZ / XP / VX / VX Ace | `.rpgmvp`/`.png_`、`.rpgmvo`/`.ogg_`、`.rpgmvm`/`.m4a_`；`.rgssad`/`.rgss2a`/`.rgss3a`（v1/v3） | MV/MZ 自动读取伴随 `System.json` 或显式 `encryptionKey`；RGSSAD 支持位置无关惰性 XOR 解密 |
 | Ren'Py | `.rpa`（v2.0 / v3.0） | clean-room 受限 VM `SafePickleReader`，拒绝全部可执行/全局操作码 |
@@ -136,6 +139,10 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 - **BP2 `._bsi` 字符串表**：解析为按原顺序排列的 UTF-8 JSON（块名 → key → value），便于对照与翻译。
 - **`bw  ` 音频容器**：自动标记为音频，支持内置播放与解包转 `.ogg`。
 - **回退策略**：其他无法完整解析的脚本/表有界提取 NUL 分隔的 CP932/GBK/UTF-8 可读字符串。解包时在原文件名后追加目标扩展名（如 `Scenario0000.txt`、`script._bp.txt`、`sc._bsi.json`），避免同名不同后缀互相覆盖；GUI 勾选“自动转标准格式”或 CLI `--decode-scripts` 启用。
+
+### 音频预览与导出
+
+桌面端播放或暂停音频时，可拖动时间轴跳转到指定位置。内置播放器可解码 MS-ADPCM、IMA-ADPCM、A-law 和 μ-law 压缩的 WAV。预览和“自动转标准格式”导出均按内容识别 OGG（Vorbis）和 WAV。即使扩展名缺失或不匹配，导出时也会使用相应的 `.ogg` 或 `.wav` 扩展名。原样导出保留原文件名。
 
 ### 视频条目分类与外部播放
 
