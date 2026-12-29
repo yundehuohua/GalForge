@@ -481,7 +481,7 @@
       "schemeId": "cmvs.cpz",
       "engineFamily": "CMVS",
       "formatId": "archive.cmvs.cpz",
-      "displayName": "CMVS CPZ Archive (CPZ6 / CPZ7)",
+      "displayName": "CMVS CPZ Archive (CPZ5 / CPZ6 / CPZ7)",
       "defaultStatus": "partiallySupported",
       "extensions": [
         ".cpz"
@@ -502,7 +502,7 @@
           "formatHint": "0x...,0x...,0x...,0x..."
         }
       ],
-      "notes": "Supports CPZ6/CPZ7 index decryption, companion start.ps3 arc_key extraction, and strict PS2A decompression.",
+      "notes": "Supports CPZ5/CPZ6/CPZ7 index decryption, companion start.ps3 arc_key extraction, and strict PS2A/PB3B handling.",
       "keyGuide": "打开 CPZ7 游戏时请保持同级目录存在 start.ps3，GalForge 会自动提取 arc_key；若单独打开封包可传入 cpz_archive_key。",
       "provenance": "GalForge implementation referencing MIT GARbro-Mod CMVS CPZ format and offline-exported Wave2Schemes.json"
     },

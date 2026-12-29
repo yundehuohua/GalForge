@@ -2,7 +2,7 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**336 个归档和资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、1 个文本解码器与 9 个归档回封写入器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**336 个归档和资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、7 个文本解码器与 9 个归档回封写入器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ---
 
@@ -105,10 +105,10 @@
 | Mirai / NonColor | `.dat` / `.acv`（ACV1） | 支持内置方案及 `acv_key` / `acv_filelist` 覆盖；未打包哈希条目优先查内置的 `NCFileMap.idx/.dat` 文件名映射表，同目录伴随文件可覆盖 |
 | NeXAS | `.pac`（`PAC\0`/`\x7f`/u/v/w/`=`/legacy） | Huffman 目录、Raw/LZSS/Huffman/zlib/Zstd（`ZstdSharp.Port 0.9.1`）；兼容条目尾部对齐填充与 GBK/CP936 文件名；修复与 DigitalWorks PS2 PAC 的 `PAC\0` 识别冲突 |
 | ShiinaRio | `.war` / `.warc`（WARC 1.4–1.7）；配套 `.s25` 与 `.ogv` | RangeCoder/zlib 目录、`YPK`/`YLZ`/`YH1`、ExtraCrypt 及 `warc_scheme` / `warc_key` 覆盖；`S25\0` 多帧图像导出 PNG，`OGV\0` 导出 OGG |
-| CMVS | `.cpz`（CPZ6 / CPZ7） | 伴生 `start.ps3` `arc_key` 解析、`PS2A` 解压及 `cpz_scheme` / `cpz_archive_key` 覆盖 |
+| CMVS | `.cpz`（CPZ5 / CPZ6 / CPZ7） | 伴生 `start.ps3` `arc_key` 解析、`PS2A` 解压及 `cpz_scheme` / `cpz_archive_key` 覆盖 |
 | CaramelBox | `.bin`（`arc3` / `ARC4`） | `arc3` 长文件名与 LZE；`ARC4` `tS`/`tZ` LCG 解密解压与分段拼接 |
 | YU-RIS | `.ypf`（`YPF\0`） | 多版本索引解密与 zlib 解压（拒绝假 MPEG `.ypf`）；混合 UTF-8/CP932/GBK 文件名按可读性择优 |
-| Silky's / Escu:de | `.arc` / `.chs` / `.bin`（`ESC-ARC2`） | Silky's LZSS；Escu:de v1/v2 与 `acp\0` LZW |
+| Silky's / Escu:de | `.arc` / `.chs` / `.bin`（`ESC-ARC2`） | Silky's LZSS；Escu:de v1/v2 与 `acp\0` LZW；场景脚本 `@code:__` / 消息表 `@mess:__` 可反汇编并解析伴生 `.001` 对话文本 |
 | FVP / Retouch / EVB | `.bin` + `hzc1`/`NVSG`；`.grp`（`AiFS`）+ `.gyu`；`EVB\0` | FVP 无扩展名图像解码；Retouch 多卷与 GYU（支持 `gyu_key`）；EVB 按魔数匹配内部归档并支持 aPLib 分块 |
 | 其他经典引擎与常见封包 | KaGuYa `WFL1`/`LINK4`、SAS5 `iar`/`war`/`GAR`、Liar `XFL`（+`.wcg`）、NekoPack、Palette `PACK2`、Terios `ARCX`、GsWin `DataPack5`、DenSDK `DAF2`、Cadath `KAR`、D.O./Ikura `SM2MPX10`/`GANM0100`（+GGP/GGA0/256G/DRG）、G2 `GCEX`、BasiL `MIF`、Flying Shine `PackOnly`、YOX、LunaSoft `ぱく`、M no Violet `dat`、FC01 `MRG`、AZSys `ARC\x1a`、DxLib `DXA8`（`dx_key`）、BlackRainbow `PAK`、DeepBlue `AC`、Nitroplus `NPA`/`NPK`（26 NPA + 3 NPK）、CRIWARE `CPK`（`@UTF`+`CRILAYLA`）、Xuse `XARC`/`GAF4`、9planets `DAT`、LittlePrincess `ARC`、Marron `Lump.cpn`/`.dat`、EAGLS `PAK`/`IDX`、GLib2 `.g2`（标 `ProtectedResource`）、Leaf `KCAP`/`LAC`、Interheart `FPK`（`ZLC2`）、KISS `CM3D2` `.arc`、Giga `GX4`、XPCK（`.pck` + Zstd 索引） | 均已接入 `ClassicEngineRegistration`；支持 `.g01`/`PB3B`/`PGX`/`QNT`/`.wcg`/`.mgf`/`.psd`/`.tga`/`.dds` 及按魔数识别的改扩展名标准图片（BMP/PNG/JPEG/GIF/WebP） |
 | 更多经典归档与媒体格式 | 归档：CRIWARE `AFS`、AliceSoft `ALK`/`AAR`、Crowd `PCK`/`PKWV`、Circus `PCK`、RealLive `KOE`/`SEEN`、MAGES `FARC`/`GPDA`/`ARC20`、CatSystem2 `ZT`、CMVS `CPZ1`/`CPZ2`/`CPZ3`、KaGuYa `LIN2`/`AF01`/`UF01`、Liar-soft `LWG`、Silky's `IFLS`/`AI6WIN`/`AWF`、SoftPal `PAC v1`、Interheart `FPK 2.00`、Palette `FilePack`、Nitroplus `NPP`、MAGI `PAK`、NSystem `FJSYS`、Noesis `IGA`、Astronauts `GXP`、NEKO WORKs `EXFS`、LightVN `MCDAT`/`VNDAT`、Suika `ARC`、MOONSTONE `DATA$TOP`、NekoNovel `NKPACK`、MangaGamer `SHA_`/`MGPK`、FrontWing `VAV`/`FLT`/`TLP_DAT`、Key `PAK`、Bishop `BSA`/`BSC`、ActiveSoft `ADPACK32`、LiLiM `AOS v1`、Riddle Soft `PAC1`、Rit's `SAF v5/v6`、DDSystem `DDP2`/`DDP3`、SH System `Him4`/`SHS6`/`Him5`/`SHS7`、Debonosu `PAK`、`GPK2`、Yatagarasu `PKG`、Kogado `ARCW`、NekoPack `v2`/`v3`；图像：Pajamas `EPA`、NSystem `MGD`、FrontWing `FWGI`/`FWEI`（含伴生 `.fge`）、Key `CZ0`–`CZ4`、Bishop `BSG`、Riddle Soft `GCP`、`GPK2` `GFB`；音频：Key `OGGPAK` | 同步升级 `GAMEDAT PACK` v1（含 `textdata.bin` 解密）、`SoftPal PAC v2`（无 `EOF ` 尾标与脚本解密）、`AdvHD`（`.ar2`/`.ws2`/`.psp`）及 `LiLiM AOS v2`（Huffman `.scr`/`.cmp`）；部分冷门/旧版/主机/受保护变体仍暂未覆盖 |
@@ -143,6 +143,39 @@
 - **BP2 `._bsi` 字符串表**：解析为按原顺序排列的 UTF-8 JSON（块名 → key → value），便于对照与翻译。
 - **`bw  ` 音频容器**：自动标记为音频，支持内置播放与解包转 `.ogg`。
 - **回退策略**：其他无法完整解析的脚本/表有界提取 NUL 分隔的 CP932/GBK/UTF-8 可读字符串。解包时在原文件名后追加目标扩展名（如 `Scenario0000.txt`、`script._bp.txt`、`sc._bsi.json`），避免同名不同后缀互相覆盖；GUI 勾选“自动转标准格式”或 CLI `--decode-scripts` 启用。
+
+### Escu:de 场景脚本与消息表
+
+- **`@code:__` 场景字节码**：解析代码区大小、字符串表与消息引用数，反汇编 45 条固定操作码（含 `INST_PUSH_INT`、`INST_JMP`、`INST_TEXT`、`INST_OPTION`、`INST_PROC` 等），输出带偏移与跳转标签的 UTF-8 文本。
+- **`@mess:__` 消息表**：读取偏移表并将消息池按 `0x55` 解密，按序输出可读 CP932/GBK/UTF-8 对话文本；解包时分别转换为 `.txt`。
+- **伴生解析**：预览或转换场景脚本时自动查找同名 `.001` 消息表（封包内兄弟条目或同目录文件），把 `INST_TEXT` / `INST_OPTION` 引用的对话文本直接追加为注释；缺少消息表仍可输出完整汇编。
+
+### CatSystem2 CatScene 脚本（`.cst`）
+
+- 解包外层 `CatScene` 头（压缩/解压大小）与 zlib 负载后，解析 16 字节内层头、偏移表和字符串表，按条目类型输出 `CMD`（`0x3001` 指令）、`TEXT`（`0x2001` 对话）与 `NAME`（`0x2101` 说话人），忽略空控制条目（`0x0201` / `0x0301`）。
+- 按偏移逐条读取首个 NUL 前的文本，兼容中文补丁在较短译文后残留旧日文的情况；字符串编码在 UTF-8 / CP932 / GBK / GB18030 间按内容择优，避免日文半角/全角假名被误判为中文。解包时转换为 `.txt`。
+
+### Majiro 脚本（`.mjo`）
+
+- 支持明文 `MajiroObjV1.000` 与加密 `MajiroObjX1.000`（1024 字节 CRC32 表循环 XOR），解析函数表与字节码区，按完整操作码表反汇编为带偏移、行号与跳转目标的 UTF-8 文本（字符串常量与 `text` 对话直接内联显示）。
+- 解码结果同时输出解密后的代码区字节；支持预览与 `--decode-scripts` 导出 `.txt`。
+
+### NScripter / 明文脚本
+
+- `nscript.dat`（全文件 XOR `0x84`）与 `nscript.zat`（XOR `0x6F`）自动去混淆后按 CP932/UTF-8/GBK 输出文本。
+- 识别 `.scr` / `.nss` / `.tjs` 明文脚本（CP932 / UTF-8 / UTF-16LE BOM），拒绝加密或二进制内容；普通 `.scr` 语法脚本无需解密即可输出 `.txt`。
+
+### Circus MES 脚本（`.mes`）
+
+- 支持 offset1（版本 `0x7B6B`）与 offset2（版本 `0x9F9A` / `0xA1A1` / `0xA6B4`）布局：解析头部标签表、版本字与完整 token 流，按版本区分 `uint8x2`、`uint8str`、`string`、`encstr`、`uint16x4` 区间并严格校验 token 长度直到文件末尾。
+- `encstr` 文本按逐字节 `+0x20` 解密（不加密终止 NUL），`string` 中属于该版本对话/指令操作码集合的条目作为明文提取；统一输出带文件偏移的 `STR` / `ENC` 行；解包时转换为 `.txt`。
+- 不匹配的自定义 `.mes` 结构保持跳过，避免误判。
+
+### YU-RIS YSTB 脚本（`.ybn`）
+
+- **V2（版本 `0x107` / `0x122`）**：按头部 `codeSize` / `argsSize` / `argsOffset` 关系校验后，从首条指令行号、参数尺寸与 RVA 高位候选推导 4 字节循环 XOR 密钥，并以完整指令流（含特殊固定 `0xA` 长度指令与尾部零填充）验证；解密代码段与参数段。
+- **V5（版本 `0x22B`）**：校验指令索引、参数索引、参数数据与行号表的精确长度关系；从首个参数索引的 `resOffset` 字段取得循环 XOR 密钥并分别解密各段，校验指令 `argCount` 总数与参数索引条目数一致。
+- 提取对话操作码（V2 `0x54` / `0x57`，V5 `0x6C`）的 `TEXT`，以及 `es.char.name`、`es.char.name.path.set`、`es.char.name.mark.set`、`es.sel.set`、`es.input.str.set`、`es.tips.def.set`、`es.tips.tx.def.set` 等文本函数字符串参数（标注 `NAME` / `PATH` / `MARK` / `CHOICE` / `INPUT` / `TIPS`）；资源字符串按 `0x4D` 类型头解析并去除外层引号；解包时转换为 `.txt`。
 
 ### 音频预览与导出
 

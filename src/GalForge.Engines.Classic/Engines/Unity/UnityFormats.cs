@@ -7,8 +7,19 @@ namespace GalForge.Engines.Classic;
 public sealed class UnityBinIdxArchiveFormat()
     : ClassicFormat("archive.unity.binidx", "Unity BIN/IDX", "Unity", ".bin"), IArchiveFormat
 {
-    protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
-        Extension(name) && s.Length >= 16 && l.MaxProbeBytes >= 16 && !Wave6Batch5Helper.IsAllZeroOrStandard(s, l);
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
+    {
+        if (!Extension(name) || s.Length < 16 || l.MaxProbeBytes < 16 || (s.Length & 15) != 0 ||
+            Wave6Batch5Helper.IsAllZeroOrStandard(s, l))
+            return false;
+
+        // BIN contains only AES-CBC ciphertext, so it has no signature of its own. Reject
+        // block-aligned plaintext containers such as Escu:de "mdb\0" databases so they are
+        // not mistaken for Unity archives requiring a companion .idx.
+        Span<byte> head = stackalloc byte[4];
+        s.ReadExactlyAt(0, head);
+        return !head.SequenceEqual("mdb\0"u8);
+    }
 
     public async ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
     {

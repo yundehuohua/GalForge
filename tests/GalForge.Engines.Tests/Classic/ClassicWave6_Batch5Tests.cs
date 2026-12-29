@@ -439,6 +439,18 @@ public sealed class ClassicWave6_Batch5Tests
     }
 
     [Fact]
+    public void UnityBinIdx_RejectsPlaintextDatabaseBins()
+    {
+        var format = new UnityBinIdxArchiveFormat();
+        byte[] mdbData = [.. "mdb\0"u8, .. new byte[60]];
+        using var mdb = new MemoryBinarySource(mdbData);
+        Assert.False(format.Probe("db_localize.bin", mdb, DefaultCtx.Limits).IsMatch);
+        byte[] unalignedData = [.. Enumerable.Range(0, 63).Select(i => (byte)(i * 37 + 11))];
+        using var unaligned = new MemoryBinarySource(unalignedData);
+        Assert.False(format.Probe("pack.bin", unaligned, DefaultCtx.Limits).IsMatch);
+    }
+
+    [Fact]
     public async Task UnityBinIdx_RoundTrip()
     {
         byte[] key = Encoding.UTF8.GetBytes("0123456789ABCDEF0123456789ABCDEF");

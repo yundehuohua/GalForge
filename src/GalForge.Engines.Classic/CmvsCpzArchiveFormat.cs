@@ -52,7 +52,7 @@ public sealed class CmvsCpzArchiveFormat()
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 4 && s.Length > 0x40 && Magic(s, "CPZ"u8)
-        && (s.ReadUInt8(3) switch { 0x36 => true, 0x37 => s.Length > 0x48, _ => false });
+        && (s.ReadUInt8(3) switch { 0x35 or 0x36 => true, 0x37 => s.Length > 0x48, _ => false });
 
     protected override bool HasProtection(string name, IBinarySource source) => true;
 
@@ -132,26 +132,49 @@ public sealed class CmvsCpzArchiveFormat()
     {
         int version = s.ReadUInt8(3) - '0';
         byte[] raw = Bytes(s, 0, version < 7 ? 0x40 : 0x48, 0x48);
-        uint dirKeyRaw = 0x37ACF832u ^ U32(raw, 0x38);
-        int dirCount = -0x1C5AC26 ^ I32(raw, 4);
-        int dirEntriesSize = 0x37F298E8 ^ I32(raw, 8);
-        int fileEntriesSize = 0x7A6F3A2D ^ I32(raw, 0x0C);
-        uint masterKey = 0xAE7D39B7u ^ U32(raw, 0x30);
-        bool isEncrypted = (0xFB73A956u ^ U32(raw, 0x34)) != 0;
-        uint entryKey = unchecked(0x7DA8F173u * BitOperations.RotateRight(dirKeyRaw, 5) + 0x13712765u);
-        uint[] cmvsMd5 =
-        [
-            0x43DE7C1Au ^ U32(raw, 0x20),
-            0xCC65F416u ^ U32(raw, 0x24),
-            0xD016A93Du ^ U32(raw, 0x28),
-            0x97A3BA9Bu ^ U32(raw, 0x2C)
-        ];
+        int dirCount, dirEntriesSize, fileEntriesSize;
+        uint masterKey, entryKey;
+        uint[] cmvsMd5;
+        bool isEncrypted;
+        if (version < 6)
+        {
+            dirCount = -0x1C5AC27 ^ I32(raw, 4);
+            dirEntriesSize = 0x37F298E7 ^ I32(raw, 8);
+            fileEntriesSize = 0x7A6F3A2C ^ I32(raw, 0x0C);
+            masterKey = 0xAE7D39BFu ^ U32(raw, 0x30);
+            isEncrypted = (0xFB73A955u ^ U32(raw, 0x34)) != 0;
+            entryKey = 0;
+            cmvsMd5 =
+            [
+                0x43DE7C19u ^ U32(raw, 0x20),
+                0xCC65F415u ^ U32(raw, 0x24),
+                0xD016A93Cu ^ U32(raw, 0x28),
+                0x97A3BA9Au ^ U32(raw, 0x2C)
+            ];
+        }
+        else
+        {
+            uint dirKeyRaw = 0x37ACF832u ^ U32(raw, 0x38);
+            dirCount = -0x1C5AC26 ^ I32(raw, 4);
+            dirEntriesSize = 0x37F298E8 ^ I32(raw, 8);
+            fileEntriesSize = 0x7A6F3A2D ^ I32(raw, 0x0C);
+            masterKey = 0xAE7D39B7u ^ U32(raw, 0x30);
+            isEncrypted = (0xFB73A956u ^ U32(raw, 0x34)) != 0;
+            entryKey = unchecked(0x7DA8F173u * BitOperations.RotateRight(dirKeyRaw, 5) + 0x13712765u);
+            cmvsMd5 =
+            [
+                0x43DE7C1Au ^ U32(raw, 0x20),
+                0xCC65F416u ^ U32(raw, 0x24),
+                0xD016A93Du ^ U32(raw, 0x28),
+                0x97A3BA9Bu ^ U32(raw, 0x2C)
+            ];
+        }
         byte[] indexMd5 = raw.AsSpan(0x10, 0x10).ToArray();
 
         if (version < 7)
         {
             uint expectedChecksum = HeaderChecksum(raw, 0x3C, 0x923A564Cu);
-            Require(U32(raw, 0x3C) == expectedChecksum, "CPZ6 header checksum mismatch.");
+            Require(U32(raw, 0x3C) == expectedChecksum, $"CPZ{version} header checksum mismatch.");
             uint indexSize = unchecked((uint)(dirEntriesSize + fileEntriesSize));
             return new(version, dirCount, dirEntriesSize, fileEntriesSize, cmvsMd5, masterKey, isEncrypted,
                 entryKey, 0, 0x40u, indexSize, indexMd5, 0x18);

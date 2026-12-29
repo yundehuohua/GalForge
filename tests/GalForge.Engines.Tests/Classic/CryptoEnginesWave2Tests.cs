@@ -365,7 +365,7 @@ public class CryptoEnginesWave2Tests
         }
 
         var cpz = new CmvsCpzArchiveFormat();
-        foreach (var (magic, headerSize) in new[] { ("CPZ6", 64), ("CPZ7", 72) })
+        foreach (var (magic, headerSize) in new[] { ("CPZ5", 64), ("CPZ6", 64), ("CPZ7", 72) })
         {
             byte[] file = [.. Encoding.ASCII.GetBytes(magic), .. new byte[96]];
             using var source = new MemoryBinarySource(file);
@@ -566,7 +566,7 @@ public class CryptoEnginesWave2Tests
         await RejectWithContext(format, cpz7[..100], cpz7Ctx);
     }
 
-    private static byte[] BuildCpz6Unencrypted(byte[] dirEntries, byte[] fileEntries, byte[] payload)
+    private static byte[] BuildCpz6Unencrypted(byte[] dirEntries, byte[] fileEntries, byte[] payload, int version = 6)
     {
         uint[] secret = Enumerable.Range(100, 24).Select(i => (uint)i).ToArray();
         const uint decoderFactor = 443820885u;
@@ -668,23 +668,46 @@ public class CryptoEnginesWave2Tests
         }
 
         byte[] header = new byte[0x40];
-        "CPZ6"u8.CopyTo(header);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x04), -0x1C5AC26 ^ 1);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x08), 0x37F298E8 ^ dirEntries.Length);
-        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x0C), 0x7A6F3A2D ^ fileEntries.Length);
+        header[0] = (byte)'C';
+        header[1] = (byte)'P';
+        header[2] = (byte)'Z';
+        header[3] = (byte)('0' + version);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x04),
+            (version < 6 ? -0x1C5AC27 : -0x1C5AC26) ^ 1);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x08),
+            (version < 6 ? 0x37F298E7 : 0x37F298E8) ^ dirEntries.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x0C),
+            (version < 6 ? 0x7A6F3A2C : 0x7A6F3A2D) ^ fileEntries.Length);
         System.Security.Cryptography.MD5.HashData(table).CopyTo(header, 0x10);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x20), 0x43DE7C1Au);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x24), 0xCC65F416u);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x28), 0xD016A93Du);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x2C), 0x97A3BA9Bu);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x30), 0xAE7D39B7u);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x34), 0xFB73A956u);
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x38), 0x37ACF832u);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x20), version < 6 ? 0x43DE7C19u : 0x43DE7C1Au);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x24), version < 6 ? 0xCC65F415u : 0xCC65F416u);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x28), version < 6 ? 0xD016A93Cu : 0xD016A93Du);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x2C), version < 6 ? 0x97A3BA9Au : 0x97A3BA9Bu);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x30), version < 6 ? 0xAE7D39BFu : 0xAE7D39B7u);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x34), version < 6 ? 0xFB73A955u : 0xFB73A956u);
+        if (version >= 6)
+            BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x38), 0x37ACF832u);
         uint crc = 0x923A564Cu;
         for (int i = 0; i < 0x3C; i += 4)
             crc = unchecked(crc + BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(i, 4)));
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(0x3C), crc);
         return [.. header, .. table, .. payload];
+    }
+
+    [Fact]
+    public async Task Cpz5DecryptsIndexAndEntries()
+    {
+        const string cpz5Scheme =
+            "{\"Version\":5,\"Cpz5Secret\":[100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123]," +
+            "\"Md5Variant\":\"Chrono\",\"DecoderFactor\":443820885,\"EntryInitKey\":625445138,\"EntrySubKey\":1546250363," +
+            "\"EntryTailKey\":171,\"EntryKeyPos\":9,\"IndexSeed\":711314254,\"IndexAddend\":2018269538," +
+            "\"IndexSubtrahend\":121,\"DirKeyAddend\":[0,1122867,0,874874725]}";
+        byte[] payload = "hello cpz5!"u8.ToArray();
+        byte[] dir = [.. I(0x18), .. I(1), .. I(0), .. I(0), .. "root\0\0\0\0"u8];
+        byte[] files = [.. I(0x20), .. I(0), .. I(0), .. I(payload.Length), .. I(0), .. I(0), .. "a.txt\0\0\0"u8];
+        byte[] cpz5 = BuildCpz6Unencrypted(dir, files, payload, version: 5);
+        var format = new CmvsCpzArchiveFormat();
+        await VerifyWithContext(format, cpz5, "a.txt", payload, With("cpz_scheme", cpz5Scheme));
     }
 
     [Fact]

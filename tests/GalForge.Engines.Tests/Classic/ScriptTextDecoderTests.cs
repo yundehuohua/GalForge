@@ -1,0 +1,189 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+
+namespace GalForge.Engines.Tests.Classic;
+
+public sealed class ScriptTextDecoderTests
+{
+    private static readonly Encoding Cp932 = CodePagesEncodingProvider.Instance.GetEncoding(932)!;
+    private static readonly Encoding Gbk = CodePagesEncodingProvider.Instance.GetEncoding(936)!;
+
+    [Fact]
+    public async Task CatSceneDecodesCommandsTextAndNames()
+    {
+        byte[] script = BuildCatScene(
+            (0x3001, Cp932.GetBytes("initialize_header")),
+            (0x2001, Cp932.GetBytes("こんにちは")),
+            (0x2101, Cp932.GetBytes("名前")),
+            (0x2001, Gbk.GetBytes("中文对话")),
+            (0x0201, []));
+        using var source = new MemoryBinarySource(script);
+        var decoder = new CatSceneTextDecoder();
+        Assert.True(decoder.Probe("aft_001.cst", source, ResourceLimits.Default).IsMatch);
+
+        var decoded = await decoder.DecodeAsync("aft_001.cst", source, OperationContext.Default);
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        Assert.Contains("# CatSystem2 CatScene script", decoded.Value.Text);
+        Assert.Contains("CMD\tinitialize_header", decoded.Value.Text);
+        Assert.Contains("TEXT\tこんにちは", decoded.Value.Text);
+        Assert.Contains("NAME\t名前", decoded.Value.Text);
+        Assert.Contains("TEXT\t中文对话", decoded.Value.Text);
+        Assert.Contains("0x0201", decoded.Value.Text);
+        Assert.Equal("5", decoded.Value.Metadata!["catsystem.entries"]);
+
+        using var bad = new MemoryBinarySource(script[..20]);
+        var badResult = await decoder.DecodeAsync("bad.cst", bad, OperationContext.Default);
+        Assert.False(badResult.IsSuccess);
+    }
+
+    [Fact]
+    public async Task MajiroDecodesPlaintextAndEncryptedScripts()
+    {
+        byte[] code = BuildMajiroCode();
+        byte[] plain = BuildMajiro(code, encrypted: false);
+        var decoder = new MajiroTextDecoder();
+        using (var source = new MemoryBinarySource(plain))
+        {
+            Assert.True(decoder.Probe("sample.mjo", source, ResourceLimits.Default).IsMatch);
+            var decoded = await decoder.DecodeAsync("sample.mjo", source, OperationContext.Default);
+            Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+            Assert.Contains("ldstr", decoded.Value.Text);
+            Assert.Contains("\"こんにちは\"", decoded.Value.Text);
+            Assert.Contains("text", decoded.Value.Text);
+            Assert.Contains("\"選択肢\"", decoded.Value.Text);
+            Assert.Contains("syscall", decoded.Value.Text);
+            Assert.Contains("ret", decoded.Value.Text);
+            Assert.Equal("false", decoded.Value.Metadata!["majiro.encrypted"]);
+        }
+
+        byte[] encryptedCode = (byte[])code.Clone();
+        byte[] key = BuildMajiroKey();
+        for (int i = 0; i < encryptedCode.Length; i++) encryptedCode[i] ^= key[i & 0x3FF];
+        byte[] encrypted = BuildMajiro(encryptedCode, encrypted: true);
+        using var encryptedSource = new MemoryBinarySource(encrypted);
+        var encryptedResult = await decoder.DecodeAsync("sample.mjo", encryptedSource, OperationContext.Default);
+        Assert.True(encryptedResult.IsSuccess, encryptedResult.Error?.Message);
+        Assert.Contains("\"こんにちは\"", encryptedResult.Value.Text);
+        Assert.Equal("true", encryptedResult.Value.Metadata!["majiro.encrypted"]);
+
+        byte[] invalidCode = [0xFF, 0xFF, 0x00, 0x00];
+        byte[] invalid = BuildMajiro(invalidCode, encrypted: false);
+        using var invalidSource = new MemoryBinarySource(invalid);
+        var invalidResult = await decoder.DecodeAsync("broken.mjo", invalidSource, OperationContext.Default);
+        Assert.False(invalidResult.IsSuccess);
+    }
+
+    [Fact]
+    public async Task NScripterDecodesXorAndPlainScripts()
+    {
+        var decoder = new NScripterTextDecoder();
+        string sourceText = ";mode800\r\n*define\r\nbg \"room\",1\r\n";
+        byte[] encoded = Cp932.GetBytes(sourceText);
+        byte[] obfuscated = encoded.Select(b => (byte)(b ^ 0x84)).ToArray();
+        using var datSource = new MemoryBinarySource(obfuscated);
+        Assert.True(decoder.Probe("nscript.dat", datSource, ResourceLimits.Default).IsMatch);
+        var dat = await decoder.DecodeAsync("nscript.dat", datSource, OperationContext.Default);
+        Assert.True(dat.IsSuccess, dat.Error?.Message);
+        Assert.Equal(sourceText, dat.Value.Text);
+        Assert.Equal("xor 0x84", dat.Value.Metadata!["plainScript.obfuscation"]);
+
+        byte[] scr = Cp932.GetBytes("N\r\n\r\nbgm1 \"bgm05\"\r\n「テスト」\r\n");
+        using var scrSource = new MemoryBinarySource(scr);
+        Assert.True(decoder.Probe("00-001.scr", scrSource, ResourceLimits.Default).IsMatch);
+        var scrResult = await decoder.DecodeAsync("00-001.scr", scrSource, OperationContext.Default);
+        Assert.True(scrResult.IsSuccess, scrResult.Error?.Message);
+        Assert.Contains("「テスト」", scrResult.Value.Text);
+        Assert.Equal(".txt", scrResult.Value.SuggestedExtension);
+
+        byte[] utf16 = [0xFF, 0xFE, .. Encoding.Unicode.GetBytes("var x = 1;\r\n")];
+        using var tjsSource = new MemoryBinarySource(utf16);
+        Assert.True(decoder.Probe("default.tjs", tjsSource, ResourceLimits.Default).IsMatch);
+        var tjs = await decoder.DecodeAsync("default.tjs", tjsSource, OperationContext.Default);
+        Assert.True(tjs.IsSuccess, tjs.Error?.Message);
+        Assert.Contains("var x = 1;", tjs.Value.Text);
+        Assert.Equal("UTF-16 LE", tjs.Value.Metadata!["plainScript.encoding"]);
+
+        byte[] binary = [0x0C, 0x05, 0xD4, 0xC3, 0xF1, 0x9B, 0xD5, 0x15, 0x5E, 0xAE];
+        using var binarySource = new MemoryBinarySource(binary);
+        Assert.False(decoder.Probe("encrypted.tjs", binarySource, ResourceLimits.Default).IsMatch);
+        Assert.False(decoder.Probe("compiled.scr", binarySource, ResourceLimits.Default).IsMatch);
+    }
+
+    private static byte[] BuildCatScene(params (int Type, byte[] Content)[] entries)
+    {
+        int offsetTable = 8;
+        int stringTable = offsetTable + entries.Length * 4;
+        byte[] strings = [];
+        uint[] offsets = new uint[entries.Length];
+        for (int i = 0; i < entries.Length; i++)
+        {
+            offsets[i] = (uint)strings.Length;
+            byte[] entry = [.. U(entries[i].Type), .. entries[i].Content, 0];
+            strings = [.. strings, .. entry];
+        }
+        byte[] payload = [.. new byte[8], .. offsets.SelectMany(o => B((int)o)), .. strings];
+        byte[] decompressed = [.. I(payload.Length), .. I(1), .. I(offsetTable), .. I(stringTable), .. payload];
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new ZLibStream(compressed, CompressionLevel.Optimal, leaveOpen: true))
+            zlib.Write(decompressed);
+        byte[] z = compressed.ToArray();
+        return [.. "CatScene"u8, .. I(z.Length), .. I(decompressed.Length), .. z];
+    }
+
+    private static byte[] BuildMajiroCode()
+    {
+        var code = new List<byte>();
+        void Op(int value) => code.AddRange(U(value));
+        void Str(string text)
+        {
+            byte[] bytes = Cp932.GetBytes(text);
+            code.AddRange(U(bytes.Length + 1));
+            code.AddRange(bytes);
+            code.Add(0);
+        }
+        Op(0x0801); Str("こんにちは");          // ldstr
+        Op(0x0800); code.AddRange(I(42));        // ldc.i
+        Op(0x0840); Str("選択肢");               // text
+        Op(0x083A); code.AddRange(U(7));         // line 7
+        Op(0x0834); code.AddRange(U(0x5678)); code.AddRange(U(0x1234)); code.AddRange(U(2)); // syscall $12345678 (2)
+        Op(0x082B);                              // ret
+        return [.. code];
+    }
+
+    private static byte[] BuildMajiro(byte[] code, bool encrypted)
+    {
+        byte[] signature = Encoding.ASCII.GetBytes(encrypted ? "MajiroObjX1.000\0" : "MajiroObjV1.000\0");
+        return [.. signature, .. I(0), .. I(0), .. I(1), .. I(0x12345678), .. I(0), .. I(code.Length), .. code];
+    }
+
+    private static byte[] BuildMajiroKey()
+    {
+        const uint polynomial = 0xEDB88320;
+        byte[] key = new byte[1024];
+        for (int i = 0; i < 256; i++)
+        {
+            uint value = (uint)i;
+            for (int bit = 0; bit < 8; bit++)
+                value = (value & 1) != 0 ? (value >> 1) ^ polynomial : value >> 1;
+            BinaryPrimitives.WriteUInt32LittleEndian(key.AsSpan(i * 4), value);
+        }
+        return key;
+    }
+
+    private static byte[] U(int value)
+    {
+        byte[] bytes = new byte[2];
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes, (ushort)value);
+        return bytes;
+    }
+
+    private static byte[] I(int value) => B(value);
+
+    private static byte[] B(int value)
+    {
+        byte[] bytes = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(bytes, value);
+        return bytes;
+    }
+}

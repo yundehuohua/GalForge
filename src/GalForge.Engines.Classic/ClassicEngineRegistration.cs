@@ -331,6 +331,12 @@ public static class ClassicEngineRegistration
         ClassicWave6Registration.RegisterAudio(addAudio);
         ClassicLongTailRegistration.RegisterAudio(addAudio);
         addText?.Invoke(new BgiTextDecoder());
+        addText?.Invoke(new EscudeTextDecoder());
+        addText?.Invoke(new CatSceneTextDecoder());
+        addText?.Invoke(new MajiroTextDecoder());
+        addText?.Invoke(new NScripterTextDecoder());
+        addText?.Invoke(new MesTextDecoder());
+        addText?.Invoke(new YurisYstbTextDecoder());
         addAnimation?.Invoke(new Live2DMoc3Renderer());
         addAnimation?.Invoke(new SpineSkeletonRenderer());
     }
