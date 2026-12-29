@@ -310,6 +310,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ISchemeCatalog catalog,
         ISpriteCompositor compositor,
         IRuntimeKeyExtractor runtimeKeyExtractor,
+        ArchiveRepackService repackService,
         RecentPathsStore? recentStore = null,
         AppSettingsStore? settingsStore = null,
         AudioPreviewService? audioPlayer = null)
@@ -319,6 +320,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         // Default DI construction permits a headless host to inject isolated stores before initialization.
         if (settingsStore is not null) ApplySettings(settingsStore.Load());
         _registry = registry;
+        _repackService = repackService;
+        SelectedRepackWriter = registry.ArchiveWriters.FirstOrDefault();
         _previewLoader = new ResourcePreviewLoader(registry);
         _detector = detector;
         _extractor = extractor;
@@ -475,6 +478,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private void NotifyOperationAvailability()
     {
         OnPropertyChanged(nameof(CanOpenRoot));
+        RepackCommand.NotifyCanExecuteChanged();
         CloseRootCommand.NotifyCanExecuteChanged();
         RefreshCurrentFolderCommand.NotifyCanExecuteChanged();
         OpenRecentPathCommand.NotifyCanExecuteChanged();

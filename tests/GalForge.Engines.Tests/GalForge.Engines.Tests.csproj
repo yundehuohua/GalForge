@@ -9,6 +9,7 @@
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <ProjectReference Include="..\..\src\GalForge.Core\GalForge.Core.csproj" />
+    <ProjectReference Include="..\..\src\GalForge.Application\GalForge.Application.csproj" />
     <ProjectReference Include="..\..\src\GalForge.Infrastructure\GalForge.Infrastructure.csproj" />
     <ProjectReference Include="..\..\src\GalForge.Engines.Classic\GalForge.Engines.Classic.csproj" />
     <ProjectReference Include="..\..\src\GalForge.Engines.Modern\GalForge.Engines.Modern.csproj" />

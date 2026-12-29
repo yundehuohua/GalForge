@@ -1,0 +1,72 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:GalForge.App.ViewModels"
+        xmlns:arch="using:GalForge.Core.Archives"
+        x:Class="GalForge.App.Dialogs.RepackDialog"
+        x:DataType="vm:MainWindowViewModel"
+        Width="560" SizeToContent="Height" CanResize="False"
+        ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource GF.SurfaceBrush}"
+        Foreground="{DynamicResource GF.TextPrimaryBrush}"
+        Title="打包封包">
+  <StackPanel>
+    <StackPanel Margin="20,18,20,14" Spacing="14">
+      <StackPanel Spacing="12" IsEnabled="{Binding !IsBusy}">
+        <StackPanel Spacing="5">
+          <TextBlock Classes="section" Text="源目录" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Text="{Binding RepackInputDirectory}" PlaceholderText="选择要打包的文件夹" />
+            <Button Grid.Column="1" Classes="secondary" Content="浏览…" Click="OnPickSource" />
+          </Grid>
+          <TextBlock Classes="hint" Text="包含所有子目录，跳过符号链接和输出文件。" />
+        </StackPanel>
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+          <StackPanel Spacing="5">
+            <TextBlock Classes="section" Text="封包格式" />
+            <ComboBox ItemsSource="{Binding ArchiveWriters}" SelectedItem="{Binding SelectedRepackWriter}"
+                      HorizontalAlignment="Stretch">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="arch:IArchiveWriter">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding DisplayName}" />
+                    <TextBlock Classes="muted" Text="{Binding DefaultExtension}" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </StackPanel>
+          <StackPanel Grid.Column="1" Width="185" Spacing="5" IsVisible="{Binding HasRepackVariant}">
+            <TextBlock Classes="section" Text="版本（可选）" />
+            <TextBox Text="{Binding RepackVariant}" PlaceholderText="{Binding RepackVariantHint}" />
+          </StackPanel>
+        </Grid>
+        <StackPanel Spacing="5">
+          <TextBlock Classes="section" Text="输出封包" />
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBox Text="{Binding RepackOutputPath}" PlaceholderText="选择保存位置或输入文件路径" />
+            <Button Grid.Column="1" Classes="secondary" Content="另存为…" Click="OnPickOutput" />
+          </Grid>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Spacing="22">
+          <CheckBox Content="压缩文件" IsChecked="{Binding RepackCompress}"
+                    IsEnabled="{Binding SelectedRepackWriter.SupportsCompression}" />
+          <CheckBox Content="允许覆盖已有的输出文件" IsChecked="{Binding RepackOverwrite}" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Spacing="6">
+        <ProgressBar Height="4" IsVisible="{Binding IsBusy}" Value="{Binding ProgressValue}"
+                     IsIndeterminate="{Binding IsProgressIndeterminate}" />
+        <TextBlock Text="{Binding RepackMessage}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding RepackMessage}" />
+      </StackPanel>
+    </StackPanel>
+    <Border Classes="action-bar" Padding="20,10" Background="{DynamicResource GF.SurfaceSubtleBrush}"
+            BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,1,0,0">
+      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+        <Button Classes="secondary" Content="关闭" Click="OnClose" IsVisible="{Binding !IsBusy}" IsCancel="True" />
+        <Button Classes="secondary" Content="取消打包" Command="{Binding CancelActiveOperationCommand}" IsVisible="{Binding IsBusy}" />
+        <Button Classes="primary" Content="开始打包" Command="{Binding RepackCommand}" IsDefault="True" />
+      </StackPanel>
+    </Border>
+  </StackPanel>
+</Window>
