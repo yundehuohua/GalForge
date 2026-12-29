@@ -3,45 +3,19 @@ namespace GalForge.Engines.Classic;
 /// <summary>ERISA bitstream reader ported from GARbro's MIT-licensed Entis reader.</summary>
 internal abstract class MioEntropyContext
 {
-    private readonly byte[] _input = new byte[0x10004];
-    private int _inputPosition;
-    private int _inputLength;
+    private ReadOnlyMemory<byte> _input;
     private uint _word;
     private int _wordBits;
-    private int _buffered;
-    private int _next;
 
     public void Attach(byte[] data, int offset, int length)
     {
-        Require(length >= 0 && checked(offset + length) <= data.Length);
-        int padded = (length + 3) & ~3;
-        Array.Clear(_input);
-        Buffer.BlockCopy(data, offset, _input, 0, length);
-        _inputPosition = 0;
-        _inputLength = padded;
-        _next = 0;
-        _buffered = 0;
+        _input = data.AsMemory(offset, length);
         _wordBits = 0;
     }
 
     public abstract int Decode(sbyte[] destination, int count);
 
-    public void Flush()
-    {
-        _wordBits = 0;
-        _buffered = 0;
-    }
-
-    protected int ReadNextData(byte[] destination, int count)
-    {
-        int available = Math.Min(count, _inputLength - _inputPosition);
-        if (available <= 0) return 0;
-        Buffer.BlockCopy(_input, _inputPosition, destination, 0, available);
-        _inputPosition += available;
-        return available;
-    }
-
-    protected bool EnsureWord() => Prefetch();
+    protected void EnsureWord() => Prefetch();
     protected uint CurrentWord => _word;
     protected void ShiftOne()
     {
@@ -49,28 +23,21 @@ internal abstract class MioEntropyContext
         _word <<= 1;
     }
 
-    private bool Prefetch()
+    private void Prefetch()
     {
-        if (_wordBits != 0) return true;
-        if (_buffered == 0)
-        {
-            _next = 0;
-            _buffered = ReadNextData(_input, _inputLength);
-            if (_buffered == 0) return false;
-        }
-        _wordBits = 32;
-        _word = ((uint)_input[_next] << 24) |
-                ((uint)_input[_next + 1] << 16) |
-                ((uint)_input[_next + 2] << 8) |
-                _input[_next + 3];
-        _next += 4;
-        _buffered -= 4;
-        return true;
+        if (_wordBits != 0) return;
+        if (_input.IsEmpty) throw new InvalidDataException("Truncated MIO bitstream.");
+        int take = Math.Min(4, _input.Length);
+        _word = 0;
+        for (int i = 0; i < take; i++)
+            _word |= (uint)_input.Span[i] << (24 - i * 8);
+        _wordBits = take * 8;
+        _input = _input[take..];
     }
 
     public int GetABit()
     {
-        if (!Prefetch()) return 1;
+        Prefetch();
         int value = (int)_word >> 31;
         _wordBits--;
         _word <<= 1;
@@ -82,7 +49,7 @@ internal abstract class MioEntropyContext
         uint code = 0;
         while (count > 0)
         {
-            if (!Prefetch()) break;
+            Prefetch();
             int take = Math.Min(count, _wordBits);
             code = (code << take) | (_word >> (32 - take));
             count -= take;
@@ -94,12 +61,12 @@ internal abstract class MioEntropyContext
 
     protected int GetGammaCode()
     {
-        if (!Prefetch()) return 0;
+        Prefetch();
         _wordBits--;
         uint value = _word;
         _word <<= 1;
         if ((value & 0x80000000) == 0) return 1;
-        if (!Prefetch()) return 0;
+        Prefetch();
         int code = 0;
         if ((~_word & 0x55000000) != 0 && _wordBits >= 8)
         {
@@ -114,6 +81,7 @@ internal abstract class MioEntropyContext
         int baseline = 2;
         while (true)
         {
+            Require(baseline > 0, "Invalid MIO gamma code.");
             if (_wordBits >= 2)
             {
                 value = _word;
@@ -125,11 +93,11 @@ internal abstract class MioEntropyContext
             }
             else
             {
-                if (!Prefetch()) return 0;
+                Prefetch();
                 code = (code << 1) | (int)(_word >> 31);
                 _wordBits--;
                 _word <<= 1;
-                if (!Prefetch()) return 0;
+                Prefetch();
                 value = _word;
                 _wordBits--;
                 _word <<= 1;
@@ -229,7 +197,7 @@ internal class MioRleContext : MioEntropyContext
     }
 }
 
-internal sealed class MioHuffmanContext : MioRleContext
+internal sealed class MioHuffmanContext(CancellationToken cancellationToken, long memoryBudget) : MioRleContext
 {
     private const int CodeFlag = int.MinValue;
     private const int HuffmanEscape = 0x7FFFFFFF;
@@ -237,46 +205,45 @@ internal sealed class MioHuffmanContext : MioRleContext
     private const int HuffmanMax = 0x4000;
     private const int HuffmanRoot = 0x200;
 
-    private int _flags;
-    private HuffmanTree[] _trees = [];
-    private HuffmanTree _last = new();
+    // Allocate the 513-node contexts on first use. A small lead block often
+    // needs only the zero-symbol and run-length contexts, not all 257 trees.
+    private readonly HuffmanTree?[] _trees = new HuffmanTree?[0x101];
+    private int _allocated;
+    private int _lastSymbol;
 
-    public void Prepare(int flags = 1)
+    public void Prepare()
     {
-        _flags = flags;
-        _trees = new HuffmanTree[0x101];
-        if (flags == 0)
-        {
-            var shared = new HuffmanTree();
-            for (int i = 0; i < _trees.Length; i++) _trees[i] = shared;
-            _trees[0x100] = new HuffmanTree();
-        }
-        else
-        {
-            for (int i = 0; i < _trees.Length; i++) _trees[i] = new HuffmanTree();
-        }
-        _last = _trees[0];
+        Array.Clear(_trees);
+        _allocated = _lastSymbol = 0;
+    }
+
+    private HuffmanTree Tree(int index)
+    {
+        if (_trees[index] is { } tree) return tree;
+        const int treeBytes = 24 * 1024; // nodes, references, lookup and object headers
+        Size(4096L + (++_allocated * treeBytes), memoryBudget);
+        return _trees[index] = new HuffmanTree();
     }
 
     public override int Decode(sbyte[] destination, int count)
     {
-        HuffmanTree tree = _last;
         int written = 0;
         while (written < count)
         {
-            int symbol = GetCode(tree);
+            cancellationToken.ThrowIfCancellationRequested();
+            int symbol = GetCode(Tree(_lastSymbol));
             if (symbol == HuffmanEscape) break;
             destination[written++] = (sbyte)symbol;
             if (symbol == 0)
             {
-                int length = GetLength(_trees[0x100]);
+                int length = GetLength(Tree(0x100));
                 if (length == HuffmanEscape) break;
-                length--;
-                while (length-- > 0 && written < count) destination[written++] = 0;
+                Require(length > 0 && length - 1 <= count - written, "Invalid MIO zero run.");
+                Array.Clear(destination, written, length - 1);
+                written += length - 1;
             }
-            tree = _trees[symbol & 0xFF];
+            _lastSymbol = symbol & 0xFF;
         }
-        _last = tree;
         return written;
     }
 
@@ -306,15 +273,14 @@ internal sealed class MioHuffmanContext : MioRleContext
         int child = tree.Nodes[HuffmanRoot].ChildCode;
         do
         {
-            if (!EnsureWord()) return HuffmanEscape;
+            EnsureWord();
             entry = child + (int)(CurrentWord >> 31);
             child = tree.Nodes[entry].ChildCode;
             ShiftOne();
         }
         while ((child & CodeFlag) == 0);
 
-        if (_flags != 0 || tree.Nodes[HuffmanRoot].Weight < HuffmanMax - 1)
-            tree.IncreaseOccurrence(entry);
+        tree.IncreaseOccurrence(entry);
         return child & ~CodeFlag;
     }
 

@@ -240,6 +240,26 @@
       "provenance": "GalForge clean-room MIT specification"
     },
     {
+      "schemeId": "cri.adx",
+      "engineFamily": "CRIWARE",
+      "formatId": "audio.cri.adx",
+      "displayName": "CRIWARE ADX Audio",
+      "defaultStatus": "supported",
+      "extensions": [".adx"],
+      "parameters": [
+        {
+          "keyName": "adx_key",
+          "displayName": "ADX key (type 8/9)",
+          "description": "Authorized type 8 ASCII passphrase, type 9 unsigned key code, or three 15-bit values (decimal or 0x-prefixed).",
+          "isSecret": true,
+          "formatHint": "passphrase / uint64 / start,mult,inc"
+        }
+      ],
+      "notes": "ADX v3/v4 ADPCM. ADX cannot authenticate keys.",
+      "keyGuide": "类型 8 填写 ASCII 口令，类型 9 填写无符号密钥码。两种类型也可填写 start,mult,inc，支持十进制或 0x 前缀十六进制。ADX 无密钥认证，错误密钥可能产生失真音频。",
+      "provenance": "VGAudio 2.2.1 (MIT)"
+    },
+    {
       "schemeId": "cri.hca",
       "engineFamily": "CRIWARE",
       "formatId": "audio.cri.hca",

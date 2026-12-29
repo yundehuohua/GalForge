@@ -75,7 +75,7 @@ public sealed class GarbroModWave1AudioTests
             Assert.True(dec.Probe("enc.adx", s, Default.Limits).IsProtected);
             var r = await dec.DecodeAsync("enc.adx", s, Default);
             Assert.False(r.IsSuccess);
-            Assert.Equal(DiagnosticCode.UnsupportedVariant, r.Error?.Code);
+            Assert.Equal(DiagnosticCode.KeyRequired, r.Error?.Code);
         }
 
         byte[] truncated = monoV4[..^4];

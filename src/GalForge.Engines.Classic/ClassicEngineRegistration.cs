@@ -133,6 +133,7 @@ public static class ClassicEngineRegistration
         addArchive(new KogadoArcwArchiveFormat());
         addArchive(new LightVnVndatArchiveFormat());
         ClassicWave6Registration.RegisterMagic(addArchive);
+        ClassicLongTailRegistration.RegisterMagic(addArchive);
         addArchive(new ZipGameArchiveFormat());
         addArchive(new UnrealPakArchiveFormat());
         addArchive(new UnrealIoStoreArchiveFormat());
@@ -163,6 +164,7 @@ public static class ClassicEngineRegistration
         addArchive(new YatagarasuPkgArchiveFormat());
         ClassicAdditionalRegistration.Structural(addArchive);
         ClassicWave6Registration.RegisterStructural(addArchive);
+        ClassicLongTailRegistration.RegisterStructural(addArchive);
 
         addImage(new TlgImageDecoder());
         addImage(new G00ImageDecoder());
@@ -287,6 +289,7 @@ public static class ClassicEngineRegistration
         addImage(new RiddleSoftGcpImageDecoder());
         addImage(new Gpk2GfbImageDecoder());
         ClassicWave6Registration.RegisterImages(addImage);
+        ClassicLongTailRegistration.RegisterImages(addImage);
         ClassicAdditionalRegistration.Images(addImage);
         addImage(new StandardMagicImageDecoder());
 
@@ -326,6 +329,7 @@ public static class ClassicEngineRegistration
         addAudio?.Invoke(new MioAudioDecoder());
         addAudio?.Invoke(new KeyOggPakAudioDecoder());
         ClassicWave6Registration.RegisterAudio(addAudio);
+        ClassicLongTailRegistration.RegisterAudio(addAudio);
         addText?.Invoke(new BgiTextDecoder());
         addAnimation?.Invoke(new Live2DMoc3Renderer());
         addAnimation?.Invoke(new SpineSkeletonRenderer());

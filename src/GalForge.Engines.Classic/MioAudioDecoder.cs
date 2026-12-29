@@ -58,19 +58,19 @@ public sealed class MioAudioDecoder : IAudioDecoder
             if (source.Length > context.Limits.MaxMemoryCacheBytes)
                 throw new FormatFailure(DiagnosticCode.ResourceLimitExceeded,
                     "Entis MIO audio exceeds the configured decode budget.");
-            byte[] data = source.ReadBytesAt(0, (int)source.Length);
+            byte[] data = Bytes(source, 0, source.Length, context.Limits.MaxMemoryCacheBytes, context.CancellationToken);
             if (!data.AsSpan(0, 6).SequenceEqual("Entis\x1a"u8) ||
                 BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(8, 4)) != 0x03000100 ||
                 !data.AsSpan(0x10, 17).SequenceEqual("Music Interleaved"u8))
                 throw new InvalidDataException("Invalid Entis MIO header.");
 
-            MioInfo info = ParseHeader(data)
+            MioInfo info = ParseHeader(data, context.CancellationToken)
                 ?? throw new InvalidDataException("Entis MIO SoundInf header not found.");
-            List<MioChunk> chunks = ParseChunks(data, info)
+            List<MioChunk> chunks = ParseChunks(data, context)
                 ?? throw new InvalidDataException("Entis MIO Stream section not found.");
-            Validate(info, chunks, context.Limits);
+            long entropyBudget = Validate(info, chunks, context.Limits, data.Length);
 
-            byte[] pcm = DecodeChunks(data, info, chunks, context.CancellationToken);
+            byte[] pcm = DecodeChunks(data, info, chunks, entropyBudget, context.CancellationToken);
             byte[] wav = BuildWav(pcm, info.ChannelCount, (int)info.SampleRate, (int)info.BitsPerSample);
             return ValueTask.FromResult(Result<DecodedAudio>.Ok(
                 new DecodedAudio(
@@ -87,7 +87,7 @@ public sealed class MioAudioDecoder : IAudioDecoder
         }
     }
 
-    private static MioInfo? ParseHeader(byte[] data)
+    private static MioInfo? ParseHeader(byte[] data, CancellationToken token = default)
     {
         long headerLength = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(0x48, 8));
         Require(headerLength > 0 && headerLength <= data.Length - HeaderSize && headerLength <= int.MaxValue);
@@ -96,10 +96,11 @@ public sealed class MioAudioDecoder : IAudioDecoder
         MioInfo? info = null;
         while (position + 16 <= end)
         {
+            token.ThrowIfCancellationRequested();
             string id = Encoding.ASCII.GetString(data, (int)position, 8);
             long length = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan((int)position + 8, 8));
             position += 16;
-            Require(length >= 0 && position + length <= end);
+            Require(length >= 0 && length <= end - position);
             if (id == "SoundInf")
             {
                 Require(length >= 40);
@@ -120,14 +121,14 @@ public sealed class MioAudioDecoder : IAudioDecoder
         return info;
     }
 
-    private static List<MioChunk>? ParseChunks(byte[] data, MioInfo info)
+    private static List<MioChunk>? ParseChunks(byte[] data, OperationContext context)
     {
         long position = HeaderSize + BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan(0x48, 8));
         if (position + 16 > data.Length) return null;
         string streamId = Encoding.ASCII.GetString(data, (int)position, 8);
         long streamLength = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan((int)position + 8, 8));
         if (streamId != "Stream  " || streamLength < 0 ||
-            position + 16 + streamLength > data.Length)
+            streamLength > data.Length - position - 16)
             return null;
         position += 16;
         long streamEnd = position + streamLength;
@@ -137,11 +138,17 @@ public sealed class MioAudioDecoder : IAudioDecoder
             string id = Encoding.ASCII.GetString(data, (int)position, 8);
             long length = BinaryPrimitives.ReadInt64LittleEndian(data.AsSpan((int)position + 8, 8));
             position += 16;
-            if (length < 8 || position + length > streamEnd) break;
+            context.CancellationToken.ThrowIfCancellationRequested();
+            Require(length >= 0 && length <= streamEnd - position);
             if (id == "SoundStm")
             {
+                Require(length > 8);
+                Size(chunks.Count + 1L, context.Limits.MaxEntryCount);
+                Size((chunks.Count + 1L) * 64,
+                    Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes - data.Length));
                 byte flags = data[(int)position + 1];
                 uint samples = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan((int)position + 4, 4));
+                Require(samples > 0 && (chunks.Count != 0 || (flags & 1) != 0));
                 chunks.Add(new MioChunk(
                     flags,
                     samples,
@@ -150,14 +157,17 @@ public sealed class MioAudioDecoder : IAudioDecoder
             }
             position += length;
         }
+        Require(position == streamEnd);
         return chunks;
     }
 
-    private static void Validate(MioInfo info, List<MioChunk> chunks, ResourceLimits limits)
+    private static long Validate(MioInfo info, List<MioChunk> chunks, ResourceLimits limits, int encodedSize)
     {
         if (info.Version != 0x00020300)
             throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
                 $"Unsupported Entis MIO version 0x{info.Version:X8}.");
+        if (info.Architecture == -16)
+            throw new FormatFailure(DiagnosticCode.UnsupportedVariant, "Entis MIO Nemesis encoding is not implemented.");
         if (info.ChannelCount is not (1 or 2))
             throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
                 "Entis MIO supports only mono and stereo streams.");
@@ -170,17 +180,35 @@ public sealed class MioAudioDecoder : IAudioDecoder
             throw new InvalidDataException("Entis MIO contains no audio chunks.");
         long decodedBytes = checked((long)info.AllSampleCount * info.ChannelCount *
                                     Math.Max(1, info.BitsPerSample / 8));
-        Size(decodedBytes, limits.MaxMemoryCacheBytes);
+        long totalSamples = chunks.Sum(chunk => (long)chunk.SampleCount);
+        Require(totalSamples == info.AllSampleCount, "MIO chunk sample counts disagree with SoundInf.");
+        Size(decodedBytes + 44, limits.MaxMemoryCacheBytes);
+        // Bound both the PCM copy and the largest padded transform workspace
+        // before allocating buffers from untrusted SoundStm sample counts.
+        long largest = chunks.Max(chunk => chunk.SampleCount);
+        long workspace;
+        if (info.Transform == 0x03020000)
+            workspace = largest * info.ChannelCount * (info.BitsPerSample / 8) * 3;
+        else
+        {
+            long width = 1L << info.SubbandDegree;
+            long bands = (largest + width - 1) / width;
+            workspace = info.ChannelCount * (bands * (8 * width + 96) + 24 * width);
+        }
+        long reserved = encodedSize + chunks.Count * 64L + decodedBytes + Math.Max(decodedBytes + 44, workspace);
+        Size(reserved, limits.MaxMemoryCacheBytes);
+        return limits.MaxMemoryCacheBytes - reserved;
     }
 
     private static byte[] DecodeChunks(
         byte[] data,
         MioInfo info,
         List<MioChunk> chunks,
+        long entropyBudget,
         CancellationToken cancellationToken)
     {
         var decoder = new MioDecoder(info);
-        var context = new MioHuffmanContext();
+        var context = new MioHuffmanContext(cancellationToken, entropyBudget);
         long totalBytes = 0;
         foreach (MioChunk chunk in chunks)
         {
@@ -261,7 +289,6 @@ internal sealed class MioDecoder
     private const int LotEriMss = 0x105;
     private const int RunlengthGamma = -1;
     private const int RunlengthHuffman = -4;
-    private const int Nemesis = -16;
     private const int LeadBlockFlag = 1;
     private static readonly int[] FrequencyWidth = [-6, -6, -5, -4, -3, -2, -1];
 
@@ -281,6 +308,7 @@ internal sealed class MioDecoder
     private sbyte[] _buffer3 = [];
     private byte[] _buffer4 = [];
     private byte[] _division = [];
+    private byte[] _rotations = [];
     private int[] _weights = [];
     private int[] _coefficients = [];
     private MioErisa.Revolve[] _revolve = [];
@@ -314,15 +342,9 @@ internal sealed class MioDecoder
             _buffer1 = [];
             return;
         }
-        if (info.Transform == LotEriMss)
-            throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
-                "Entis MIO MSS (0x105) encoding is not implemented yet.");
-        if (info.Transform != LotEri)
+        if (info.Transform is not (LotEri or LotEriMss))
             throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
                 $"Unsupported Entis MIO transform 0x{info.Transform:X8}.");
-        if (info.Architecture == Nemesis)
-            throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
-                "Entis MIO Nemesis encoding is not implemented.");
         if (info.Architecture is not (RunlengthGamma or RunlengthHuffman))
             throw new FormatFailure(DiagnosticCode.UnsupportedVariant,
                 $"Unsupported Entis MIO entropy architecture {info.Architecture}.");
@@ -347,7 +369,6 @@ internal sealed class MioDecoder
     public void Decode(MioChunk chunk, MioHuffmanContext context, byte[] destination,
         CancellationToken cancellationToken)
     {
-        context.Flush();
         if (_info.Transform == LosslessEri)
         {
             if (_info.BitsPerSample == 8) DecodePcm8(chunk, context, destination, cancellationToken);
@@ -433,54 +454,51 @@ internal sealed class MioDecoder
         int sampleSlots = checked((int)((chunk.SampleCount + (uint)width - 1) & ~((uint)width - 1)));
         int subbands = sampleSlots >> _info.SubbandDegree;
         int allSamples = checked(sampleSlots * _channels);
-        int allSubbands = checked(subbands * _channels);
+        bool stereo = _info.Transform == LotEriMss && _channels == 2;
+        // MSS shares a division, weight and coefficient across both channels.
+        int streams = stereo ? 1 : _channels;
+        int allSubbands = checked(subbands * streams);
         if (sampleSlots > _bufferLength)
         {
             _buffer2 = new int[allSamples];
             _buffer3 = new sbyte[checked(allSamples * 2)];
             _division = new byte[allSubbands];
-            _weights = new int[checked(allSubbands * 5 + 8)];
-            _coefficients = new int[checked(allSubbands * 5 + 8)];
+            // Up to eight subdivisions plus one overlap boundary per band.
+            _weights = new int[checked(allSubbands * 9)];
+            _coefficients = new int[_weights.Length];
+            if (stereo) _rotations = new byte[_weights.Length];
             _bufferLength = sampleSlots;
         }
         if (context.GetABit() != 0)
             throw new InvalidDataException("Invalid Entis MIO DCT stream marker.");
-        int[] previousDivision = new int[_channels];
+        int[] previousDivision = new int[streams];
         Array.Fill(previousDivision, -1);
-        _nextDivision = 0;
-        _nextWeight = 0;
-        _nextCoefficient = 0;
+        _nextDivision = _nextWeight = _nextCoefficient = 0;
+
+        void ReadParameters(bool boundary)
+        {
+            if (stereo) _rotations[_nextWeight] = (byte)context.GetNBits(boundary ? 2 : 4);
+            _weights[_nextWeight++] = (int)context.GetNBits(32);
+            _coefficients[_nextCoefficient++] = (int)context.GetNBits(16);
+        }
+
         for (int subband = 0; subband < subbands; subband++)
         {
-            for (int channel = 0; channel < _channels; channel++)
+            cancellationToken.ThrowIfCancellationRequested();
+            for (int channel = 0; channel < streams; channel++)
             {
                 int division = (int)context.GetNBits(2);
+                Require(_info.SubbandDegree - division >= 6, "Invalid MIO frequency division.");
                 _division[_nextDivision++] = (byte)division;
-                if (division != previousDivision[channel])
-                {
-                    if (subband != 0)
-                    {
-                        _weights[_nextWeight++] = (int)context.GetNBits(32);
-                        _coefficients[_nextCoefficient++] = (int)context.GetNBits(16);
-                    }
-                    previousDivision[channel] = division;
-                }
-                int count = 1 << division;
-                for (int i = 0; i < count; i++)
-                {
-                    _weights[_nextWeight++] = (int)context.GetNBits(32);
-                    _coefficients[_nextCoefficient++] = (int)context.GetNBits(16);
-                }
+                bool changed = division != previousDivision[channel];
+                if (changed && subband != 0) ReadParameters(true);
+                previousDivision[channel] = division;
+                for (int i = 0; i < (1 << division); i++)
+                    ReadParameters(changed && i == 0);
             }
         }
-        if (subbands > 0)
-        {
-            for (int channel = 0; channel < _channels; channel++)
-            {
-                _weights[_nextWeight++] = (int)context.GetNBits(32);
-                _coefficients[_nextCoefficient++] = (int)context.GetNBits(16);
-            }
-        }
+        for (int channel = 0; channel < streams; channel++)
+            ReadParameters(true);
         if (context.GetABit() != 0)
             throw new InvalidDataException("Invalid Entis MIO DCT parameter marker.");
         if ((chunk.Flags & LeadBlockFlag) != 0) context.Prepare();
@@ -489,10 +507,12 @@ internal sealed class MioDecoder
             throw new InvalidDataException("Truncated Entis MIO DCT entropy stream.");
         int high = 0;
         int low = allSamples;
-        for (int i = 0; i < width; i++)
+        int columns = stereo ? width * 2 : width;
+        for (int i = 0; i < columns; i++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int target = i;
-            for (int j = 0; j < allSubbands; j++, target += width)
+            for (int j = 0; j < allSubbands; j++, target += columns)
             {
                 int lowByte = _buffer3[low++];
                 int highByte = _buffer3[high++] ^ (lowByte >> 8);
@@ -504,10 +524,10 @@ internal sealed class MioDecoder
         _nextWeight = 0;
         _nextCoefficient = 0;
         _nextSource = 0;
-        uint[] remaining = new uint[_channels];
-        int[] destinations = new int[_channels];
+        uint[] remaining = new uint[streams];
+        int[] destinations = new int[streams];
         Array.Fill(previousDivision, -1);
-        for (int channel = 0; channel < _channels; channel++)
+        for (int channel = 0; channel < streams; channel++)
         {
             remaining[channel] = chunk.SampleCount;
             destinations[channel] = channel * 2;
@@ -516,7 +536,7 @@ internal sealed class MioDecoder
         for (int subband = 0; subband < subbands; subband++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            for (int channel = 0; channel < _channels; channel++)
+            for (int channel = 0; channel < streams; channel++)
             {
                 int division = _division[_nextDivision++];
                 int blockCount = 1 << division;
@@ -532,7 +552,8 @@ internal sealed class MioDecoder
                             currentDivision = previousDivision[channel];
                         }
                         uint samples = Math.Min(remaining[channel], (uint)_degreeCount);
-                        DecodePostBlock(destination, destinations[channel], samples);
+                        if (stereo) DecodeStereo(Block.Post, destination, destinations[channel], samples);
+                        else DecodePostBlock(destination, destinations[channel], samples);
                         remaining[channel] -= samples;
                         destinations[channel] += checked((int)samples * _channels * 2);
                     }
@@ -548,13 +569,15 @@ internal sealed class MioDecoder
                 {
                     if (lead)
                     {
-                        DecodeLeadBlock();
+                        if (stereo) DecodeStereo(Block.Lead, destination, 0, 0);
+                        else DecodeLeadBlock();
                         lead = false;
                     }
                     else
                     {
                         uint samples = Math.Min(remaining[channel], (uint)_degreeCount);
-                        DecodeInternalBlock(destination, destinations[channel], samples);
+                        if (stereo) DecodeStereo(Block.Internal, destination, destinations[channel], samples);
+                        else DecodeInternalBlock(destination, destinations[channel], samples);
                         remaining[channel] -= samples;
                         destinations[channel] += checked((int)samples * _channels * 2);
                     }
@@ -563,7 +586,7 @@ internal sealed class MioDecoder
         }
         if (subbands > 0)
         {
-            for (int channel = 0; channel < _channels; channel++)
+            for (int channel = 0; channel < streams; channel++)
             {
                 _lastDctOffset = width * (int)_info.LappedDegree * channel;
                 if (currentDivision != previousDivision[channel])
@@ -572,10 +595,77 @@ internal sealed class MioDecoder
                     currentDivision = previousDivision[channel];
                 }
                 uint samples = Math.Min(remaining[channel], (uint)_degreeCount);
-                DecodePostBlock(destination, destinations[channel], samples);
+                if (stereo) DecodeStereo(Block.Post, destination, destinations[channel], samples);
+                else DecodePostBlock(destination, destinations[channel], samples);
                 remaining[channel] -= samples;
                 destinations[channel] += checked((int)samples * _channels * 2);
             }
+        }
+    }
+
+    private enum Block { Lead, Internal, Post }
+
+    // GARbro-Mod Entis/MioDecoder.cs, DecodeSoundDCT_MSS. Boundary blocks
+    // carry only odd bins. Interior blocks rotate even and odd pairs separately.
+    private void DecodeStereo(Block block, byte[] destination, int offset, uint samples)
+    {
+        int rotation = _rotations[_nextWeight];
+        int weight = _weights[_nextWeight++];
+        int coefficient = _coefficients[_nextCoefficient++];
+        int n = _degreeCount;
+        for (int channel = 0; channel < 2; channel++)
+        {
+            if (block == Block.Internal)
+            {
+                Quantumize(_matrix, channel * n, _buffer2, _nextSource, n, weight, coefficient);
+                _nextSource += n;
+            }
+            else
+            {
+                for (int i = 0; i < n; i += 2)
+                {
+                    _buffer1[i] = 0;
+                    _buffer1[i + 1] = _buffer2[_nextSource++];
+                }
+                Quantumize(_matrix, channel * n, _buffer1, 0, n, weight, coefficient);
+            }
+        }
+
+        void Rotate(int code, int start, int step)
+        {
+            float sin = (float)Math.Sin(code * Math.PI / 8);
+            float cos = (float)Math.Cos(code * Math.PI / 8);
+            for (int i = start; i < n; i += step)
+            {
+                float a = _matrix[i], b = _matrix[n + i];
+                _matrix[i] = a * cos - b * sin;
+                _matrix[n + i] = a * sin + b * cos;
+            }
+        }
+
+        if (block == Block.Internal)
+        {
+            Rotate(rotation >> 2, 0, 2);
+            Rotate(rotation & 3, 1, 2);
+        }
+        else Rotate(rotation, 0, 1);
+
+        for (int channel = 0; channel < 2; channel++)
+        {
+            int p = channel * n;
+            MioErisa.OddGivensInverse(_matrix, p, _revolve, _degree);
+            if (block != Block.Internal)
+                for (int i = p; i < p + n; i += 2)
+                    _matrix[i] = block == Block.Lead ? _matrix[i + 1] : -_matrix[i + 1];
+            MioErisa.FastIPlot(_matrix, p, _degree);
+            if (block != Block.Lead)
+                MioErisa.FastILot(_work, _lastDct, p, _matrix, p, _degree);
+            if (block != Block.Post)
+                Array.Copy(_matrix, p, _lastDct, p, n);
+            if (block == Block.Lead || samples == 0) continue;
+            Array.Copy(_work, 0, _matrix, p, n);
+            MioErisa.FastIDct(_internal, _matrix, p, 1, _work, _degree);
+            MioErisa.RoundR32ToWord(destination, offset + channel * 2, 2, _internal, (int)samples);
         }
     }
 
@@ -671,7 +761,7 @@ internal sealed class MioDecoder
         while (position < count) _weightTable[position++] = (float)ratio[6];
         float oddWeight = (float)((((weightCode >> 30) & 0x03) + 0x02) / 2.0);
         for (int i = 15; i < count; i += 16) _weightTable[i] *= oddWeight;
-        _weightTable[count - 1] = coefficient;
+        _weightTable[count - 1] = Math.Max(1, coefficient);
         for (int i = 0; i < count; i++)
             destination[destinationStart + i] =
                 (float)(coefficientScale / _weightTable[i] * source[sourceStart + i]);

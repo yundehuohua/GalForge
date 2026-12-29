@@ -13,12 +13,12 @@ public sealed class AdditionalClassicExplorerTests
     {
         using var provider = GalForgeServices.BuildServiceProvider();
         var registry = provider.GetRequiredService<FormatRegistry>();
-        Assert.Equal(314, registry.ArchiveFormats.Count);
-        Assert.Equal(203, registry.ImageDecoders.Count);
-        Assert.Equal(43, registry.AudioDecoders.Count);
+        Assert.Equal(336, registry.ArchiveFormats.Count);
+        Assert.Equal(212, registry.ImageDecoders.Count);
+        Assert.Equal(47, registry.AudioDecoders.Count);
         IEnumerable<IFormatProbe> all = registry.ArchiveFormats.Cast<IFormatProbe>()
             .Concat(registry.ImageDecoders).Concat(registry.AudioDecoders);
-        Assert.DoesNotContain(all.GroupBy(p => p.FormatId), g => g.Count() > 1);
+        Assert.DoesNotContain(all.GroupBy(p => p.FormatId, StringComparer.OrdinalIgnoreCase), g => g.Count() > 1);
     }
 
     [Theory]
