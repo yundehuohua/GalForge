@@ -56,28 +56,35 @@ string sha256;
 using (var stream = zipInfo.OpenRead())
     sha256 = Convert.ToHexString(SHA256.HashData(stream));
 
-var manifest = new
+using var jsonStream = new MemoryStream();
+using (var writer = new Utf8JsonWriter(jsonStream, new JsonWriterOptions
 {
-    schemaVersion = 1,
-    version,
-    tag = resolvedTag,
-    publishedAt = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"),
-    releasePageUrl = $"https://github.com/{repo}/releases/tag/{Uri.EscapeDataString(resolvedTag)}",
-    notes,
-    winX64 = new
-    {
-        fileName = zipInfo.Name,
-        downloadUrl = $"https://github.com/{repo}/releases/download/{Uri.EscapeDataString(resolvedTag)}/{Uri.EscapeDataString(zipInfo.Name)}",
-        sha256,
-        sizeBytes = zipInfo.Length
-    }
-};
-
-string json = JsonSerializer.Serialize(manifest, new JsonSerializerOptions
-{
-    WriteIndented = true,
+    Indented = true,
     Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-}) + "\n";
+}))
+{
+    writer.WriteStartObject();
+    writer.WriteNumber("schemaVersion", 1);
+    writer.WriteString("version", version);
+    writer.WriteString("tag", resolvedTag);
+    writer.WriteString("publishedAt", DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ssZ"));
+    writer.WriteString("releasePageUrl", $"https://github.com/{repo}/releases/tag/{Uri.EscapeDataString(resolvedTag)}");
+    writer.WritePropertyName("notes");
+    writer.WriteStartArray();
+    foreach (string note in notes)
+        writer.WriteStringValue(note);
+    writer.WriteEndArray();
+    writer.WritePropertyName("winX64");
+    writer.WriteStartObject();
+    writer.WriteString("fileName", zipInfo.Name);
+    writer.WriteString("downloadUrl", $"https://github.com/{repo}/releases/download/{Uri.EscapeDataString(resolvedTag)}/{Uri.EscapeDataString(zipInfo.Name)}");
+    writer.WriteString("sha256", sha256);
+    writer.WriteNumber("sizeBytes", zipInfo.Length);
+    writer.WriteEndObject();
+    writer.WriteEndObject();
+}
+
+string json = Encoding.UTF8.GetString(jsonStream.ToArray()) + "\n";
 
 string fullOut = Path.GetFullPath(outputPath);
 Directory.CreateDirectory(Path.GetDirectoryName(fullOut)!);
