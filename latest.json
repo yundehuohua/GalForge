@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.0",
-  "tag": "v1.2.0",
-  "publishedAt": "2026-12-29T18:43:56Z",
-  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.2.0",
+  "version": "1.2.1",
+  "tag": "v1.2.1",
+  "publishedAt": "2026-12-29T21:37:30Z",
+  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.2.1",
   "notes": [
-    "新增 9 个主流引擎归档回封（Repack）写入器、CLI pack 命令与桌面端打包弹窗。",
-    "新增应用内自动检测版本与 SHA-256 强校验自更新功能（支持原子替换与失败回滚）。",
-    "新增 35 个经典长尾格式读取器（总计 336 归档 / 212 图像 / 47 音频），并补齐 CRI ADX 加密流与 Entis MIO 立体声 LOT_ERI_MSS 解码。",
-    "按引擎拆分重构 ClassicWave 批处理模块并同步更新格式文档。"
+    "新增 Escu:de、CatSystem2、Majiro、NScripter、Circus MES 与 YU-RIS YSTB 六类脚本解码，并改进中文/日文编码自动判别。",
+    "补齐 CMVS CPZ5 封包读取支持（现支持 CPZ5 / CPZ6 / CPZ7）。",
+    "发布包根目录新增 README.txt 与共用 runtime/ 的命令行入口 galforge-cli.exe，支持 v1.2.0 自动更新平滑升级。",
+    "收紧 Unity BIN/IDX 探测规则以避免误判可执行文件与明文数据库容器。"
   ],
   "winX64": {
-    "fileName": "GalForge-v1.2.0-win-x64.zip",
-    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.2.0/GalForge-v1.2.0-win-x64.zip",
-    "sha256": "5B90AC90B5182DEEB430DD306122263C66946212AAC39766BECEDA06201D1170",
-    "sizeBytes": 62087105
+    "fileName": "GalForge-v1.2.1-win-x64.zip",
+    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.2.1/GalForge-v1.2.1-win-x64.zip",
+    "sha256": "7779533139AFD5C9220BC0EDF028AFCCFBED769BCCE35D784947DA675863BBD8",
+    "sizeBytes": 62289590
   }
 }
