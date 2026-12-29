@@ -10,7 +10,7 @@ var blocked = new Regex(
     @"(^|/)(\.env(\..*)?|settings\.json|recent\.json|schemes\.user\.json|PROJECT_STATUS\.md)$" +
     @"|(^|/)(artifacts|bin|obj|TestResults|corpus|samples-private|plugins/local)/" +
     @"|^scripts/(scheme_extra_.*\.json|catsystem2_int_probe\.py)$" +
-    @"|\.(pfx|p12|key|pem|dmp|mdmp|exe|dll|pdb|user\.json|log|trx)$",
+    @"|\.(pfx|p12|key|pem|dmp|mdmp|exe|dll|pdb|user\.json|local\.md|log|trx)$",
     RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 var credentials = new Regex(
     @"-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----" +

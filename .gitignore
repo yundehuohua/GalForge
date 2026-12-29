@@ -37,6 +37,7 @@ samples-private/
 
 ## Local handoff notes, per-game experiments and generated native binaries
 /PROJECT_STATUS.md
+*.local.md
 /scripts/catsystem2_int_probe.py
 /scripts/scheme_extra_*.json
 /native/**/*.dll
