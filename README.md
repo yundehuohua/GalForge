@@ -13,7 +13,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](global.json)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#快速开始--quick-start)
 
-[立即下载 v1.2.0（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表](docs/FORMATS.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
+[立即下载 v1.2.1（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表](docs/FORMATS.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
 
 </div>
 
@@ -23,7 +23,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **336 个归档/资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、1 个脚本/文本反汇编解码器与 9 个归档回封写入器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **广泛引擎覆盖**：内置 **336 个归档/资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、7 个脚本/文本解码器与 9 个归档回封写入器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
 - **主流引擎归档回封（Repack）**：支持 9 种主流格式（XP3、ZIP、Artemis PFS、BGI ARC、AdvHD ARC、CatSystem2 INT、NScripter NSA、Ren'Py RPA-3.0、Godot PCK v2），提供 CLI `pack` 命令与桌面端“打包封包…”弹窗，支持原子写入与取消清理。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
@@ -47,7 +47,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ### 1. 直接使用发布包（推荐）
 
-前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.2.0-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
+前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.2.1-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
 
 解压后**保留整个文件夹结构**，双击 **`GalForge.exe`** 即可使用（已内置 .NET 10 运行时，无需额外安装环境）。
 
