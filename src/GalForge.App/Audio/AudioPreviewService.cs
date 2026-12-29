@@ -189,7 +189,8 @@ public sealed class AudioPreviewService : IDisposable
 
     private IWaveProvider OpenSource(byte[] audioBytes, string safeExt)
     {
-        if (safeExt == ".ogg" || LooksLikeOgg(audioBytes))
+        safeExt = ResolveContainer(audioBytes, safeExt);
+        if (safeExt == ".ogg")
         {
             _memStream = new MemoryStream(audioBytes, writable: false);
             _vorbisReader = new VorbisReader(_memStream, closeOnDispose: false);
@@ -198,7 +199,7 @@ public sealed class AudioPreviewService : IDisposable
             return new VorbisSampleProvider(_vorbisReader).ToWaveProvider();
         }
 
-        if (safeExt == ".wav" || LooksLikeWav(audioBytes))
+        if (safeExt == ".wav")
         {
             var ms = new MemoryStream(audioBytes, writable: false);
             WaveFileReader wavReader;
@@ -247,8 +248,8 @@ public sealed class AudioPreviewService : IDisposable
 
     public static byte[] ConvertToWavBytes(byte[] audioBytes, string extension, long maxOutputBytes = 256L * 1024 * 1024)
     {
-        string safeExt = NormalizeExt(extension);
-        if (safeExt == ".wav" || LooksLikeWav(audioBytes))
+        string safeExt = ResolveContainer(audioBytes, NormalizeExt(extension));
+        if (safeExt == ".wav")
         {
             using (var ms = new MemoryStream(audioBytes, writable: false))
             using (var wavReader = new WaveFileReader(ms))
@@ -272,7 +273,7 @@ public sealed class AudioPreviewService : IDisposable
             safeExt = ".wav";
         }
 
-        if (safeExt == ".ogg" || LooksLikeOgg(audioBytes))
+        if (safeExt == ".ogg")
         {
             using var inMs = new MemoryStream(audioBytes, writable: false);
             using var vorbis = new VorbisReader(inMs, closeOnDispose: false);
@@ -327,6 +328,10 @@ public sealed class AudioPreviewService : IDisposable
         string trimmed = string.IsNullOrWhiteSpace(extension) ? ".bin" : extension.Trim().ToLowerInvariant();
         return trimmed.StartsWith('.') ? trimmed : "." + trimmed;
     }
+
+    /// <summary>Prefers the actual container signature, since game assets are often misnamed.</summary>
+    private static string ResolveContainer(ReadOnlySpan<byte> data, string extension)
+        => LooksLikeOgg(data) ? ".ogg" : LooksLikeWav(data) ? ".wav" : extension;
 
     private static bool LooksLikeOgg(ReadOnlySpan<byte> data)
         => data.Length >= 5 && data[0] == (byte)'O' && data[1] == (byte)'g' && data[2] == (byte)'g' && data[3] == (byte)'S' && data[4] == 0x00;

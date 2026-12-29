@@ -51,6 +51,21 @@ public sealed class AudioTimelineTests(HeadlessAppFixture fixture)
     }
 
     [Theory]
+    [InlineData(".ogg", ".wav")]
+    [InlineData(".wav", ".ogg")]
+    public void MisnamedAudioPlaysAndExportsByContent(string actual, string claimed)
+    {
+        byte[] bytes = Silence(actual);
+        using var audio = new AudioPreviewService(() => new Device());
+        audio.PlayBytes(bytes, claimed);
+        Assert.True(audio.IsPlaying);
+        Assert.Equal(8, audio.Duration.TotalSeconds, 2);
+
+        using var wav = new WaveFileReader(new MemoryStream(AudioPreviewService.ConvertToWavBytes(bytes, claimed)));
+        Assert.Equal(8, wav.TotalTime.TotalSeconds, 2);
+    }
+
+    [Theory]
     [InlineData(".wav")]
     [InlineData(".ogg")]
     public void SeekingMovesTheDecoderAndPreservesPause(string extension)

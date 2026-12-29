@@ -642,7 +642,7 @@ public sealed class CmvsPb2ImageDecoder() : ClassicImage("image.cmvs.pb2", "CMVS
         byte[] bgra = type switch
         {
             1 => UnpackV1(input, width, height, pixelSize, stride, offset1, offset2, c.CancellationToken),
-            2 => UnpackV2(input, width, height, pixelSize, stride, offset1, offset2, c.CancellationToken),
+            2 => UnpackV2(input, width, height, pixelSize, stride, offset1, offset2, c.Limits, c.CancellationToken),
             3 or 4 => PurplePb3ImageDecoder.UnpackJbpAt(
                 input, HeaderSize, offset1, width, height, type == 4 ? 32 : bpp, rgbaSize, c.Limits, c.CancellationToken),
             6 => UnpackV6(input, width, height, c.CancellationToken),
@@ -709,8 +709,11 @@ public sealed class CmvsPb2ImageDecoder() : ClassicImage("image.cmvs.pb2", "CMVS
     }
 
     private static byte[] UnpackV2(
-        byte[] input, int width, int height, int pixelSize, int stride, int offset1, int offset2, CancellationToken ct)
+        byte[] input, int width, int height, int pixelSize, int stride, int offset1, int offset2,
+        ResourceLimits limits, CancellationToken ct)
     {
+        // A two-byte LZSS match yields at most 34 bytes, so no valid stream expands further.
+        const long maxExpansion = 17;
         byte[] output = new byte[checked(stride * height)];
         byte[] frame = new byte[0x800];
         byte[]? blockData = null;
@@ -727,6 +730,12 @@ public sealed class CmvsPb2ImageDecoder() : ClassicImage("image.cmvs.pb2", "CMVS
             int solidLen = I32(input, ctlOffset + 4);
             int unpackedSize = I32(input, ctlOffset + 8);
             Require(flagLen >= 0 && solidLen >= 0 && unpackedSize >= 0, "Invalid PB2A v2 channel lengths.");
+            if (unpackedSize > 0)
+            {
+                Bounds(dataOffset, 1, input.Length);
+                Require(unpackedSize <= (input.Length - dataOffset) * maxExpansion, "PB2A v2 block size exceeds its data.");
+                Size(unpackedSize, limits.MaxMemoryCacheBytes);
+            }
 
             int bitSrc = checked(ctlOffset + flagLen + solidLen + 12);
             if (blockData is null || blockData.Length < unpackedSize)

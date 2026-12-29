@@ -799,6 +799,56 @@ public sealed class GarbroModWave1ImageTests
         }
     }
 
+    // 2x1 24bpp PB2A v2 image with one control and one LZSS data stream per B, G, R channel.
+    private static byte[] BuildPb2V2(byte[][] controls, byte[][] data)
+    {
+        byte[] header = new byte[0x20];
+        "PB2A"u8.CopyTo(header);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(0x10), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(0x12), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(0x14), 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(0x16), 24);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x18), 0x20);
+        BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(0x1C), 0x20 + 12 + controls.Sum(c => c.Length));
+        byte[] tail = new byte[27];
+        tail[24] = 0x5A; tail[25] = 0xA5;
+        return EncryptPb2Header([
+            .. header,
+            .. controls.SelectMany(c => I(c.Length)), .. controls.SelectMany(c => c),
+            .. data.SelectMany(d => I(d.Length)), .. data.SelectMany(d => d),
+            .. tail]);
+    }
+
+    [Fact]
+    public async Task CmvsPb2V2_DecodesBlockDataIncludingAMatchPastTheVisiblePixels()
+    {
+        byte[] Control(int unpacked, byte lzssBits) => [.. I(1), .. I(0), .. I(unpacked), 0x00, lzssBits];
+        // The red channel is a single 34-byte match although only two bytes are visible.
+        byte[] file = BuildPb2V2(
+            [Control(2, 0x00), Control(2, 0x00), Control(34, 0x80)],
+            [[10, 11], [20, 21], [0x1F, 0x00]]);
+        using var s = new MemoryBinarySource(file);
+        var r = await new CmvsPb2ImageDecoder().DecodeAsync("v2.pb2", s, Default);
+        Assert.True(r.IsSuccess, r.Error?.Message);
+        using var set = r.Value;
+        Assert.Equal([0, 20, 10, 255, 0, 21, 11, 255], set.Images[0].Pixels);
+    }
+
+    [Theory]
+    [InlineData(500_000_000)]
+    [InlineData(int.MaxValue)]
+    public async Task CmvsPb2V2_RejectsImpossibleBlockSizeBeforeAllocating(int unpacked)
+    {
+        byte[] control = [.. I(1), .. I(1), .. I(unpacked), 0x80, 11];
+        using var s = new MemoryBinarySource(BuildPb2V2([control, control, control], [[], [], []]));
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var r = await new CmvsPb2ImageDecoder().DecodeAsync("bad.pb2", s, Default);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.False(r.IsSuccess);
+        Assert.Equal(DiagnosticCode.MalformedData, r.Error?.Code);
+        Assert.InRange(allocated, 0, 16L * 1024 * 1024);
+    }
+
     [Fact]
     public async Task RealLivePdt_Pdt10WithAlpha_AndPdt11Indexed()
     {

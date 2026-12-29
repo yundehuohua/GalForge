@@ -59,7 +59,7 @@ public sealed class ExtractionOrchestrator(
                 continue;
             }
 
-            if (await ExtractFileAsync(vfs, node, i, options, output, context).ConfigureAwait(false))
+            if (await ExtractFileIsolatedAsync(vfs, node, i, options, output, context).ConfigureAwait(false))
                 succeeded++;
             else
                 failed++;
@@ -67,6 +67,22 @@ public sealed class ExtractionOrchestrator(
 
         context.Progress?.Report(new OperationProgress("Completed", nodes.Count, nodes.Count));
         return new ExtractionSummary(succeeded, failed, output.Diagnostics);
+    }
+
+    // Entry sources may decode lazily, so opening or copying a damaged one can throw as well.
+    private async ValueTask<bool> ExtractFileIsolatedAsync(
+        IVirtualFileSystem vfs, VfsNode node, int index, ExtractionOptions options,
+        ExtractionOutput output, OperationContext context)
+    {
+        try
+        {
+            return await ExtractFileAsync(vfs, node, index, options, output, context).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            output.Diagnostics.Add(UnexpectedFailure(ex, node));
+            return false;
+        }
     }
 
     private async ValueTask<bool> ExtractFileAsync(
@@ -93,7 +109,8 @@ public sealed class ExtractionOrchestrator(
         // fails, stop for this source so we don't silently report a successful raw export.
         if (options.DecodeImagesToPng && registry.MatchImage(node.Name, probe, context.Limits) is { } image)
         {
-            var decoded = await image.Decoder.DecodeAsync(node.Name, source, nodeContext).ConfigureAwait(false);
+            var decoded = await DecodeIsolatedAsync(node,
+                () => image.Decoder.DecodeAsync(node.Name, source, nodeContext)).ConfigureAwait(false);
             if (decoded.IsSuccess)
             {
                 using var set = decoded.Value;
@@ -109,7 +126,8 @@ public sealed class ExtractionOrchestrator(
 
         if (options.DecodeAudioToStandard && registry.MatchAudio(node.Name, probe, context.Limits) is { } audio)
         {
-            var decoded = await audio.Decoder.DecodeAsync(node.Name, source, nodeContext).ConfigureAwait(false);
+            var decoded = await DecodeIsolatedAsync(node,
+                () => audio.Decoder.DecodeAsync(node.Name, source, nodeContext)).ConfigureAwait(false);
             if (!decoded.IsSuccess &&
                 audio.Decoder.FormatId == "audio.cri.hca" &&
                 decoded.Error is { Code: DiagnosticCode.KeyRequired } &&
@@ -120,7 +138,8 @@ public sealed class ExtractionOrchestrator(
                 if (recovered is { } key)
                 {
                     OperationContext retryContext = AutomaticOfflineArchiveKeyRecovery.WithRecoveredKey(nodeContext, key);
-                    var retried = await audio.Decoder.DecodeAsync(node.Name, source, retryContext).ConfigureAwait(false);
+                    var retried = await DecodeIsolatedAsync(node,
+                        () => audio.Decoder.DecodeAsync(node.Name, source, retryContext)).ConfigureAwait(false);
                     if (retried.IsSuccess)
                     {
                         decoded = retried;
@@ -142,7 +161,8 @@ public sealed class ExtractionOrchestrator(
 
         if (options.DecodeScriptsToText && registry.MatchText(node.Name, probe, context.Limits) is { } text)
         {
-            var decoded = await text.Decoder.DecodeAsync(node.Name, source, nodeContext).ConfigureAwait(false);
+            var decoded = await DecodeIsolatedAsync(node,
+                () => text.Decoder.DecodeAsync(node.Name, source, nodeContext)).ConfigureAwait(false);
             if (decoded.IsSuccess)
             {
                 string extension = decoded.Value.SuggestedExtension;
@@ -157,6 +177,27 @@ public sealed class ExtractionOrchestrator(
         }
 
         return await output.WriteOriginalAsync(relative, source).ConfigureAwait(false);
+    }
+
+    private static DiagnosticMessage UnexpectedFailure(Exception ex, VfsNode node) =>
+        DiagnosticMessage.Error(ex switch
+        {
+            OutOfMemoryException => DiagnosticCode.ResourceLimitExceeded,
+            UnauthorizedAccessException or (IOException and not EndOfStreamException) => DiagnosticCode.IoError,
+            _ => DiagnosticCode.MalformedData
+        }, ex.Message, node.DisplayPath);
+
+    /// <summary>Turns an unexpected decoder exception into a failure so the original bytes can still be exported.</summary>
+    private static async ValueTask<Result<T>> DecodeIsolatedAsync<T>(VfsNode node, Func<ValueTask<Result<T>>> decode)
+    {
+        try
+        {
+            return await decode().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return Result<T>.Fail(UnexpectedFailure(ex, node));
+        }
     }
 
     private enum ImageOutcome { Fallback, Written, Failed }
