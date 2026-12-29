@@ -80,7 +80,9 @@ public sealed class QliePackArchiveFormat()
                     ? QlieCipherV31.ComputeArcKey(source.ReadBytesAt(source.Length - KeyDataOffsetFromEnd, 0x100))
                     : 0;
                 cipher = new QlieCipherV31(arcKey);
-                entries = ReadEntries(source, index, count, start, cipher, keyFile, usePackKeyfile: keyFile is not null, context)
+                // v3.1 archives normally carry their key file as an embedded "pack_keyfile" entry,
+                // encrypted only with the archive key; do not require an external key.fkey to read it.
+                entries = ReadEntries(source, index, count, start, cipher, keyFile, usePackKeyfile: true, context)
                     ?? throw new InvalidDataException("Malformed QLIE v3.1 index.");
             }
             else
@@ -96,7 +98,8 @@ public sealed class QliePackArchiveFormat()
                     ?? throw new InvalidDataException("Malformed QLIE v3.0 index.");
             }
 
-            var session = new Session(this, virtualName, source, version, cipher, entries, keyFile is not null);
+            bool hasKeyFile = keyFile is not null || entries.Any(static entry => entry.KeyFile is not null);
+            var session = new Session(this, virtualName, source, version, cipher, entries, hasKeyFile);
             return Result<IArchiveSession>.Ok(session);
         }
         catch (UnauthorizedAccessException e)

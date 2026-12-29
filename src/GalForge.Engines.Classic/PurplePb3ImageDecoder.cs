@@ -501,6 +501,31 @@ public sealed class PurplePb3ImageDecoder() : ClassicImage("image.purple.pb3", "
         return output;
     }
 
+    internal static byte[] UnpackJbpAt(
+        byte[] input,
+        int jbpOffset,
+        int alphaPos,
+        int width,
+        int height,
+        int bpp,
+        int outputSize,
+        ResourceLimits limits,
+        CancellationToken ct)
+    {
+        var state = new Pb3DecodeState(string.Empty, limits);
+        return UnpackJbpCore(input, jbpOffset, alphaPos, width, height, bpp, outputSize, state, limits, ct);
+    }
+
+    internal static void LzssUnpackInternal(
+        byte[] input,
+        int bitSrc,
+        int dataSrc,
+        byte[] output,
+        int outputSize,
+        byte[] frame,
+        CancellationToken ct) =>
+        LzssUnpack(input, bitSrc, dataSrc, output, outputSize, frame, ct);
+
     private static byte[] UnpackJbp(
         byte[] input,
         int width,
@@ -512,7 +537,22 @@ public sealed class PurplePb3ImageDecoder() : ClassicImage("image.purple.pb3", "
     {
         Bounds(0x2C, 8, input.Length);
         int alphaPos = I32(input, 0x2C);
-        var jbp = new JbpReader(input, HeaderSize, width, height, outputSize, state, c.Limits, c.CancellationToken);
+        return UnpackJbpCore(input, HeaderSize, alphaPos, width, height, bpp, outputSize, state, c.Limits, c.CancellationToken);
+    }
+
+    private static byte[] UnpackJbpCore(
+        byte[] input,
+        int jbpOffset,
+        int alphaPos,
+        int width,
+        int height,
+        int bpp,
+        int outputSize,
+        Pb3DecodeState state,
+        ResourceLimits limits,
+        CancellationToken ct)
+    {
+        var jbp = new JbpReader(input, jbpOffset, width, height, outputSize, state, limits, ct);
         int stride = checked(width * 4);
         Require(jbp.Width >= width && jbp.Height >= height && jbp.Stride >= stride,
             "Embedded JBP1 dimensions are smaller than PB3B header.");
@@ -530,7 +570,7 @@ public sealed class PurplePb3ImageDecoder() : ClassicImage("image.purple.pb3", "
             for (int y = 0; y < height; y++)
             {
                 if ((y & 0x3F) == 0 && y > 0)
-                    c.CancellationToken.ThrowIfCancellationRequested();
+                    ct.ThrowIfCancellationRequested();
                 Bounds(checked(y * jbp.Stride), stride, decoded.Length);
                 Bounds(checked(y * stride), stride, output.Length);
                 decoded.AsSpan(y * jbp.Stride, stride).CopyTo(output.AsSpan(y * stride, stride));
@@ -546,7 +586,7 @@ public sealed class PurplePb3ImageDecoder() : ClassicImage("image.purple.pb3", "
             while (dst < output.Length)
             {
                 if ((++iter & 0x3FFF) == 0)
-                    c.CancellationToken.ThrowIfCancellationRequested();
+                    ct.ThrowIfCancellationRequested();
                 Require(src < input.Length, "Truncated PB3B JBP alpha stream.");
                 byte alpha = input[src++];
                 if (alpha is not 0 and not 0xFF)

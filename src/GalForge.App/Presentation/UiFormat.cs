@@ -139,6 +139,10 @@ public static partial class UiFormat
     {
         string s = subject ?? d.Source ?? "该资源";
         string p = d.Requirement?.RequiredParameters.FirstOrDefault() is { } prm ? $"（参数 {prm.KeyName}）" : string.Empty;
+        if (d.Requirement?.EngineId == "audio.cri.hca")
+            return d.Code == DiagnosticCode.KeyRequired
+                ? $"「{s}」需要 HCA 密钥。请在「密钥配置」中选择 CRIWARE HCA Audio，填写此作品的 hca_key。"
+                : $"「{s}」的 hca_key 格式有误。请使用非零十进制整数或带 0x 前缀的十六进制整数。";
         return d.Code switch
         {
             DiagnosticCode.KeyRequired => $"「{s}」已加密，需要密钥{p}。请在右侧面板点击「前往填写此封包密钥」。",

@@ -2,7 +2,7 @@ using System.IO.Compression;
 
 namespace GalForge.Engines.Classic;
 
-public sealed class CrxImageDecoder() : ClassicImage("image.circus.crx", "Circus CRXG", "Circus", ".crx")
+public sealed class CrxImageDecoder() : ClassicImage("image.circus.crx", "Circus CRXG", "Circus", ".crx", ".crxd")
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         IsFrame(s, 0) || (Magic(s, "CRXD"u8) && (IsFrame(s, 32) || (s.Length >= 44 && Magic(s, "CRXJ"u8, 32))));

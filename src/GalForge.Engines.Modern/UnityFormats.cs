@@ -6,6 +6,7 @@ using AssetsTools.NET.Texture;
 using GalForge.Core.Archives;
 using GalForge.Core.IO;
 using GalForge.Core.Operations;
+using GalForge.Infrastructure.IO;
 
 namespace GalForge.Engines.Modern;
 
@@ -862,73 +863,26 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
 
         AssetsManager? manager = null;
         Stream? dataStream = null;
-        string? tempFile = null;
         bool ownershipTransferred = false;
         bool legacyAttempted = false;
         try
         {
             manager = new AssetsManager();
-            long maxLen = Math.Min(context.Limits.MaxIndexBytes, context.Limits.MaxMemoryCacheBytes);
-            if (source.Length <= maxLen)
-            {
-                byte[] data = await source.ReadAllBytesBoundedAsync(maxLen, context.CancellationToken).ConfigureAwait(false);
-                dataStream = new MemoryStream(data, writable: false);
-            }
-            else
-            {
-                if (source.Length > context.Limits.MaxTempDiskBytes)
-                {
-                    return Result<IArchiveSession>.Fail(
-                        DiagnosticCode.ResourceLimitExceeded,
-                        $"Unity assets file ({source.Length} bytes) exceeds MaxTempDiskBytes ({context.Limits.MaxTempDiskBytes}).",
-                        virtualName);
-                }
-
-                string baseTmp = context.TempDirectory ?? Path.GetTempPath();
-                Directory.CreateDirectory(baseTmp);
-                tempFile = Path.Combine(baseTmp, $"galforge-unity-{Guid.NewGuid():N}.assets");
-                await UnityBundleArchiveFormat.CopyBoundedToFileAsync(source, tempFile, context.Limits.MaxTempDiskBytes, context.CancellationToken).ConfigureAwait(false);
-                dataStream = new FileStream(tempFile, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 20, FileOptions.RandomAccess);
-            }
+            dataStream = new BinarySourceReadStream(source);
             var afileInst = manager.LoadAssetsFile(dataStream, virtualName, loadDeps: false);
 
             var entries = new List<UnityAssetItem>();
-            long nextId = 1;
-
-            foreach (var info in afileInst.file.AssetInfos)
+            if (afileInst.file.Metadata.TypeTreeEnabled)
             {
-                context.CancellationToken.ThrowIfCancellationRequested();
-                if (entries.Count >= context.Limits.MaxEntryCount) break;
-
-                var classId = (AssetClassID)info.TypeId;
-                if (classId is not (AssetClassID.TextAsset or AssetClassID.Texture2D or AssetClassID.AudioClip or AssetClassID.Sprite))
-                {
-                    continue;
-                }
-
-                string label = $"{classId}_{info.PathId}";
-                string ext = classId switch
-                {
-                    AssetClassID.TextAsset => ".txt",
-                    AssetClassID.Texture2D => ".png",
-                    AssetClassID.Sprite => ".png",
-                    AssetClassID.AudioClip => ".audio.bin",
-                    _ => ".bin"
-                };
-
-                var caps = ArchiveEntryCapabilities.Extract;
-                if (classId == AssetClassID.TextAsset) caps |= ArchiveEntryCapabilities.PreviewText;
-                if (classId is AssetClassID.Texture2D or AssetClassID.Sprite) caps |= ArchiveEntryCapabilities.PreviewImage;
-                if (classId == AssetClassID.AudioClip) caps |= ArchiveEntryCapabilities.PreviewAudio;
-
-                string path = $"{classId}/{label}{ext}";
-                entries.Add(new UnityAssetItem(
-                    new ArchiveEntry(new ArchiveEntryId(nextId++), path, path, info.ByteSize, info.ByteSize, caps),
-                    info));
+                EnumerateTypedAssets(manager, afileInst, context, entries);
+            }
+            else
+            {
+                EnumerateRawAssets(source, afileInst, context, entries);
             }
 
             ownershipTransferred = true;
-            return Result<IArchiveSession>.Ok(new UnityAssetsSession(virtualName, source, manager, dataStream, tempFile, afileInst, entries));
+            return Result<IArchiveSession>.Ok(new UnityAssetsSession(virtualName, source, manager, dataStream, afileInst, entries));
         }
         catch (OperationCanceledException)
         {
@@ -943,8 +897,6 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                 manager = null;
                 dataStream?.Dispose();
                 dataStream = null;
-                UnityBundleArchiveFormat.CleanupTemp(tempFile);
-                tempFile = null;
 
                 var legacy = TryReadLegacyAssets(source, context);
                 if (legacy.IsSuccess)
@@ -965,9 +917,256 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             {
                 manager?.UnloadAll();
                 dataStream?.Dispose();
-                UnityBundleArchiveFormat.CleanupTemp(tempFile);
             }
         }
+    }
+
+    private static void EnumerateTypedAssets(
+        AssetsManager manager,
+        AssetsFileInstance afileInst,
+        OperationContext context,
+        List<UnityAssetItem> entries)
+    {
+        long nextId = 1;
+        foreach (var info in afileInst.file.AssetInfos)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (entries.Count >= context.Limits.MaxEntryCount) break;
+
+            var classId = (AssetClassID)info.TypeId;
+            if (classId is not (AssetClassID.TextAsset or AssetClassID.Texture2D or AssetClassID.AudioClip or AssetClassID.Sprite))
+            {
+                continue;
+            }
+
+            if (classId == AssetClassID.Texture2D && info.ByteSize is > 0 and <= 512)
+            {
+                try
+                {
+                    var baseField = manager.GetBaseField(afileInst, info);
+                    if (baseField is not null && IsEmptyPlaceholderTexture(TextureFile.ReadTextureFile(baseField)))
+                    {
+                        continue;
+                    }
+                }
+                catch (OperationCanceledException) { throw; }
+                catch { }
+            }
+
+            string label = $"{classId}_{info.PathId}";
+            string ext = classId switch
+            {
+                AssetClassID.TextAsset => ".txt",
+                AssetClassID.Texture2D => ".png",
+                AssetClassID.Sprite => ".png",
+                AssetClassID.AudioClip => ".audio.bin",
+                _ => ".bin"
+            };
+
+            var caps = ArchiveEntryCapabilities.Extract;
+            if (classId == AssetClassID.TextAsset) caps |= ArchiveEntryCapabilities.PreviewText;
+            if (classId is AssetClassID.Texture2D or AssetClassID.Sprite) caps |= ArchiveEntryCapabilities.PreviewImage;
+            if (classId == AssetClassID.AudioClip) caps |= ArchiveEntryCapabilities.PreviewAudio;
+
+            string path = $"{classId}/{label}{ext}";
+            entries.Add(new UnityAssetItem(
+                new ArchiveEntry(new ArchiveEntryId(nextId++), path, path, info.ByteSize, info.ByteSize, caps),
+                info,
+                null));
+        }
+    }
+
+    private static void EnumerateRawAssets(
+        IBinarySource source,
+        AssetsFileInstance afileInst,
+        OperationContext context,
+        List<UnityAssetItem> entries)
+    {
+        string unityVersion = afileInst.file.Metadata.UnityVersion ?? "";
+        int unityMajor = UnityRawObjectParser.ParseUnityMajor(unityVersion);
+        var textureIds = new HashSet<long>();
+        foreach (var info in afileInst.file.AssetInfos)
+        {
+            if (info.TypeId == (int)AssetClassID.Texture2D) textureIds.Add(info.PathId);
+        }
+
+        var usedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        long nextId = 1;
+
+        foreach (var info in afileInst.file.AssetInfos)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (entries.Count >= context.Limits.MaxEntryCount) break;
+
+            var classId = (AssetClassID)info.TypeId;
+            if (classId is not (AssetClassID.TextAsset or AssetClassID.Texture2D or AssetClassID.AudioClip or AssetClassID.VideoClip or AssetClassID.Sprite))
+            {
+                continue;
+            }
+
+            long absOff = info.GetAbsoluteByteOffset(afileInst.file);
+            if (absOff < 0 || info.ByteSize <= 0 || info.ByteSize > int.MaxValue ||
+                absOff > source.Length || info.ByteSize > source.Length - absOff)
+            {
+                continue;
+            }
+
+            byte[] head = ReadObjectRange(source, absOff, (int)Math.Min(info.ByteSize, 1024));
+            int tailLen = (int)Math.Min(info.ByteSize, 512);
+            byte[] tail = tailLen == head.Length
+                ? head
+                : ReadObjectRange(source, absOff + info.ByteSize - tailLen, tailLen);
+            long tailStartInObject = info.ByteSize - tailLen;
+
+            string name = "";
+            UnityRawObjectParser.TryReadName(head, out name, out _);
+
+            string ext = classId switch
+            {
+                AssetClassID.TextAsset => ".txt",
+                AssetClassID.Texture2D => ".png",
+                AssetClassID.Sprite => ".png",
+                AssetClassID.AudioClip => ".audio.bin",
+                AssetClassID.VideoClip => ".mp4",
+                _ => ".bin"
+            };
+            var caps = ArchiveEntryCapabilities.Extract;
+            if (classId == AssetClassID.TextAsset) caps |= ArchiveEntryCapabilities.PreviewText;
+            if (classId is AssetClassID.Texture2D or AssetClassID.Sprite) caps |= ArchiveEntryCapabilities.PreviewImage;
+            if (classId == AssetClassID.AudioClip) caps |= ArchiveEntryCapabilities.PreviewAudio;
+            if (classId == AssetClassID.VideoClip) caps |= ArchiveEntryCapabilities.PreviewVideo;
+
+            UnityRawAssetMeta? meta = null;
+            long? payloadSize = null;
+
+            switch (classId)
+            {
+                case AssetClassID.Texture2D:
+                    if (UnityRawObjectParser.TryParseTextureHeader(head, unityMajor, out var texHeader))
+                    {
+                        UnityStreamReference? stream =
+                            UnityRawObjectParser.TryParseTextureStreamReference(tail, tailStartInObject, info.ByteSize, unityMajor, out var texStream)
+                                ? texStream
+                                : null;
+                        long embeddedOffset = -1;
+                        int embeddedSize = 0;
+                        if (stream is null && texHeader.CompleteImageSize > 0 &&
+                            UnityRawObjectParser.TryLocateEmbeddedTextureData(head, texHeader.AfterName + 32, info.ByteSize, texHeader.CompleteImageSize, out embeddedOffset))
+                        {
+                            embeddedSize = texHeader.CompleteImageSize;
+                        }
+
+                        if (texHeader.IsEmptyPlaceholder && stream is null && embeddedSize == 0)
+                        {
+                            continue;
+                        }
+
+                        meta = new UnityRawAssetMeta
+                        {
+                            Name = texHeader.Name,
+                            Width = texHeader.Width,
+                            Height = texHeader.Height,
+                            TextureFormat = texHeader.TextureFormat,
+                            MipCount = texHeader.MipCount,
+                            CompleteImageSize = texHeader.CompleteImageSize,
+                            Stream = stream,
+                            EmbeddedDataOffset = embeddedOffset,
+                            EmbeddedDataSize = embeddedSize
+                        };
+                        payloadSize = stream is { } s
+                            ? ClampToLong(s.Size)
+                            : embeddedSize > 0 ? embeddedSize : info.ByteSize;
+                    }
+                    break;
+                case AssetClassID.Sprite:
+                    if (UnityRawObjectParser.TryParseSprite(head, textureIds, out string spriteName, out _, out long spriteTextureId))
+                    {
+                        if (string.IsNullOrWhiteSpace(name)) name = spriteName;
+                        meta = new UnityRawAssetMeta
+                        {
+                            Name = spriteName,
+                            SpriteTexturePathId = spriteTextureId
+                        };
+                    }
+                    break;
+                case AssetClassID.AudioClip:
+                    if (UnityRawObjectParser.TryParseStreamedResource(tail, tailStartInObject, info.ByteSize, out var audioStream, out _))
+                    {
+                        meta = new UnityRawAssetMeta { Name = name, Stream = audioStream };
+                        payloadSize = ClampToLong(audioStream.Size);
+                        ext = ".fsb";
+                    }
+                    else
+                    {
+                        meta = new UnityRawAssetMeta { Name = name };
+                    }
+                    break;
+                case AssetClassID.VideoClip:
+                    if (UnityRawObjectParser.TryParseStreamedResource(tail, tailStartInObject, info.ByteSize, out var videoStream, out string? videoExt))
+                    {
+                        meta = new UnityRawAssetMeta { Name = name, Stream = videoStream, VideoExtension = videoExt };
+                        payloadSize = ClampToLong(videoStream.Size);
+                        if (!string.IsNullOrEmpty(videoExt)) ext = videoExt;
+                    }
+                    else
+                    {
+                        meta = new UnityRawAssetMeta { Name = name };
+                    }
+                    break;
+                case AssetClassID.TextAsset:
+                    meta = new UnityRawAssetMeta { Name = name };
+                    break;
+            }
+
+            meta ??= new UnityRawAssetMeta { Name = name };
+
+            string dirName = classId.ToString();
+            string stem = SanitizeEntryName(name, $"{dirName}_{info.PathId}");
+            string path = $"{dirName}/{stem}{ext}";
+            int suffix = 2;
+            while (!usedPaths.Add(path))
+            {
+                path = $"{dirName}/{stem}_{suffix++}{ext}";
+            }
+
+            long unpacked = payloadSize ?? info.ByteSize;
+            entries.Add(new UnityAssetItem(
+                new ArchiveEntry(new ArchiveEntryId(nextId++), path, path, info.ByteSize, unpacked, caps),
+                info,
+                meta));
+        }
+    }
+
+    private static bool IsEmptyPlaceholderTexture(TextureFile tex) =>
+        tex.m_Width == 0 &&
+        tex.m_Height == 0 &&
+        tex.m_CompleteImageSize == 0 &&
+        (tex.pictureData is null || tex.pictureData.Length == 0) &&
+        (string.IsNullOrWhiteSpace(tex.m_StreamData.path) || tex.m_StreamData.size == 0);
+
+    private static byte[] ReadObjectRange(IBinarySource source, long offset, int length)
+    {
+        byte[] buffer = new byte[length];
+        source.ReadExactlyAt(offset, buffer);
+        return buffer;
+    }
+
+    private static long ClampToLong(ulong value) => value > long.MaxValue ? long.MaxValue : (long)value;
+
+    private static string SanitizeEntryName(string? name, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        var sb = new StringBuilder(name.Length);
+        foreach (char ch in name.Trim())
+        {
+            if (ch < 0x20 || ch == 0x7f || ch is '/' or '\\' or ':' or '*' or '?' or '"' or '<' or '>' or '|')
+                sb.Append('_');
+            else
+                sb.Append(ch);
+        }
+        string result = sb.ToString().Trim().TrimEnd('.');
+        if (result.Length == 0 || result == "." || result == "..") return fallback;
+        return result.Length > 100 ? result[..100] : result;
     }
 
     private static Result<LegacyUnityAssetsManifest> TryReadLegacyAssets(
@@ -1087,17 +1286,22 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         return string.Join('/', parts);
     }
 
-    private sealed record UnityAssetItem(ArchiveEntry Entry, AssetFileInfo Info);
+    private sealed record UnityAssetItem(ArchiveEntry Entry, AssetFileInfo Info, UnityRawAssetMeta? Raw);
 
     private sealed class UnityAssetsSession(
         string sourceName,
         IBinarySource owner,
         AssetsManager manager,
         Stream dataStream,
-        string? tempFile,
         AssetsFileInstance afileInst,
-        List<UnityAssetItem> entries) : IArchiveSession
+        List<UnityAssetItem> entries) : IArchiveSession, IUnityAssetStreamLookup
     {
+        private int _unityMajor = -1;
+
+        private int UnityMajor => _unityMajor >= 0
+            ? _unityMajor
+            : (_unityMajor = UnityRawObjectParser.ParseUnityMajor(afileInst.file.Metadata.UnityVersion));
+
         public string FormatId => "archive.unity.assets";
         public string EngineFamily => "Unity";
         public string SourceName => sourceName;
@@ -1106,6 +1310,16 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             ["unity.version"] = afileInst.file.Metadata.UnityVersion ?? "",
             ["entryCount"] = entries.Count.ToString()
         };
+
+        public bool EntryReferencesStream(ArchiveEntryId entryId, string normalizedStreamFileName)
+        {
+            int index = (int)entryId.Value - 1;
+            if (index < 0 || index >= entries.Count) return false;
+            if (entries[index].Raw?.Stream is not { } stream) return false;
+            string? normalized = UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath(stream.Path);
+            if (normalized is null) return false;
+            return string.Equals(Path.GetFileName(normalized), normalizedStreamFileName, StringComparison.OrdinalIgnoreCase);
+        }
 
         public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
         {
@@ -1124,6 +1338,25 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
                 return Result<IBinarySource>.Fail(DiagnosticCode.IoError, $"Entry {entryId} not found.");
 
             var item = entries[idx];
+            if (item.Raw is { } raw)
+            {
+                try
+                {
+                    return await OpenRawEntrySourceAsync(item, raw, context).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    return Result<IBinarySource>.Fail(
+                        DiagnosticCode.UnsupportedVariant,
+                        $"Could not extract Unity asset {item.Entry.NormalizedPath}: {ex.Message}",
+                        item.Entry.NormalizedPath);
+                }
+            }
+
             try
             {
                 var baseField = manager.GetBaseField(afileInst, item.Info);
@@ -1185,6 +1418,268 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             return Result<Stream>.Ok(entry.OpenRead());
         }
 
+        private async ValueTask<Result<IBinarySource>> OpenRawEntrySourceAsync(
+            UnityAssetItem item,
+            UnityRawAssetMeta raw,
+            OperationContext context)
+        {
+            var classId = (AssetClassID)item.Info.TypeId;
+            switch (classId)
+            {
+                case AssetClassID.TextAsset:
+                    return OpenRawTextAssetSource(item.Info, context);
+                case AssetClassID.Texture2D:
+                {
+                    var png = await DecodeRawTextureToPngAsync(item.Info, context).ConfigureAwait(false);
+                    if (!png.IsSuccess) return png.MapFailure<IBinarySource>();
+                    return Result<IBinarySource>.Ok(new InMemorySliceSource(png.Value));
+                }
+                case AssetClassID.Sprite:
+                {
+                    var png = await DecodeRawSpriteToPngAsync(item.Info, context).ConfigureAwait(false);
+                    if (!png.IsSuccess) return png.MapFailure<IBinarySource>();
+                    return Result<IBinarySource>.Ok(new InMemorySliceSource(png.Value));
+                }
+                case AssetClassID.VideoClip:
+                    if (raw.Stream is { } videoStream)
+                        return await OpenCompanionSliceAsync(videoStream, context).ConfigureAwait(false);
+                    return ReadRawObjectSource(item.Info, context);
+                case AssetClassID.AudioClip:
+                {
+                    if (raw.Stream is { } audioStream)
+                        return await OpenCompanionSliceAsync(audioStream, context).ConfigureAwait(false);
+                    var bytesRes = ReadRawObjectBytes(item.Info, context);
+                    if (!bytesRes.IsSuccess) return bytesRes.MapFailure<IBinarySource>();
+                    byte[] rawBytes = bytesRes.Value;
+                    if (UnityRawObjectParser.TrySliceEmbeddedFsb5(rawBytes, out int start, out int length))
+                        return Result<IBinarySource>.Ok(new InMemorySliceSource(rawBytes.AsMemory(start, length)));
+                    return Result<IBinarySource>.Ok(new InMemorySliceSource(rawBytes));
+                }
+                default:
+                    return ReadRawObjectSource(item.Info, context);
+            }
+        }
+
+        private Result<byte[]> ReadRawObjectBytes(AssetFileInfo info, OperationContext context)
+        {
+            long absOff = info.GetAbsoluteByteOffset(afileInst.file);
+            if (absOff < 0 || info.ByteSize < 0 || info.ByteSize > context.Limits.MaxMemoryCacheBytes ||
+                info.ByteSize > int.MaxValue || absOff > owner.Length || info.ByteSize > owner.Length - absOff)
+            {
+                return Result<byte[]>.Fail(DiagnosticCode.MalformedData, "Unity asset payload exceeds bounds or budget.");
+            }
+
+            byte[] buffer = new byte[(int)info.ByteSize];
+            owner.ReadExactlyAt(absOff, buffer);
+            return Result<byte[]>.Ok(buffer);
+        }
+
+        private Result<IBinarySource> ReadRawObjectSource(AssetFileInfo info, OperationContext context)
+        {
+            var bytesRes = ReadRawObjectBytes(info, context);
+            if (!bytesRes.IsSuccess) return bytesRes.MapFailure<IBinarySource>();
+            return Result<IBinarySource>.Ok(new InMemorySliceSource(bytesRes.Value));
+        }
+
+        private Result<IBinarySource> OpenRawTextAssetSource(AssetFileInfo info, OperationContext context)
+        {
+            var bytesRes = ReadRawObjectBytes(info, context);
+            if (!bytesRes.IsSuccess) return bytesRes.MapFailure<IBinarySource>();
+            byte[] raw = bytesRes.Value;
+            if (UnityRawObjectParser.TryReadName(raw, out _, out int afterName) && afterName + 4 <= raw.Length)
+            {
+                int len = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(afterName, 4));
+                if (len >= 0 && len <= raw.Length - afterName - 4)
+                    return Result<IBinarySource>.Ok(new InMemorySliceSource(raw.AsMemory(afterName + 4, len)));
+            }
+            return Result<IBinarySource>.Ok(new InMemorySliceSource(raw));
+        }
+
+        private async ValueTask<Result<IBinarySource>> OpenCompanionSliceAsync(
+            UnityStreamReference stream,
+            OperationContext context)
+        {
+            string? companionRef = UnityAssetsArchiveFormat.NormalizeUnityStreamCompanionPath(stream.Path);
+            if (companionRef is null)
+            {
+                return Result<IBinarySource>.Fail(
+                    DiagnosticCode.PathValidationFailed,
+                    $"Rejected unsafe Unity streaming companion path: {stream.Path}",
+                    stream.Path);
+            }
+
+            if (context.CompanionResolver is null)
+            {
+                return Result<IBinarySource>.Fail(
+                    DiagnosticCode.MissingCompanion,
+                    $"Companion resolver unavailable for Unity streaming resource '{companionRef}'.",
+                    companionRef);
+            }
+
+            var openRes = await context.CompanionResolver.TryOpenCompanionAsync(companionRef, context).ConfigureAwait(false);
+            if (!openRes.IsSuccess)
+            {
+                return Result<IBinarySource>.Fail(
+                    DiagnosticCode.MissingCompanion,
+                    $"Could not open Unity streaming companion '{companionRef}': {openRes.Error?.Message}",
+                    companionRef);
+            }
+
+            using var companion = openRes.Value;
+            ulong companionLength = (ulong)Math.Max(0, companion.Length);
+            if (stream.Size == 0 || stream.Offset > companionLength || stream.Size > companionLength - stream.Offset)
+            {
+                return Result<IBinarySource>.Fail(
+                    DiagnosticCode.MalformedData,
+                    $"Unity streaming range [{stream.Offset}, +{stream.Size}) exceeds companion '{companionRef}' length ({companion.Length}).",
+                    companionRef);
+            }
+
+            if (stream.Size > long.MaxValue)
+                return Result<IBinarySource>.Fail(DiagnosticCode.ResourceLimitExceeded, "Unity streaming payload exceeds supported size.", companionRef);
+
+            return Result<IBinarySource>.Ok(companion.SliceChecked((long)stream.Offset, (long)stream.Size));
+        }
+
+        private async ValueTask<Result<byte[]>> DecodeRawTextureToPngAsync(AssetFileInfo texInfo, OperationContext context)
+        {
+            var rgbaRes = await DecodeRawTextureToRgbaAsync(texInfo, context).ConfigureAwait(false);
+            if (!rgbaRes.IsSuccess) return rgbaRes.MapFailure<byte[]>();
+            var (rgba, width, height) = rgbaRes.Value;
+            return EncodeRgbaToPng(rgba, width, height);
+        }
+
+        private async ValueTask<Result<(byte[] Rgba, int Width, int Height)>> DecodeRawTextureToRgbaAsync(
+            AssetFileInfo texInfo,
+            OperationContext context)
+        {
+            long absOff = texInfo.GetAbsoluteByteOffset(afileInst.file);
+            if (absOff < 0 || texInfo.ByteSize <= 0 || absOff > owner.Length || texInfo.ByteSize > owner.Length - absOff)
+                return Result<(byte[], int, int)>.Fail(DiagnosticCode.MalformedData, "Unity Texture2D payload is out of bounds.");
+
+            int headLen = (int)Math.Min(texInfo.ByteSize, 1024);
+            byte[] head = new byte[headLen];
+            owner.ReadExactlyAt(absOff, head);
+            if (!UnityRawObjectParser.TryParseTextureHeader(head, UnityMajor, out var hdr))
+                return Result<(byte[], int, int)>.Fail(DiagnosticCode.MalformedData, "Could not parse Unity Texture2D header.");
+
+            var tex = new TextureFile
+            {
+                m_Name = hdr.Name,
+                m_Width = hdr.Width,
+                m_Height = hdr.Height,
+                m_TextureFormat = hdr.TextureFormat,
+                m_MipCount = hdr.MipCount,
+                m_CompleteImageSize = hdr.CompleteImageSize,
+                m_StreamData = new TextureFile.StreamingInfo()
+            };
+            if (!ValidateTextureBudget(tex, context.Limits, out long rgbaBytes, out var budgetError))
+                return Result<(byte[], int, int)>.Fail(budgetError!);
+
+            int tailLen = (int)Math.Min(texInfo.ByteSize, 512);
+            byte[] tail = new byte[tailLen];
+            owner.ReadExactlyAt(absOff + texInfo.ByteSize - tailLen, tail);
+
+            byte[] picture;
+            if (UnityRawObjectParser.TryParseTextureStreamReference(
+                    tail, texInfo.ByteSize - tailLen, texInfo.ByteSize, UnityMajor, out var stream))
+            {
+                if (stream.Size > uint.MaxValue)
+                    return Result<(byte[], int, int)>.Fail(DiagnosticCode.ResourceLimitExceeded, "Unity streaming texture exceeds supported size.");
+                tex.m_StreamData = new TextureFile.StreamingInfo
+                {
+                    path = stream.Path,
+                    offset = stream.Offset,
+                    size = (uint)stream.Size
+                };
+                var picRes = await ReadTexturePictureDataAsync(tex, context).ConfigureAwait(false);
+                if (!picRes.IsSuccess) return picRes.MapFailure<(byte[], int, int)>();
+                picture = picRes.Value;
+            }
+            else
+            {
+                if (hdr.CompleteImageSize <= 0 ||
+                    hdr.CompleteImageSize > context.Limits.MaxDecodedImageBytes ||
+                    !UnityRawObjectParser.TryLocateEmbeddedTextureData(
+                        head, hdr.AfterName + 32, texInfo.ByteSize, hdr.CompleteImageSize, out long relativeOffset))
+                {
+                    return Result<(byte[], int, int)>.Fail(
+                        DiagnosticCode.MissingCompanion,
+                        "Unity Texture2D has no usable streaming or embedded picture data.");
+                }
+                picture = new byte[hdr.CompleteImageSize];
+                owner.ReadExactlyAt(absOff + relativeOffset, picture);
+            }
+
+            byte[] rgba = tex.DecodeTextureRaw(picture, useBgra: false);
+            if (rgba is null || rgba.LongLength < rgbaBytes)
+            {
+                return Result<(byte[], int, int)>.Fail(
+                    DiagnosticCode.UnsupportedVariant,
+                    $"Unsupported Unity TextureFormat {(TextureFormat)tex.m_TextureFormat}.");
+            }
+
+            byte[] topDown = TextureOperations.FlipRGBA32Vertically(rgba, tex.m_Width, tex.m_Height);
+            return Result<(byte[], int, int)>.Ok((topDown, tex.m_Width, tex.m_Height));
+        }
+
+        private async ValueTask<Result<byte[]>> DecodeRawSpriteToPngAsync(AssetFileInfo spriteInfo, OperationContext context)
+        {
+            var rawRes = ReadRawObjectBytes(spriteInfo, context);
+            if (!rawRes.IsSuccess) return rawRes.MapFailure<byte[]>();
+            byte[] raw = rawRes.Value;
+
+            if (!UnityRawObjectParser.TryParseSprite(raw, null, out _, out int afterName, out long texPathId))
+            {
+                return Result<byte[]>.Fail(
+                    DiagnosticCode.UnsupportedVariant,
+                    "Could not resolve Unity Sprite texture reference.");
+            }
+
+            var texInfo = afileInst.file.GetAssetInfo(texPathId);
+            if (texInfo is null || texInfo.TypeId != (int)AssetClassID.Texture2D)
+            {
+                return Result<byte[]>.Fail(
+                    DiagnosticCode.MissingCompanion,
+                    $"Parent Texture2D PathID={texPathId} not found in same assets file.");
+            }
+
+            var rgbaRes = await DecodeRawTextureToRgbaAsync(texInfo, context).ConfigureAwait(false);
+            if (!rgbaRes.IsSuccess) return rgbaRes.MapFailure<byte[]>();
+            var (rgba, width, height) = rgbaRes.Value;
+
+            if (!UnityRawObjectParser.TryFindSpriteTextureRect(raw, afterName, width, height, out var rect))
+                return EncodeRgbaToPng(rgba, width, height);
+
+            int rx = Math.Clamp(rect.X, 0, width - 1);
+            int ryBottom = Math.Clamp(rect.Y, 0, height - 1);
+            int rw = Math.Clamp(rect.Width, 1, width - rx);
+            int rh = Math.Clamp(rect.Height, 1, height - ryBottom);
+            int ryTop = Math.Clamp(height - ryBottom - rh, 0, height - rh);
+
+            long cropBytes = checked((long)rw * rh * 4);
+            if (cropBytes > context.Limits.MaxDecodedImageBytes || cropBytes > int.MaxValue)
+                return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Cropped Unity Sprite exceeds decoded byte limit.");
+
+            byte[] cropped = new byte[(int)cropBytes];
+            int srcStride = width * 4;
+            int dstStride = rw * 4;
+            for (int y = 0; y < rh; y++)
+            {
+                Buffer.BlockCopy(rgba, (ryTop + y) * srcStride + rx * 4, cropped, y * dstStride, dstStride);
+            }
+
+            return EncodeRgbaToPng(cropped, rw, rh);
+        }
+
+        private static Result<byte[]> EncodeRgbaToPng(byte[] rgbaTopDown, int width, int height)
+        {
+            using var ms = new MemoryStream();
+            if (!TextureOperations.WriteRawImage(rgbaTopDown, width, height, ms, ImageExportType.Png, 100))
+                return Result<byte[]>.Fail(DiagnosticCode.IoError, "Failed to encode Unity texture as PNG.");
+            return Result<byte[]>.Ok(ms.ToArray());
+        }
+
         private static async ValueTask<Result<byte[]>> TryDecodeTexture2DToPngAsync(
             AssetTypeValueField baseField,
             OperationContext context)
@@ -1205,13 +1700,7 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
             }
 
             byte[] topDown = TextureOperations.FlipRGBA32Vertically(rgba, tex.m_Width, tex.m_Height);
-            using var ms = new MemoryStream();
-            if (!TextureOperations.WriteRawImage(topDown, tex.m_Width, tex.m_Height, ms, ImageExportType.Png, 100))
-            {
-                return Result<byte[]>.Fail(DiagnosticCode.IoError, "Failed to encode Unity Texture2D as PNG.");
-            }
-
-            return Result<byte[]>.Ok(ms.ToArray());
+            return EncodeRgbaToPng(topDown, tex.m_Width, tex.m_Height);
         }
 
         private static async ValueTask<Result<byte[]>> TryDecodeSpriteToPngAsync(
@@ -1279,6 +1768,14 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         private static bool ValidateTextureBudget(TextureFile tex, ResourceLimits limits, out long rgbaBytes, out DiagnosticMessage? error)
         {
             rgbaBytes = 0;
+            if (IsEmptyPlaceholderTexture(tex))
+            {
+                error = DiagnosticMessage.Error(
+                    DiagnosticCode.UnsupportedVariant,
+                    "Unity Texture2D is an empty runtime placeholder (0x0, no static pixel data).");
+                return false;
+            }
+
             if (tex.m_Width <= 0 || tex.m_Height <= 0)
             {
                 error = DiagnosticMessage.Error(DiagnosticCode.MalformedData, "Unity Texture2D has invalid dimensions.");
@@ -1315,7 +1812,6 @@ public sealed class UnityAssetsArchiveFormat : IArchiveFormat
         {
             manager.UnloadAll();
             dataStream.Dispose();
-            UnityBundleArchiveFormat.CleanupTemp(tempFile);
             await owner.DisposeAsync().ConfigureAwait(false);
         }
     }

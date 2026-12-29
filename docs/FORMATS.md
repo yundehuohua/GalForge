@@ -2,15 +2,32 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**98 个归档和资源组读取器、36 个图像解码器、10 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）和 1 个文本解码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**314 个归档和资源组读取器、203 个图像解码器、43 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）和 1 个文本解码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ---
+
+## 经典引擎补充（Wave 6–10）
+
+Wave 6 已注册 87 个归档读取器、33 个图像解码器和 2 个音频解码器。涵盖 Leaf、KaGuYa、KID、LiLiM、MAGES、QLIE、SAS5、Xuse 等引擎的子格式，以及 KTX、GXT、XTX、AIFF、VOC。
+
+Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个音频解码器。另扩展既有 PAC VER-1.00 读取器。Patisserie RAW 包和它的独立帧各有一个注册项，对应清单中的同一项。各项的接入情况和限制见[完整核对表](CLASSIC_COVERAGE.md)。
+
+| 使用场景 | 已接入的格式与注意事项 |
+| --- | --- |
+| 同名伴生索引 | DigitalWorks PAC + HED、PSP QPK + QPI、SLG SPD + SPL。索引由当前目录的伴生文件解析器提供，缺失时返回 MissingCompanion。 |
+| 多帧图像 | Foster C24/C25、Seraphim CP3X 和 Patisserie RAW 可展开并单独打开各帧。TechnoBrain IPQ 输出 IPF。Musica ANI、SQZ1 输出 PNG 帧，不保留时间轴。 |
+| 主机纹理 | Artdink AGI、FAC、TAG、TEX、TXF 支持 PS2 调色板重排和透明度转换。PSP GIM 支持大小端、线性和分块像素。DigitalWorks TX 支持 256×256 图块。 |
+| 归档目录 | Winters DAT/CFP、IFP/IFX，Tanaka ARC0、TFA0、WVX、BMX、VPK、MBF，VnSystem VFS、Aoi VF/VL，Scoop APG/GX，FrontierWorks PCARC 等。Aoi 的压缩条目保留原始数据，HCSystem PACK 只读取明文目录。 |
+| 像素与遮罩 | elf G16/G24/G32、GP8、两种 MSK、RMT，VnEngine ZAW，Risa SYG，TanukiSoft AF，Hypatia WBM/LSG/LPG，MicroVision GPC 0x2000 等。Hypatia 缺少外部调色板时回退到灰度。 |
+| 音频 | Aoi AOG、MicroVision IKM、Sviu KOG 提取 Ogg 流。Ipac WST2 输出 MS-ADPCM WAV。另支持 Kaas、BellDa PW10、SYSD DWV、TechnoBrain WAPE、TamaSoft ESD、WildBug WPN、Ankh PCM 和 Tmr-Hiro。 |
+
+以上新增格式以合成样本和应用注册表回归测试为主。读取器数量按程序启动时的注册项统计，标签不同、后缀相同的格式会分别计数。
 
 ## 经典日系引擎（`GalForge.Engines.Classic`）
 
 | 引擎 | 归档格式 | 图像解码 | 立绘元数据 | 参数 / 备注 |
 | :--- | :--- | :--- | :--- | :--- |
-| Kirikiri 2 / Z | `.xp3`（v1 / v2、zlib/zstd/raw、多段、`hnfn`） | `.tlg`（TLG0 标签 / TLG5 / TLG6，自动识别单字节 XOR） | `.txt` / `.sinfo` / `.json` / `.pbd` | 自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案（按受保护条目 Adler-32 自动验证匹配），支持 Akabei/Mado 种子（含 31 字节 XOR 过滤器）、Stripe/XOR、旧版 control block、完整 Cxdec JSON、`{"profile":"cxdec","known":"..."}` 引用、仅凭 `adlr` 判定加密、伴随 `xp3filter.tjs` 解析、伴随 `.tpm` 插件（支持向父目录 `plugin` 查找）、EXE 内嵌 CXdec DLL 参数恢复、大文件流式检测、HXV4 静态恢复与真实文件名恢复 |
+| Kirikiri 2 / Z | `.xp3`（v1 / v2、zlib/zstd/raw、多段、`hnfn`） | `.tlg`（TLG0 标签 / TLG5 / TLG6，自动识别单字节 XOR） | `.txt` / `.sinfo` / `.json` / `.pbd` | 自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案（按受保护条目 Adler-32 自动验证匹配），支持 Akabei/Mado 种子（含 31 字节 XOR 过滤器）、Stripe/XOR、旧版 control block、完整 Cxdec JSON、`{"profile":"cxdec","known":"..."}` 引用、仅凭 `adlr` 判定加密、伴随 `xp3filter.tjs` 解析、伴随 `.tpm` 插件（支持向父目录 `plugin` 查找，并自动解析未混淆或经本地置换循环混淆的 `.decc` 段以恢复 mask/offset/分支顺序与控制块）、混淆索引（过滤 `x/../x` 重复诱饵条目、校验 info 大小并裁剪附加伪段）、EXE 内嵌 CXdec DLL 参数恢复、大文件流式检测、HXV4 静态恢复与真实文件名恢复 |
 | SiglusEngine / RealLive | `.pck` / `.ovk` | `.g00`（Type 0/1/2 多切图） | `G00` 切图坐标 | 支持 Scene.pck 双层 XOR（内置 256 字节表 + 16 字节 exe key）与 LZSS 解压；离线可从 `SiglusEngine*.exe` 代码模式、`暗号.dat`/`key.txt` 或 `Gameexe.dat` + `Scene.pck` 资源约束求解恢复 `siglus_key` |
 | Artemis | `.pfs`（v2 / v6 / v8 SHA-1） | - | `.ipt` / `.ast` | 标准 v8 索引 SHA-1 掩码 |
 | BGI / Ethornell | `.arc`（PackFile / BURIKO ARC20） | 原始 / 无损 CompressedBG v1 / DCT CompressedBG v2 | - | 保留内部载荷压缩；归档打开时透明解压 `DSC FORMAT 1.00`；v1 字节码与 `._bp` BP 系统脚本反汇编预览/TXT 导出、`BitmapNameDB`/`ScenarioDB` 可读表格、BP2 `._bsi` 字符串表导出 UTF-8 JSON；`bw  ` 音频容器（Ogg Vorbis）支持预览与 OGG 导出；其他私有数据有界提取可读字符串 |
@@ -20,6 +37,34 @@
 | M2 PSB / E-mote | - | `.pimg`（内嵌 TLG 图层合成，base/diff 变体） | `.pimg` / `.psb` / `.mdf`（clean-room MIT） | 无 FreeMote 代码；支持标志位明文元数据及 GARbro-Mod 内置 13 个 PSB 密钥的加密头/树解密；首图默认预览完整 base，分组可见性/透明度生效，单文件最多输出 8 个 base/差分变体 |
 
 ---
+
+### 经典图像、动画帧与音频补充
+
+同一扩展名可能对应不同格式。例如，SoftPal PIC 和 GsWin 都可使用 `.pic`。列表会结合文件头、偏移和长度判断。差分图、图块描述文件应和它们引用的底图或图块一起打开。
+
+| 引擎 | 可读内容 | 范围和限制 |
+| --- | --- | --- |
+| SAS5 | IAR 1–4、原始图、差分和合成图 | v4 可识别多计一个索引槽的文件。跳过重复偏移形成的空槽，保留原编号供差分引用。 |
+| KaGuYa | LINK 的 BMR 压缩条目，AP、AO、AN00、AN10、AN20、AN21 | 动画按存储帧导出。AN21 支持 [PIC]10 差分帧和有符号偏移。没有重建脚本的播放时序。 |
+| AliceSoft、Malie、M no Violet | DCF、PCF、DZI、DIF | DCF 缺少底图时可查看内嵌 QNT。DZI 按组读取图块，主图保留画布，附加组按各自网格范围裁剪，支持 PNG、MGF、BMP、JPEG、WebP 和 TGA。 |
+| Silky's、BasiL、BlackRainbow、Cadath、Eushully | MMO、GRD、IGF、MFG、RMSK、ZIT、BCF、NG3、BMD、BMZ、CGF、GP | GP 支持方法 0–2。MSK 由文件头区分。 |
+| KID | PRT、LBG、SPC、BIP、KLZ、TIM2、WAF | BIP 的分块尺寸按头部和载荷长度推断。支持 SPC 和压缩 BIP。TIM2 与 KLZ 内的多幅图片可分别导出。BIP 和 LBG 仅读取首图。 |
+| Leaf | LFB、LGF、LCF、LFF、PX、BJR、G、P16、W | PX 支持标准块、调色板块、稀疏块和多帧表；稀疏块 4/8 暂不支持。BJR 按文件名伪密钥还原 8/24/32 位位图并处理上下翻转。P16 按单声道 44.1 kHz PCM16 读取。 |
+| ShiinaRio、Forest、Liar-soft | MI4、CHD、PAD、LIM | CHD 读取非空帧，LIM 支持 RGB565 和分通道图像。 |
+| YU-RIS、QLIE、AZ System、CMVS、Artemis、RealLive | YDG、QOI、ARGB、TYP1、PSBP、NekoPNG、G00 JPEG、MV、MV2 | PSBP 支持方法 2、3。QOI 可独立预览或用作 YDG 图块。 |
+| FC01、G2、GsPack、HuneX、SoftPal、Xuse、Circus | TIL、WM2、WMK、BGRA、GS、CBG、BPIC、PIC、P4AG、CRXD | CRXD 共用 CRX 解码器。 |
+| Crowd、Cyberworks | CWL、ZBM、CRZ、CWP、GAX、TB1、EOG、TINK | 需要外部参数的变体仍需提供相应参数。 |
+| EAGLS、CRIWARE、BasiL、Cadath、Eushully、Ivory | GR、HCA、WHC、VWF、AOG、cTRK、带长度头的 Ogg | HCA 支持带 comp 或 dec 头的定长帧，类型 0、1 可直接读取；类型 56 支持自动离线/运行期密钥恢复和手动密钥。输出为 PCM16 WAV。 |
+
+#### CRIWARE HCA 音频
+
+类型 56 支持多种密钥来源：
+
+1. **自动离线恢复**：预览或批量导出时若未配置 `hca_key`，会依次尝试 VGAudio 随附的公开已知密钥表，以及当前游戏目录内可执行文件/配置文件的数值文本与 64 位常量扫描（PE 可执行文件重点检查数据段和 HCA 相关标记附近的代码）；结果仅在当前会话缓存，不写入内置方案。`runtime-key --mode offline --format audio.cri.hca --archive <HCA 或归档>` 也可单独执行离线恢复。
+2. **运行期密钥提取**：`runtime-key --format audio.cri.hca --key-name hca_key` 支持原有自动/代理 DLL/DLL 注入/只读内存扫描模式，从游戏进程内存和探针栈快照中寻找能通过 HCA 音频块校验的 64 位密钥码。
+3. **手动配置**：在「密钥配置」中选择 **CRIWARE HCA Audio**，将 `hca_key` 填入对应作品的配置；支持非零无符号 64 位十进制整数或带 `0x` 前缀的十六进制整数。
+
+自动恢复会严格校验多个音频帧的语法、填充位与解码结果，并拒绝异常饱和的噪声候选；仍无法确认时，预览会提示缺少参数，批量导出保留原始 HCA 文件并记录诊断。音频块校验只能检测数据损坏，不能证明所填密钥正确。格式合法但不匹配的密钥仍可能导致音频异常。请先低音量试听一项，再批量转换。
 
 ## 其他已接入的资源包
 
@@ -31,7 +76,7 @@
 | :--- | :--- | :--- |
 | Majiro | ARC V1、V2、V3 | CP932 文件名，支持 V1 末尾偏移记录；配套 `.rct`/`.rc8`（`TC00`/`TC01`/`TS00`/`TS01`/`8_00`）图像解码与 33 条已知密钥 |
 | HuneX | HFA，HUNEXGGEFA10 | 导出原始资源 |
-| PAC VER-1.00 | PAC，48 / 52 字节记录 | 支持 SPM 原始导出，UnityFS 直接读取及 QuickLZ 3 级解压，可展开 `.bundle` 继续浏览 |
+| PAC VER-1.00 | PAC，48 / 52 字节记录 | 支持 UTF-8 文件名、普通条目、SPM 原始导出、UnityFS 直接读取及 QuickLZ 3 级解压，可展开 `.bundle` 继续浏览 |
 | SoftPal | PAC，带 EOF 尾标的 40 字节目录 | 配套 `.pgd` 图像解码 |
 | MAGES / 5pb. | MPK v2 | 原始条目和 zlib 解压 |
 | KID | LNK，常见后缀 DAT | 原始条目，压缩条目标记为不可用 |
@@ -51,10 +96,10 @@
 | Live2D Cubism | `.model3.json`、`.model.json`、`.moc3`、`.moc`、`.motion3.json`、`.exp3.json` | 双击打开资源组可按清单导出贴图/动作/表情；内置纯 C# + SkiaSharp（MIT，无闭源 Cubism Core DLL）Cubism 3/4/5 骨骼变形与动画渲染器，支持桌面端实时预览/播放/时间轴拖动与 CLI `render-anim` 导出 PNG 帧序列 |
 | Spine | `.atlas`、`.atlas.txt`、`.json`、`.skel` | 静态图集可按区域还原旋转/裁切导出 PNG；内置纯 C# + SkiaSharp（MIT）Spine 3.x/4.x `.json` 与 4.x 二进制 `.skel` 骨骼动画渲染器，普通解包默认保留原始 `.json`/`.skel` 文件 |
 | Minori / Fuyin | `.paz`（含 `.pazA`..`.pazZ` 分卷）、`FUYINPAK` | 支持明文与加密 PAZ（Blowfish/RC4/XOR、视频表、8–16 字节 NUL 填充 zlib、本地化前缀回退）及 `paz_scheme` 覆盖 |
-| QLIE | `.pack`（FilePack v1.0 / 2.0 / 3.0 / 3.1） | 支持 `1PC\xFF` 压缩、伴生 `key.fkey` 与 PE `TFORM1`/`IconKeyImage` 提取、`qlie_key` / `qlie_key_file` / `hash_ver` 覆盖 |
+| QLIE | `.pack`（FilePack v1.0 / 2.0 / 3.0 / 3.1） | 支持 `1PC\xFF` 压缩、伴生 `key.fkey`、v3.1 内嵌 `pack_keyfile` 条目自动读取与 PE `TFORM1`/`IconKeyImage` 提取、`qlie_key` / `qlie_key_file` / `hash_ver` 覆盖 |
 | Malie | `.dat` / `.lib`（LIBP / 旧版 `LIB\0`） | 支持明文 LIBP、Camellia 与 CFI 解密、1024/4096 对齐自动探测及 `malie_key` / `malie_align` 覆盖；配套 `.mgf` 图像解码 |
 | Mirai / NonColor | `.dat` / `.acv`（ACV1） | 支持内置方案及 `acv_key` / `acv_filelist` 覆盖；未打包哈希条目优先查内置的 GARbro-Mod `NCFileMap.idx/.dat`，同目录伴随文件可覆盖 |
-| NeXAS | `.pac`（`PAC\0`/`\x7f`/u/v/w/`=`/legacy） | Huffman 目录、Raw/LZSS/Huffman/zlib/Zstd（`ZstdSharp.Port 0.9.1`）；兼容条目尾部对齐填充与 GBK/CP936 文件名 |
+| NeXAS | `.pac`（`PAC\0`/`\x7f`/u/v/w/`=`/legacy） | Huffman 目录、Raw/LZSS/Huffman/zlib/Zstd（`ZstdSharp.Port 0.9.1`）；兼容条目尾部对齐填充与 GBK/CP936 文件名；修复与 DigitalWorks PS2 PAC 的 `PAC\0` 识别冲突 |
 | ShiinaRio | `.war` / `.warc`（WARC 1.4–1.7）；配套 `.s25` 与 `.ogv` | RangeCoder/zlib 目录、`YPK`/`YLZ`/`YH1`、ExtraCrypt 及 `warc_scheme` / `warc_key` 覆盖；`S25\0` 多帧图像导出 PNG，`OGV\0` 导出 OGG |
 | CMVS | `.cpz`（CPZ6 / CPZ7） | 伴生 `start.ps3` `arc_key` 解析、`PS2A` 解压及 `cpz_scheme` / `cpz_archive_key` 覆盖 |
 | CaramelBox | `.bin`（`arc3` / `ARC4`） | `arc3` 长文件名与 LZE；`ARC4` `tS`/`tZ` LCG 解密解压与分段拼接 |
@@ -62,6 +107,7 @@
 | Silky's / Escu:de | `.arc` / `.chs` / `.bin`（`ESC-ARC2`） | Silky's LZSS；Escu:de v1/v2 与 `acp\0` LZW |
 | FVP / Retouch / EVB | `.bin` + `hzc1`/`NVSG`；`.grp`（`AiFS`）+ `.gyu`；`EVB\0` | FVP 无扩展名图像解码；Retouch 多卷与 GYU（支持 `gyu_key`）；EVB 按魔数匹配内部归档并支持 aPLib 分块 |
 | 其他经典 Wave 2 & 扩充格式 | KaGuYa `WFL1`/`LINK4`、SAS5 `iar`/`war`/`GAR`、Liar `XFL`（+`.wcg`）、NekoPack、Palette `PACK2`、Terios `ARCX`、GsWin `DataPack5`、DenSDK `DAF2`、Cadath `KAR`、D.O./Ikura `SM2MPX10`/`GANM0100`（+GGP/GGA0/256G/DRG）、G2 `GCEX`、BasiL `MIF`、Flying Shine `PackOnly`、YOX、LunaSoft `ぱく`、M no Violet `dat`、FC01 `MRG`、AZSys `ARC\x1a`、DxLib `DXA8`（`dx_key`）、BlackRainbow `PAK`、DeepBlue `AC`、Nitroplus `NPA`/`NPK`（26 NPA + 3 NPK）、CRIWARE `CPK`（`@UTF`+`CRILAYLA`）、Xuse `XARC`/`GAF4`、9planets `DAT`、LittlePrincess `ARC`、Marron `Lump.cpn`/`.dat`、EAGLS `PAK`/`IDX`、GLib2 `.g2`（标 `ProtectedResource`）、Leaf `KCAP`/`LAC`、Interheart `FPK`（`ZLC2`）、KISS `CM3D2` `.arc`、Giga `GX4`、XPCK（`.pck` + Zstd 索引） | 均已接入 `ClassicEngineRegistration`；支持 `.g01`/`PB3B`/`PGX`/`QNT`/`.wcg`/`.mgf`/`.psd`/`.tga`/`.dds` 及按魔数识别的改扩展名标准图片（BMP/PNG/JPEG/GIF/WebP） |
+| 经典引擎补充（55 归档 + 7 图像 + 1 音频） | 归档：CRIWARE `AFS`、AliceSoft `ALK`/`AAR`、Crowd `PCK`/`PKWV`、Circus `PCK`、RealLive `KOE`/`SEEN`、MAGES `FARC`/`GPDA`/`ARC20`、CatSystem2 `ZT`、CMVS `CPZ1`/`CPZ2`/`CPZ3`、KaGuYa `LIN2`/`AF01`/`UF01`、Liar-soft `LWG`、Silky's `IFLS`/`AI6WIN`/`AWF`、SoftPal `PAC v1`、Interheart `FPK 2.00`、Palette `FilePack`、Nitroplus `NPP`、MAGI `PAK`、NSystem `FJSYS`、Noesis `IGA`、Astronauts `GXP`、NEKO WORKs `EXFS`、LightVN `MCDAT`/`VNDAT`、Suika `ARC`、MOONSTONE `DATA$TOP`、NekoNovel `NKPACK`、MangaGamer `SHA_`/`MGPK`、FrontWing `VAV`/`FLT`/`TLP_DAT`、Key `PAK`、Bishop `BSA`/`BSC`、ActiveSoft `ADPACK32`、LiLiM `AOS v1`、Riddle Soft `PAC1`、Rit's `SAF v5/v6`、DDSystem `DDP2`/`DDP3`、SH System `Him4`/`SHS6`/`Him5`/`SHS7`、Debonosu `PAK`、`GPK2`、Yatagarasu `PKG`、Kogado `ARCW`、NekoPack `v2`/`v3`；图像：Pajamas `EPA`、NSystem `MGD`、FrontWing `FWGI`/`FWEI`（含伴生 `.fge`）、Key `CZ0`–`CZ4`、Bishop `BSG`、Riddle Soft `GCP`、`GPK2` `GFB`；音频：Key `OGGPAK` | 同步升级 `GAMEDAT PACK` v1（含 `textdata.bin` 解密）、`SoftPal PAC v2`（无 `EOF ` 尾标与脚本解密）、`AdvHD`（`.ar2`/`.ws2`/`.psp`）及 `LiLiM AOS v2`（Huffman `.scr`/`.cmp`）；部分冷门/旧版/主机/受保护变体仍暂未覆盖 |
 | ZIP 容器 | ZIP、NW、LOVE、APK、JAR、OBB、部分 PAK / DAT / BIN 及签名实际为 ZIP 的文件 | 支持 ZIP32 / ZIP64、存储与 Deflate，读取时验证 CRC-32；支持 PKZIP `.z01`..`.zip` 与字节切分 `.zip.001` 分卷；超出内存上限时使用受限临时文件 |
 
 ---

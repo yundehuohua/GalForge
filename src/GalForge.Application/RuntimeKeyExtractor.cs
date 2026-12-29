@@ -64,7 +64,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         HexKey,
         Passphrase,
         JsonScheme,
-        Generic
+        Generic,
+        HcaKeyCode
     }
 
     private readonly record struct TokenStat(
@@ -80,6 +81,7 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         public FileBinarySource? CatSystem2Source { get; set; }
         public FileBinarySource? EntisNoaSource { get; set; }
         public byte[]? RpgMakerSample { get; set; }
+        public CriHcaKeyValidator.Sample? HcaSample { get; set; }
         public Xp3ValidationPlan? Xp3Plan { get; set; }
         public List<string> Notes { get; } = [];
 
@@ -99,6 +101,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         public List<RuntimeKeyCandidate> RawHits { get; } = [];
         public Dictionary<uint, TokenStat> DwordTokens { get; } = [];
         public Dictionary<uint, TokenStat> BroadDwordTokens { get; } = [];
+        public int HcaCandidatesChecked;
+        public bool HcaBudgetExhausted;
 
         public void AddHex(string hex, string source, int locationPriority)
         {
@@ -208,11 +212,21 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             }
         }
 
+        if (request.FormatId.Equals("audio.cri.hca", StringComparison.OrdinalIgnoreCase))
+        {
+            var offline = await TryHcaOfflineAsync(request, context).ConfigureAwait(false);
+            if (request.Mode == RuntimeKeyExtractionMode.Offline ||
+                (offline.IsSuccess && offline.Value.Candidates.Count > 0))
+            {
+                return offline;
+            }
+        }
+
         if (request.Mode == RuntimeKeyExtractionMode.Offline)
         {
             string note = request.FormatId.Equals("archive.xp3", StringComparison.OrdinalIgnoreCase)
                 ? "离线模式需要 --archive 指向存在的 XP3 归档，才能分析索引保护并验证候选方案。"
-                : "离线模式目前支持 archive.xp3 与 archive.siglus.pck；其它格式请使用 auto/memory/inject 模式，或通过 --key 显式提供已获授权的密钥。";
+                : "离线模式支持 archive.xp3、archive.siglus.pck 与 audio.cri.hca；其它格式请使用 auto/memory/inject 模式，或通过 --key 显式提供已获授权的密钥。";
             return Result<RuntimeKeyExtractionReport>.Ok(new RuntimeKeyExtractionReport(
                 0,
                 request.ExecutablePath,
@@ -579,6 +593,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             return await TryXp3OfflineAsync(offline, context).ConfigureAwait(false);
         if (offline.FormatId.Equals("archive.siglus.pck", StringComparison.OrdinalIgnoreCase))
             return await TrySiglusOfflineAsync(offline, context).ConfigureAwait(false);
+        if (offline.FormatId.Equals("audio.cri.hca", StringComparison.OrdinalIgnoreCase))
+            return await TryHcaOfflineAsync(offline, context).ConfigureAwait(false);
 
         return Result<RuntimeKeyExtractionReport>.Ok(new RuntimeKeyExtractionReport(
             0,
@@ -987,6 +1003,451 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             "offline-siglus"));
     }
 
+    private static async ValueTask<Result<RuntimeKeyExtractionReport>> TryHcaOfflineAsync(
+        RuntimeKeyExtractionRequest request,
+        OperationContext context)
+    {
+        var diagnostics = new List<string>();
+        var candidates = new List<RuntimeKeyCandidate>();
+        context.CancellationToken.ThrowIfCancellationRequested();
+
+        var sampleResult = await TryLoadHcaSampleAsync(request, context.Limits, context.CancellationToken)
+            .ConfigureAwait(false);
+        if (!sampleResult.IsSuccess)
+        {
+            diagnostics.Add(sampleResult.Error?.Message ?? "未找到可用于校验的 CRI HCA 类型 56 样本。");
+            return Result<RuntimeKeyExtractionReport>.Ok(new RuntimeKeyExtractionReport(
+                0,
+                request.ExecutablePath,
+                false,
+                0,
+                false,
+                candidates,
+                diagnostics,
+                "offline-hca"));
+        }
+
+        CriHcaKeyValidator.Sample sample = sampleResult.Value;
+        if (CriHcaKeyValidator.TryKnownKey(sample, out ulong knownCode, out string knownEvidence))
+        {
+            candidates.Add(new RuntimeKeyCandidate(
+                CriHcaKeyValidator.FormatKeyCode(knownCode),
+                "HCA 公开已知密钥表",
+                knownEvidence,
+                0.99,
+                true));
+            diagnostics.Add("已通过内置公开已知密钥表匹配 CRI HCA 类型 56 样本。");
+            return Result<RuntimeKeyExtractionReport>.Ok(new RuntimeKeyExtractionReport(
+                0,
+                request.ExecutablePath,
+                false,
+                0,
+                false,
+                candidates,
+                diagnostics,
+                "offline-hca"));
+        }
+
+        string folder = !string.IsNullOrWhiteSpace(request.GameFolder) && Directory.Exists(request.GameFolder)
+            ? request.GameFolder
+            : !string.IsNullOrWhiteSpace(request.ArchivePath)
+                ? Path.GetDirectoryName(request.ArchivePath) ?? string.Empty
+                : string.Empty;
+        if (Directory.Exists(folder))
+        {
+            var recovered = await Task.Run(
+                () => RecoverHcaCandidatesFromFolder(
+                    folder,
+                    request.ExecutablePath,
+                    sample,
+                    context.Limits,
+                    context.CancellationToken,
+                    diagnostics),
+                context.CancellationToken).ConfigureAwait(false);
+            candidates.AddRange(recovered);
+        }
+
+        diagnostics.Add(candidates.Count > 0
+            ? "已通过 CRI HCA 音频块校验确认 hca_key 候选。"
+            : "未在程序/配置中找到能通过 CRI HCA 音频块校验的 hca_key 候选。");
+        return Result<RuntimeKeyExtractionReport>.Ok(new RuntimeKeyExtractionReport(
+            0,
+            request.ExecutablePath,
+            false,
+            0,
+            false,
+            candidates,
+            diagnostics,
+            "offline-hca"));
+    }
+
+    internal static IReadOnlyList<RuntimeKeyCandidate> RecoverHcaCandidatesFromFolder(
+        string gameFolder,
+        string? executablePath,
+        CriHcaKeyValidator.Sample sample,
+        ResourceLimits limits,
+        CancellationToken cancellationToken,
+        List<string> diagnostics)
+    {
+        var result = new List<RuntimeKeyCandidate>();
+        if (CriHcaKeyValidator.TryKnownKey(sample, out ulong knownCode, out string knownEvidence))
+        {
+            result.Add(new RuntimeKeyCandidate(
+                CriHcaKeyValidator.FormatKeyCode(knownCode),
+                "HCA 公开已知密钥表",
+                knownEvidence,
+                0.99,
+                true));
+            return result;
+        }
+
+        var accumulator = new ScanAccumulator();
+        using var prepared = new PreparedValidation { HcaSample = sample };
+        var request = new RuntimeKeyExtractionRequest(
+            gameFolder,
+            executablePath ?? string.Empty,
+            ArchivePath: null,
+            "audio.cri.hca",
+            "hca_key",
+            "CRIWARE");
+        var context = new OperationContext
+        {
+            CancellationToken = cancellationToken,
+            Limits = limits
+        };
+        ScanStaticSources(request, prepared, KeyKind.HcaKeyCode, accumulator, context, diagnostics);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (RuntimeKeyCandidate hit in accumulator.RawHits)
+        {
+            if (!hit.Verified || !seen.Add(hit.Value)) continue;
+            result.Add(hit);
+        }
+        return result;
+    }
+
+    private readonly record struct HcaScanRange(long Offset, long Length, bool FullBinary, int Step);
+
+    private static long ScanHcaFile(
+        string path,
+        long fileLength,
+        long perFileLimit,
+        CriHcaKeyValidator.Sample sample,
+        ScanAccumulator accumulator,
+        CancellationToken ct)
+    {
+        var ranges = GetHcaScanRanges(path, fileLength);
+        if (ranges.Count == 0) return 0;
+        long scanned = 0;
+        const int hcaOverlap = 64;
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(ChunkSize + hcaOverlap);
+        try
+        {
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                64 * 1024,
+                FileOptions.SequentialScan);
+            foreach (HcaScanRange range in ranges)
+            {
+                long rangeEnd = Math.Min(fileLength, range.Offset + range.Length);
+                long position = range.Offset;
+                while (position < rangeEnd && scanned < perFileLimit && !accumulator.HcaBudgetExhausted)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if (accumulator.RawHits.Any(candidate => candidate.Verified)) break;
+                    int want = (int)Math.Min(ChunkSize + hcaOverlap, Math.Min(rangeEnd - position, perFileLimit - scanned));
+                    if (want <= 0) break;
+                    stream.Position = position;
+                    int read = stream.Read(buffer, 0, want);
+                    if (read <= 0) break;
+                    ScanHcaChunk(
+                        buffer.AsSpan(0, read),
+                        (ulong)position,
+                        sample,
+                        KeyKind.HcaKeyCode,
+                        accumulator,
+                        1,
+                        ct,
+                        range.FullBinary,
+                        range.Step);
+                    long advance = Math.Min(read, ChunkSize);
+                    position += advance;
+                    scanned += advance;
+                }
+                if (scanned >= perFileLimit || accumulator.HcaBudgetExhausted) break;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+        return scanned;
+    }
+
+    private static List<HcaScanRange> GetHcaScanRanges(string path, long fileLength)
+    {
+        var ranges = new List<HcaScanRange>();
+        int defaultStep = fileLength > 1024 * 1024 ? 8 : 4;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.RandomAccess);
+            if (fileLength >= 64)
+            {
+                byte[] dos = new byte[64];
+                if (stream.Read(dos, 0, dos.Length) == dos.Length &&
+                    dos[0] == (byte)'M' && dos[1] == (byte)'Z')
+                {
+                    int peOffset = BinaryPrimitives.ReadInt32LittleEndian(dos.AsSpan(0x3C));
+                    if (peOffset > 0 && peOffset + 24 <= fileLength)
+                    {
+                        byte[] pe = new byte[24];
+                        stream.Position = peOffset;
+                        if (stream.Read(pe, 0, pe.Length) == pe.Length &&
+                            pe[0] == (byte)'P' && pe[1] == (byte)'E' && pe[2] == 0 && pe[3] == 0)
+                        {
+                            int sectionCount = BinaryPrimitives.ReadUInt16LittleEndian(pe.AsSpan(6));
+                            int optionalSize = BinaryPrimitives.ReadUInt16LittleEndian(pe.AsSpan(20));
+                            long tableOffset = (long)peOffset + 24 + optionalSize;
+                            if (sectionCount is > 0 and <= 256 &&
+                                tableOffset + sectionCount * 40L <= fileLength)
+                            {
+                                byte[] table = new byte[sectionCount * 40];
+                                stream.Position = tableOffset;
+                                int got = stream.Read(table, 0, table.Length);
+                                for (int i = 0; i < sectionCount && (i + 1) * 40 <= got; i++)
+                                {
+                                    int off = i * 40;
+                                    uint rawSize = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(off + 16));
+                                    uint rawPtr = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(off + 20));
+                                    uint chars = BinaryPrimitives.ReadUInt32LittleEndian(table.AsSpan(off + 36));
+                                    if (rawSize == 0 || rawPtr == 0 || rawPtr >= fileLength) continue;
+                                    long length = Math.Min(rawSize, fileLength - rawPtr);
+                                    if (length <= 0) continue;
+                                    bool executable = (chars & 0x20000000u) != 0;
+                                    ranges.Add(new HcaScanRange(rawPtr, length, !executable, 4));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+        }
+        if (ranges.Count > 0) return ranges;
+        return [new HcaScanRange(0, fileLength, true, defaultStep)];
+    }
+
+    private static bool TryAddKnownHcaKey(CriHcaKeyValidator.Sample? sample, ScanAccumulator accumulator)
+    {
+        if (sample is null) return false;
+        if (!CriHcaKeyValidator.TryKnownKey(sample, out ulong code, out string evidence)) return false;
+        accumulator.RawHits.Add(new RuntimeKeyCandidate(
+            CriHcaKeyValidator.FormatKeyCode(code),
+            "HCA 公开已知密钥表",
+            evidence,
+            0.99,
+            true));
+        return true;
+    }
+
+    private static async ValueTask<Result<CriHcaKeyValidator.Sample>> TryLoadHcaSampleAsync(
+        RuntimeKeyExtractionRequest request,
+        ResourceLimits limits,
+        CancellationToken cancellationToken)
+    {
+        string? archivePath = null;
+        if (!string.IsNullOrWhiteSpace(request.ArchivePath))
+        {
+            try
+            {
+                string full = Path.GetFullPath(request.ArchivePath);
+                if (File.Exists(full)) archivePath = full;
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                                           or PathTooLongException or System.Security.SecurityException)
+            {
+            }
+        }
+
+        if (archivePath is not null)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                await using var source = new FileBinarySource(archivePath);
+                var direct = CriHcaKeyValidator.TryReadSample(source, limits);
+                if (direct.IsSuccess) return direct;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                           or InvalidDataException or ArgumentException)
+            {
+            }
+        }
+
+        string? searchFolder = null;
+        if (!string.IsNullOrWhiteSpace(request.GameFolder) && Directory.Exists(request.GameFolder))
+            searchFolder = request.GameFolder;
+        else if (archivePath is not null)
+            searchFolder = Path.GetDirectoryName(archivePath);
+
+        if (!string.IsNullOrWhiteSpace(searchFolder) && Directory.Exists(searchFolder))
+        {
+            try
+            {
+                var options = new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    MaxRecursionDepth = 2,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
+                int inspected = 0;
+                foreach (string path in Directory.EnumerateFiles(searchFolder, "*.hca", options))
+                {
+                    if (++inspected > 200) break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await using var source = new FileBinarySource(path);
+                        var sample = CriHcaKeyValidator.TryReadSample(source, limits);
+                        if (sample.IsSuccess) return sample;
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                                   or InvalidDataException or ArgumentException)
+                    {
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            if (archivePath is not null)
+            {
+                var fromArchive = await TryReadHcaSampleFromArchiveAsync(archivePath, limits, cancellationToken)
+                    .ConfigureAwait(false);
+                if (fromArchive.IsSuccess) return fromArchive;
+            }
+
+            try
+            {
+                var cpkOptions = new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    MaxRecursionDepth = 2,
+                    IgnoreInaccessible = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint
+                };
+                int archiveCount = 0;
+                foreach (string path in Directory.EnumerateFiles(searchFolder, "*.cpk", cpkOptions))
+                {
+                    if (++archiveCount > 8) break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var fromArchive = await TryReadHcaSampleFromArchiveAsync(path, limits, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (fromArchive.IsSuccess) return fromArchive;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        return Result<CriHcaKeyValidator.Sample>.Fail(
+            DiagnosticCode.MissingCompanion,
+            "未找到可校验的 CRI HCA 类型 56 样本；请用 --archive 指向 HCA 文件或其归档，或把 HCA 文件放在游戏目录中。");
+    }
+
+    private static FormatRegistry? _hcaSampleRegistry;
+
+    private static async ValueTask<Result<CriHcaKeyValidator.Sample>> TryReadHcaSampleFromArchiveAsync(
+        string archivePath,
+        ResourceLimits limits,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var registry = _hcaSampleRegistry ??= CreateSampleRegistry();
+            var source = new FileBinarySource(archivePath);
+            var match = registry.MatchArchive(Path.GetFileName(archivePath), source, limits);
+            if (match is null)
+            {
+                await source.DisposeAsync();
+                return Result<CriHcaKeyValidator.Sample>.Fail(DiagnosticCode.MalformedData, "不是可读取的归档。");
+            }
+            var context = new OperationContext { CancellationToken = cancellationToken, Limits = limits };
+            var opened = await match.Value.Format.OpenAsync(Path.GetFileName(archivePath), source, context)
+                .ConfigureAwait(false);
+            if (!opened.IsSuccess)
+            {
+                await source.DisposeAsync();
+                return Result<CriHcaKeyValidator.Sample>.Fail(
+                    opened.Error?.Code ?? DiagnosticCode.MalformedData,
+                    opened.Error?.Message ?? "无法打开归档。");
+            }
+            await using var session = opened.Value;
+            var entries = new List<ArchiveEntry>();
+            await foreach (var entry in session.EnumerateEntriesAsync(context).WithCancellation(cancellationToken)
+                               .ConfigureAwait(false))
+            {
+                entries.Add(entry);
+                if (entries.Count >= 4096) break;
+            }
+
+            IEnumerable<ArchiveEntry> candidates = entries
+                .Where(entry => entry.NormalizedPath.EndsWith(".hca", StringComparison.OrdinalIgnoreCase));
+            if (!candidates.Any())
+            {
+                candidates = entries.Where(entry => entry.UnpackedSize is > 12 and <= 64L * 1024 * 1024).Take(16);
+            }
+
+            int tried = 0;
+            foreach (ArchiveEntry entry in candidates)
+            {
+                if (++tried > 32) break;
+                cancellationToken.ThrowIfCancellationRequested();
+                var entrySource = await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
+                if (!entrySource.IsSuccess) continue;
+                await using (entrySource.Value)
+                {
+                    var sample = CriHcaKeyValidator.TryReadSample(entrySource.Value, limits);
+                    if (sample.IsSuccess) return sample;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or InvalidDataException or ArgumentException or NotSupportedException)
+        {
+        }
+        return Result<CriHcaKeyValidator.Sample>.Fail(DiagnosticCode.MissingCompanion, "归档中未找到可校验的 HCA 样本。");
+    }
+
+    private static FormatRegistry CreateSampleRegistry()
+    {
+        var registry = new FormatRegistry();
+        ClassicEngineRegistration.Register(
+            format => registry.AddArchiveFormat(format),
+            decoder => registry.AddImageDecoder(decoder),
+            reader => registry.AddSpriteMetadataReader(reader),
+            decoder => registry.AddAudioDecoder(decoder),
+            decoder => registry.AddTextDecoder(decoder),
+            provider => registry.AddAnimationProvider(provider));
+        ModernEngineRegistration.Register(
+            format => registry.AddArchiveFormat(format),
+            decoder => registry.AddImageDecoder(decoder),
+            decoder => registry.AddAudioDecoder(decoder));
+        return registry;
+    }
+
     private static IReadOnlyList<string> EnumerateExecutableCandidates(
         RuntimeKeyExtractionRequest request,
         int max)
@@ -1108,8 +1569,17 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
 
         var regions = EnumerateReadableRegions(handle, processId);
         var accumulator = new ScanAccumulator();
-        ScanStaticSources(request, prepared, kind, accumulator, context, diagnostics);
-        if (snapshots is { Count: > 0 })
+        bool hcaResolved = kind == KeyKind.HcaKeyCode && TryAddKnownHcaKey(prepared.HcaSample, accumulator);
+        if (hcaResolved)
+            diagnostics.Add("已通过 CRI HCA 内置公开已知密钥表匹配音频块样本。");
+        else
+            ScanStaticSources(request, prepared, kind, accumulator, context, diagnostics);
+        if (!hcaResolved && kind == KeyKind.HcaKeyCode && accumulator.RawHits.Any(candidate => candidate.Verified))
+        {
+            hcaResolved = true;
+            diagnostics.Add("已在静态程序/配置扫描中验证 HCA 密钥，跳过进程内存扫描。");
+        }
+        if (!hcaResolved && snapshots is { Count: > 0 })
             ScanTraceSnapshots(snapshots, prepared, kind, accumulator, ct);
         bool collectSeeds = request.FormatId.Equals("archive.xp3", StringComparison.OrdinalIgnoreCase) &&
                             prepared.Xp3Plan is not null;
@@ -1120,9 +1590,14 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
 
         try
         {
-            foreach (var region in regions)
+            foreach (var region in hcaResolved ? regions.GetRange(0, 0) : regions)
             {
                 ct.ThrowIfCancellationRequested();
+                if (kind == KeyKind.HcaKeyCode &&
+                    (accumulator.HcaBudgetExhausted || accumulator.RawHits.Any(candidate => candidate.Verified)))
+                {
+                    break;
+                }
                 if (scanned >= budget)
                 {
                     budgetReached = true;
@@ -1133,6 +1608,11 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                 while (regionPos < region.Size)
                 {
                     ct.ThrowIfCancellationRequested();
+                    if (kind == KeyKind.HcaKeyCode &&
+                        (accumulator.HcaBudgetExhausted || accumulator.RawHits.Any(candidate => candidate.Verified)))
+                    {
+                        break;
+                    }
                     long remainingBudget = budget - scanned;
                     if (remainingBudget <= 0)
                     {
@@ -1154,7 +1634,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
 
                     int got = (int)Math.Min(read, (nuint)want);
                     ScanChunk(buffer.AsSpan(0, got), address, 0, kind, prepared.SiglusSample,
-                        accumulator, region.Priority, ct, collectSeeds, region.Priority == 0);
+                        accumulator, region.Priority, ct, collectSeeds, region.Priority == 0, false,
+                        prepared.HcaSample);
                     long newlyScanned = Math.Max(0, got - countedOverlap);
                     scanned += newlyScanned;
                     context.Progress?.Report(new OperationProgress(
@@ -1234,7 +1715,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             "archive.entis.noa" or
             "media.rpgmaker" or
             "archive.xp3" or
-            "archive.lucifen.lpk";
+            "archive.lucifen.lpk" or
+            "audio.cri.hca";
 
     private static bool HasXp3PrefixExtension(string name) =>
         Path.GetExtension(name).ToLowerInvariant() is
@@ -1467,6 +1949,15 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             }
         }
 
+        if (kind == KeyKind.HcaKeyCode && prepared.HcaSample is null)
+        {
+            diagnostics.Add("未找到可用于校验的 CRI HCA 类型 56 样本；请通过 --archive 指向 HCA 文件或其归档，或把 HCA 文件放在游戏目录中。");
+        }
+        if (kind == KeyKind.HcaKeyCode && accumulator.HcaBudgetExhausted)
+        {
+            diagnostics.Add("CRI HCA 候选密钥扫描达到本次上限；可对更小的程序/配置文件重试，或改用手动密钥。");
+        }
+
         return verified
             .OrderByDescending(c => c.Verified)
             .ThenByDescending(c => c.Confidence)
@@ -1530,6 +2021,10 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                     prepared.ArchivePath,
                     limits,
                     ct).GetAwaiter().GetResult();
+            case "audio.cri.hca":
+                return prepared.HcaSample is { } hcaSample
+                    ? CriHcaKeyValidator.ValidateHex(hcaSample, value)
+                    : RuntimeKeyValidation.Invalid;
             default:
                 return RuntimeKeyValidation.Invalid;
         }
@@ -1628,9 +2123,15 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         CancellationToken ct,
         bool collectSeeds = false,
         bool collectAllDwords = false,
-        bool broadSeeds = false)
+        bool broadSeeds = false,
+        CriHcaKeyValidator.Sample? hcaSample = null)
     {
         if (data.Length < 8) return;
+        if (hcaSample is not null)
+        {
+            ScanHcaChunk(data, absoluteAddress, hcaSample, kind, accumulator, locationPriority, ct, true, 4);
+            if (kind == KeyKind.HcaKeyCode) return;
+        }
 
         // Raw 16-byte Siglus key scan, checking every 4-byte aligned window.
         if (siglusSample is { Data.Length: >= 8 } sample)
@@ -1718,14 +2219,45 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                     IgnoreInaccessible = true,
                     AttributesToSkip = FileAttributes.ReparsePoint
                 };
+                var binaryPaths = new List<string>();
+                var textPaths = new List<string>();
                 int inspected = 0;
                 foreach (string file in Directory.EnumerateFiles(request.GameFolder, "*", options))
                 {
-                    if (++inspected > 20_000 || paths.Count >= 48) break;
+                    if (++inspected > 20_000 || (binaryPaths.Count >= 48 && textPaths.Count >= 48)) break;
                     string extension = Path.GetExtension(file).ToLowerInvariant();
-                    if (extension is ".exe" or ".dll" or ".tpm" or ".tjs" or ".ks" or ".txt"
-                        or ".ini" or ".cfg" or ".json" or ".xml" or ".sig")
-                        AddPath(file);
+                    if (extension is ".exe" or ".dll" or ".tpm")
+                    {
+                        if (binaryPaths.Count < 48) binaryPaths.Add(file);
+                    }
+                    else if (extension is ".tjs" or ".ks" or ".txt" or ".ini" or ".cfg" or ".json" or ".xml" or ".sig")
+                    {
+                        if (textPaths.Count < 48) textPaths.Add(file);
+                    }
+                }
+                string rootFull = Path.GetFullPath(request.GameFolder);
+                int DepthOf(string filePath)
+                {
+                    string rel = Path.GetRelativePath(rootFull, filePath);
+                    int depth = 0;
+                    foreach (char ch in rel)
+                        if (ch == Path.DirectorySeparatorChar || ch == Path.AltDirectorySeparatorChar) depth++;
+                    return depth;
+                }
+                binaryPaths.Sort((a, b) =>
+                {
+                    int byDepth = DepthOf(a).CompareTo(DepthOf(b));
+                    return byDepth != 0 ? byDepth : StringComparer.OrdinalIgnoreCase.Compare(a, b);
+                });
+                foreach (string file in binaryPaths)
+                {
+                    if (paths.Count >= 48) break;
+                    AddPath(file);
+                }
+                foreach (string file in textPaths)
+                {
+                    if (paths.Count >= 48) break;
+                    AddPath(file);
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1745,6 +2277,11 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
                 if (totalScanned >= totalLimit) break;
+                if (kind == KeyKind.HcaKeyCode &&
+                    (accumulator.HcaBudgetExhausted || accumulator.RawHits.Any(c => c.Verified)))
+                {
+                    break;
+                }
                 try
                 {
                     var info = new FileInfo(path);
@@ -1757,6 +2294,21 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                         isBinary ? 32L * 1024 * 1024 :
                         extension == ".sig" ? 2L * 1024 * 1024 :
                         8L * 1024 * 1024;
+                    if (kind == KeyKind.HcaKeyCode && prepared.HcaSample is { } hcaSample &&
+                        extension is ".exe" or ".dll" or ".tpm" or ".tjs" or ".ks" or ".txt"
+                            or ".ini" or ".cfg" or ".json" or ".xml" or ".sig")
+                    {
+                        long scanned = ScanHcaFile(
+                            path,
+                            info.Length,
+                            perFileLimit,
+                            hcaSample,
+                            accumulator,
+                            context.CancellationToken);
+                        totalScanned += Math.Min(scanned, perFileLimit);
+                        filesScanned++;
+                        continue;
+                    }
                     if (extension is ".exe" or ".dll" or ".tpm" or ".tjs" or ".ks" or ".txt"
                         or ".ini" or ".cfg" or ".json" or ".xml" or ".sig")
                     {
@@ -1774,7 +2326,7 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                         {
                             context.CancellationToken.ThrowIfCancellationRequested();
                             int want = (int)Math.Min(
-                                buffer.Length,
+                                ChunkSize + Overlap,
                                 Math.Min(info.Length - fileScanned, perFileLimit - fileScanned));
                             if (want <= 0) break;
                             stream.Position = fileScanned;
@@ -1791,7 +2343,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                                 context.CancellationToken,
                                 collectSeeds,
                                 collectAllDwords: isExecutable || isTpm,
-                                broadSeeds: true);
+                                broadSeeds: true,
+                                hcaSample: prepared.HcaSample);
                             fileScanned += Math.Min(read, ChunkSize);
                             totalScanned += read;
                         }
@@ -1833,7 +2386,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                 0,
                 ct,
                 collectSeeds,
-                collectAllDwords: true);
+                collectAllDwords: true,
+                hcaSample: prepared.HcaSample);
         }
     }
 
@@ -1987,6 +2541,290 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         var accumulator = new ScanAccumulator();
         ScanChunk(buffer, 0, 0, KeyKind.HexKey, sample, accumulator, 0, CancellationToken.None);
         return accumulator.RawHits;
+    }
+
+    private readonly record struct HcaCandidate(ulong Code, byte SourceKind);
+    private const int MaxHcaCandidateChecks = 16_000_000;
+
+    private static readonly byte[][] HcaMarkers =
+    [
+        "HCA"u8.ToArray(),
+        ".hca"u8.ToArray(),
+        "ciph"u8.ToArray(),
+        "CRIWARE"u8.ToArray(),
+        "HcaDecoder"u8.ToArray(),
+        "hca_key"u8.ToArray()
+    ];
+
+    private static void ScanHcaChunk(
+        ReadOnlySpan<byte> data,
+        ulong absoluteAddress,
+        CriHcaKeyValidator.Sample sample,
+        KeyKind kind,
+        ScanAccumulator accumulator,
+        int locationPriority,
+        CancellationToken ct,
+        bool fullBinary = true,
+        int binaryStep = 8)
+    {
+        if (kind != KeyKind.HcaKeyCode || accumulator.HcaBudgetExhausted) return;
+        if (accumulator.RawHits.Any(candidate => candidate.Verified)) return;
+        int remainingBudget = MaxHcaCandidateChecks - accumulator.HcaCandidatesChecked;
+        if (remainingBudget <= 0)
+        {
+            accumulator.HcaBudgetExhausted = true;
+            return;
+        }
+
+        var candidates = new List<HcaCandidate>(Math.Min(300_000, data.Length + 64));
+        var seenCodes = new HashSet<ulong>();
+        AddHcaTextCandidates(data, candidates, seenCodes, ct);
+
+        if (fullBinary)
+        {
+            int start = AlignmentPadding(absoluteAddress, Math.Max(4, binaryStep));
+            if (start < 0) start = 0;
+            for (int i = start; i + 8 <= data.Length; i += Math.Max(4, binaryStep))
+            {
+                if ((i & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+                uint low = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i, 4));
+                uint high = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i + 4, 4));
+                if (low == 0 && high == 0) continue;
+                ulong code0 = low | ((ulong)high << 32);
+                if (seenCodes.Add(code0))
+                    candidates.Add(new HcaCandidate(code0, 0));
+                if (low != high)
+                {
+                    ulong code1 = high | ((ulong)low << 32);
+                    if (seenCodes.Add(code1))
+                        candidates.Add(new HcaCandidate(code1, 1));
+                }
+            }
+        }
+        else
+        {
+            // Executable code pages: only probe qwords near HCA/CRI markers.
+            foreach (byte[] marker in HcaMarkers)
+            {
+                int searchFrom = 0;
+                while (searchFrom + marker.Length <= data.Length)
+                {
+                    int markerFound = data[searchFrom..].IndexOf(marker);
+                    if (markerFound < 0) break;
+                    int position = searchFrom + markerFound;
+                    int from = Math.Max(0, position - 1024);
+                    int to = Math.Min(data.Length, position + marker.Length + 1024);
+                    int start = from + (int)AlignmentPadding(absoluteAddress + (ulong)from, 8);
+                    for (int i = start; i + 8 <= to; i += 8)
+                    {
+                        uint low = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i, 4));
+                        uint high = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(i + 4, 4));
+                        if (low == 0 && high == 0) continue;
+                        ulong code0 = low | ((ulong)high << 32);
+                        if (seenCodes.Add(code0))
+                            candidates.Add(new HcaCandidate(code0, 0));
+                        if (low != high)
+                        {
+                            ulong code1 = high | ((ulong)low << 32);
+                            if (seenCodes.Add(code1))
+                                candidates.Add(new HcaCandidate(code1, 1));
+                        }
+                    }
+                    searchFrom = position + Math.Max(1, marker.Length);
+                    ct.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        if (candidates.Count == 0) return;
+        int toCheck = Math.Min(candidates.Count, remainingBudget);
+        accumulator.HcaCandidatesChecked += toCheck;
+        if (accumulator.HcaCandidatesChecked >= MaxHcaCandidateChecks)
+            accumulator.HcaBudgetExhausted = true;
+
+        var hits = new List<RuntimeKeyCandidate>();
+        object gate = new();
+        int found = 0;
+
+        void TryOne(HcaCandidate candidate, ParallelLoopState? state)
+        {
+            if (Volatile.Read(ref found) != 0)
+            {
+                state?.Stop();
+                return;
+            }
+            if (candidate.Code == 0) return;
+            RuntimeKeyValidation validation = CriHcaKeyValidator.ValidateCode(sample, candidate.Code);
+            if (!validation.IsValid) return;
+            string source = candidate.SourceKind switch
+            {
+                0 => "HCA 二进制 64 位候选",
+                1 => "HCA 二进制双 32 位候选",
+                2 => "HCA ASCII 数值文本",
+                _ => "HCA UTF-16LE 数值文本"
+            };
+            var hit = new RuntimeKeyCandidate(
+                CriHcaKeyValidator.FormatKeyCode(candidate.Code),
+                source,
+                validation.Evidence,
+                validation.Confidence,
+                true);
+            lock (gate)
+            {
+                if (!hits.Any(item => string.Equals(item.Value, hit.Value, StringComparison.OrdinalIgnoreCase)))
+                    hits.Add(hit);
+                Interlocked.Exchange(ref found, 1);
+            }
+            state?.Stop();
+        }
+
+        if (toCheck < 4096 || Environment.ProcessorCount <= 1)
+        {
+            for (int i = 0; i < toCheck && Volatile.Read(ref found) == 0; i++)
+            {
+                if ((i & 0x3F) == 0) ct.ThrowIfCancellationRequested();
+                TryOne(candidates[i], null);
+            }
+        }
+        else
+        {
+            var options = new ParallelOptions
+            {
+                CancellationToken = ct,
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 2, 16)
+            };
+            Parallel.For(0, toCheck, options, (i, state) =>
+            {
+                if ((i & 0x3FFF) == 0) ct.ThrowIfCancellationRequested();
+                TryOne(candidates[i], state);
+            });
+        }
+
+        foreach (RuntimeKeyCandidate hit in hits)
+        {
+            if (!accumulator.RawHits.Any(item =>
+                    string.Equals(item.Value, hit.Value, StringComparison.OrdinalIgnoreCase)))
+            {
+                accumulator.RawHits.Add(hit);
+            }
+        }
+    }
+
+    private static void AddHcaTextCandidates(
+        ReadOnlySpan<byte> data,
+        List<HcaCandidate> candidates,
+        HashSet<ulong> seenCodes,
+        CancellationToken ct)
+    {
+        Span<char> buffer = stackalloc char[4096];
+        int pos = 0;
+        while (pos < data.Length)
+        {
+            if ((pos & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+            if (!IsPrintableAscii(data[pos]))
+            {
+                pos++;
+                continue;
+            }
+            int start = pos;
+            while (pos < data.Length && IsPrintableAscii(data[pos]) && pos - start <= 4096) pos++;
+            int length = pos - start;
+            if (length > 4096)
+            {
+                while (pos < data.Length && IsPrintableAscii(data[pos])) pos++;
+                continue;
+            }
+            if (length < 3) continue;
+            for (int i = 0; i < length; i++) buffer[i] = (char)data[start + i];
+            ProcessHcaNumericText(buffer[..length], 2, candidates, seenCodes);
+        }
+
+        pos = 0;
+        while (pos + 1 < data.Length)
+        {
+            if ((pos & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+            if (data[pos + 1] != 0 || !IsPrintableAscii(data[pos]))
+            {
+                pos++;
+                continue;
+            }
+            int start = pos;
+            int count = 0;
+            while (pos + 1 < data.Length && data[pos + 1] == 0 && IsPrintableAscii(data[pos]))
+            {
+                count++;
+                pos += 2;
+                if (count > 4096) break;
+            }
+            if (count < 3 || count > 4096) continue;
+            for (int i = 0; i < count; i++)
+                buffer[i] = (char)data[start + i * 2];
+            ProcessHcaNumericText(buffer[..count], 3, candidates, seenCodes);
+        }
+    }
+
+    private static void ProcessHcaNumericText(
+        ReadOnlySpan<char> text,
+        byte sourceKind,
+        List<HcaCandidate> candidates,
+        HashSet<ulong> seenCodes)
+    {
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c == '0' && i + 1 < text.Length && text[i + 1] is 'x' or 'X')
+            {
+                int start = i + 2;
+                int end = start;
+                while (end < text.Length && end - start < 16 && IsHexChar(text[end])) end++;
+                if (end > start &&
+                    ulong.TryParse(text[start..end], NumberStyles.AllowHexSpecifier,
+                        CultureInfo.InvariantCulture, out ulong hexValue) &&
+                    hexValue != 0 &&
+                    seenCodes.Add(hexValue))
+                {
+                    candidates.Add(new HcaCandidate(hexValue, sourceKind));
+                }
+                i = Math.Max(end, i + 2);
+                continue;
+            }
+            if (IsHexChar(c))
+            {
+                int start = i;
+                int end = i;
+                while (end < text.Length && end - start < 32 && IsHexChar(text[end])) end++;
+                int length = end - start;
+                bool allDigits = true;
+                for (int k = 0; k < length; k++)
+                {
+                    if (char.IsAsciiDigit(text[start + k])) continue;
+                    allDigits = false;
+                    break;
+                }
+                if (allDigits && length is >= 3 and <= 20 &&
+                    ulong.TryParse(text.Slice(start, length), NumberStyles.None,
+                        CultureInfo.InvariantCulture, out ulong decimalValue) &&
+                    decimalValue != 0 &&
+                    seenCodes.Add(decimalValue))
+                {
+                    candidates.Add(new HcaCandidate(decimalValue, sourceKind));
+                }
+                bool boundaryOk = (start == 0 || !char.IsAsciiLetterOrDigit(text[start - 1])) &&
+                                  (end == text.Length || !char.IsAsciiLetterOrDigit(text[end]));
+                if ((length == 16 || (length is >= 8 and <= 15 && boundaryOk)) &&
+                    ulong.TryParse(text.Slice(start, length), NumberStyles.AllowHexSpecifier,
+                        CultureInfo.InvariantCulture, out ulong hexValue) &&
+                    hexValue != 0 &&
+                    seenCodes.Add(hexValue))
+                {
+                    candidates.Add(new HcaCandidate(hexValue, sourceKind));
+                }
+                i = end > i ? end : i + 1;
+                continue;
+            }
+            i++;
+        }
     }
 
     private static void ScanAsciiRuns(ReadOnlySpan<byte> data, KeyKind kind, ScanAccumulator accumulator,
@@ -2323,6 +3161,12 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                     prepared.Notes.Add("未找到可用于校验的 .rpgmvp/.rpgmvo 等媒体文件。");
                 }
             }
+            else if (formatId == "audio.cri.hca")
+            {
+                var sample = TryLoadHcaSampleAsync(request, limits, CancellationToken.None).GetAwaiter().GetResult();
+                if (sample.IsSuccess) prepared.HcaSample = sample.Value;
+                else prepared.Notes.Add(sample.Error?.Message ?? "未找到可用于校验的 CRI HCA 类型 56 样本。");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -2389,6 +3233,10 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         string format = request.FormatId.ToLowerInvariant();
         string hint = request.FormatHint ?? string.Empty;
 
+        if (format == "audio.cri.hca" || key == "hca_key")
+        {
+            return KeyKind.HcaKeyCode;
+        }
         if (key is "siglus_key" or "encryptionkey" || hint.Contains("32 hex", StringComparison.OrdinalIgnoreCase))
         {
             return KeyKind.HexKey;

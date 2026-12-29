@@ -5,6 +5,7 @@ This inventory covers managed and native dependencies, test tooling, and source 
 | Package | Version | SPDX / License | Purpose | Notes |
 | :--- | :--- | :--- | :--- | :--- |
 | Avalonia / Avalonia.Desktop / Themes.Fluent / Skia / Fonts.Inter | 12.2.2 | MIT | Cross-platform desktop UI framework | `GalForge.App` only |
+| [VGAudio](https://www.nuget.org/packages/VGAudio/2.2.1) | 2.2.1 | MIT | CRI HCA type 56 decoding, public known key table/table-derivation reference, and synthetic audio interoperability tests | Alex Barney |
 | Avalonia.Headless | 12.2.2 | MIT | Headless desktop interaction tests | Tests only |
 | System.Numerics.Tensors | 9.0.0 | MIT | Numerical operations | Transitive dependency |
 | Avalonia.Angle.Windows.Natives | 2.1.27548.20260419 | BSD-3-Clause (ANGLE) | Windows OpenGL/ANGLE native runtime (`av_libglesv2.dll`) | Transitive via `Avalonia.Win32` |
@@ -21,7 +22,8 @@ This inventory covers managed and native dependencies, test tooling, and source 
 | StbImageWriteSharp | 1.16.7 | Public Domain | Image encoding helper | Transitive via `AssetsTools.NET.Texture` |
 | NAudio.Wasapi | 3.4.0 | MIT | Windows WASAPI / MediaFoundation audio playback | `GalForge.App` only |
 | NAudio.Core | 3.4.0 | MIT | Core audio abstractions (`NAudio.Core.dll`) | Transitive via `NAudio.Wasapi` |
-| NVorbis | 0.10.5 | MIT | Pure-C# Ogg Vorbis decoding for playback and WAV export (`https://github.com/NVorbis/NVorbis`) | `GalForge.App` only |
+| NVorbis | 0.10.5 | MIT | Pure-C# Ogg Vorbis decoding for playback, FSB5 Vorbis transcoding and WAV export (`https://github.com/NVorbis/NVorbis`) | `GalForge.App`, `GalForge.Engines.Modern` |
+| vgmstream FSB5 / FSB Vorbis reference and setup codebooks (data) | git `vgmstream/vgmstream` (`src/meta/fsb5.c`, `src/coding/libs/vorbis_codebooks_fsb.h`) | ISC | FSB5 header/sample layout reference and bundled 161-entry FMOD Vorbis setup-packet table | Reference reimplemented in `Fsb5AudioDecoder.cs`; codebook table converted offline into `Resources/Fsb5VorbisCodebooks.bin` (FSBC v1); used only to decode user-supplied FSB5 banks |
 | Microsoft.Extensions.DependencyInjection | 10.0.0 | MIT | Application DI container | `GalForge.Application` |
 | ZstdSharp.Port | 0.9.1 | MIT | Pure-C# Zstandard decompression for NeXAS PAC, Unreal PAK and Unreal IoStore entries | `GalForge.Engines.Classic` |
 | Aliphaticus.KrakenDecoder | 0.1.0 | MIT | Clean-room pure-C# Oodle Kraken decompression for Unreal PAK and Unreal IoStore blocks | `GalForge.Engines.Classic` (zero transitive dependencies) |
@@ -50,8 +52,10 @@ This inventory covers managed and native dependencies, test tooling, and source 
 | WMAEncodeRS xWMA decode pipeline reference (source-level reference, no binary dependency) | git `MSIVST/WMAEncodeRS` (`src/xwma_decode.rs`) | MIT | xWMA RIFF packet layout, WMA2 encoder-profile matching, ASF reconstruction via `IWMWriterAdvanced.WriteStreamSample`, and PCM readback via `IWMSyncReader` | Reimplemented in `XwmAudioDecoder.cs`; no Rust or binary dependency |
 | GARbro-Mod Propeller MGR multi-frame image decoder (source-level reference, no binary dependency) | git `nanami5270/GARbro-Mod` (`ArcFormats/Propeller/ArcMGR.cs`, `ImageMGR.cs`) | MIT | MGR frame table, per-frame unpacked/packed headers and Propeller LZSS (literal run and 13-bit overlapping back-reference) | Reimplemented cleanly in `PropellerMgrImageDecoder.cs`; no GARbro runtime dependency |
 | GARbro-Mod Entis NOA encryption reference (source-level reference, no binary dependency) | git `nanami5270/GARbro-Mod` (`ArcFormats/Entis/ArcNOA.cs`) | MIT | Entry modes `SimpleCrypt32` / `BSHF` / `ERISA-Crypt`, password CRC/seed derivation, 32-byte key stream and BSHF block transposition; `IDR_COTOMI` RCDATA XML key lookup | Reimplemented in `EntisNoaCrypto.cs`, `EntisNoaCompanionKeys.cs` and `EntisNoaArchiveFormat`; cross-checked against official `noa32c 1.10A` test vectors |
+| GARbro-Mod Leaf BJR image decoder reference (source-level reference, no binary dependency) | git `nanami5270/GARbro-Mod` (`ArcFormats/Leaf/ImageBJR.cs`) | MIT | BJR header layout, filename-derived line/byte keys and bitmap row restoration | Reimplemented cleanly in `LeafAndEaglsImages.cs` (`LeafBjrImageDecoder`); no GARbro runtime dependency |
+| GARbro-Mod Wave 1 media decoder references (source-level reference, no binary dependency) | git `nanami5270/GARbro-Mod` (`Silky/ImageAKB.cs`, `Kaguya/ImageAP.cs`/`ImageAO.cs`, `Sas5/ArcIAR.cs`/`ImageIAR.cs`, `AliceSoft/ImageAJP.cs`, `CatSystem/ImageHG2.cs`, `YuRis/ImageYCG.cs`, `Nexas/ImageGRP.cs`, `Palette/ImagePGA.cs`, `CaramelBox/ImageFCB.cs`, `AZSys/ImageCPB.cs`, `Cmvs/ImageMSK.cs`/`ImagePB2.cs`, `RealLive/ImagePDT.cs`, `Leaf/ImageLFG.cs`, `Qlie/ImageABMP.cs`, `Artemis/ImageIPG.cs`, `Cri/AudioADX.cs`, `Softpal/AudioBGM.cs`) | MIT | Header layouts, LZSS/delta/bitstream compression, channel mappings, and ADX ADPCM filter parameters | Reimplemented cleanly in `SilkyAkbImageDecoder.cs`, `KaguyaApImageDecoder.cs`, `Sas5IarImageDecoder.cs`, `AliceAjpImageDecoder.cs`, `Hg2ImageDecoder.cs`, `ClassicWave3Images.cs`, and `CriAdxAudioDecoder.cs`; no GARbro runtime dependency |
 
-Security audit: `dotnet list GalForge.sln package --vulnerable --include-transitive` reported **0** known vulnerable packages at audit time (2026-12-28).
+Security audit: `dotnet list GalForge.sln package --vulnerable --include-transitive` reported **0** known vulnerable packages at audit time (2026-12-30).
 
 ## Source-Level Attribution
 
@@ -72,6 +76,60 @@ Security audit: `dotnet list GalForge.sln package --vulnerable --include-transit
 - **shinki-emu-lucifen** (`https://github.com/Project-Shinkirou/shinki-emu-lucifen`, MIT OR Apache-2.0): the `shinki-emu-lucifen-formats` crate's `SOB0` container header and relocation-table layout were used as a format compatibility reference for parsing `white04*.sob` bootstrap scripts in `LucifenLpkArchiveFormat.cs`. The key-blob location logic and the GUID-slice XOR key recovery were derived from observed game data (Exodus/Awareness/DE/APRIORI); no Rust code or binary dependency is included.
 - **GARbro-Mod** (`https://github.com/nanami5270/GARbro-Mod`, MIT): `ArcFormats/Entis/ArcNOA.cs` was used as a compatibility reference for Entis NOA `SimpleCrypt32`/`BSHF` decryption and `IDR_COTOMI` key lookup. The companion `*data.noa` double-MD5 candidate derivation follows the public community write-up at `https://www.kungal.com/topic/4732` (らぶ２Ｑuad 完整工作记录), reimplemented with CRC-32 verification so unverified candidates are never returned.
 - **GARbro / GARbro-Mod** (`https://github.com/morkt/GARbro`, `https://github.com/nanami5270/GARbro-Mod`, MIT): the Entis `AudioMIO.cs` Music-Interleaved/Orthogonal container, `MioDecoder.cs` lossless and LOT sound transforms, `ErisaMatrix.cs` ERISA DCT/LOT math, and `EriReader.cs` ERINA Huffman/RL bitstream handling were used as compatibility references and ported with bounds checks into `MioAudioDecoder.cs` and `MioErisa.cs`.
+- **GARbro-Mod** (`https://github.com/nanami5270/GARbro-Mod`, MIT): Wave 1 image and audio decoders (`AKB`/`AKB+`, `AP`/`AO`/`AP-0`/`AP-2`/`AP-3`, `IAR`, `AJP`, `HG-2`, `YCG`, `GR1`/`GR2`/`GR3`, `PGAP`, `FCB`, `CPB`, `MSK0`, `PB2A`, `PDT10`/`PDT11`, `LEAFCODE`, `ABMP6`, `IPG0`, `ADX`, and Softpal `BGM `) were reimplemented cleanly with bounds, cancellation, and resource-limit checks.
+
+- **GARbro-Mod** (https://github.com/nanami5270/GARbro-Mod) provided the format layouts, compression algorithms, color transforms and audio tables adapted for the second classic media update. This covers the image and audio families listed in docs/FORMATS.md, including KID/TIM2, KaGuYa ANM/BMR, Leaf, ShiinaRio, Liar-soft, HuneX, CMVS and CRI HCA. No GARbro runtime binaries are required.
+- **GARbro / GARbro-Mod** (`https://github.com/morkt/GARbro`, `https://github.com/nanami5270/GARbro-Mod`, MIT): format specifications, compression routines, and table layouts were used as source-level compatibility references for the Wave 5 classic engine expansion (55 archive readers across CRIWARE, AliceSoft, Crowd, Circus, RealLive, MAGES, CatSystem2, CMVS, KaGuYa, Liar-soft, Silky's, SoftPal, Interheart, Palette, Nitroplus, MAGI, NSystem, Noesis, Astronauts, NEKO WORKs, LightVN, Suika, MOONSTONE, NekoNovel, MangaGamer, FrontWing, Key, Bishop, ActiveSoft, LiLiM, Riddle Soft, Rit's, DDSystem, SH System, Debonosu, GPK2, Yatagarasu, Kogado, and NekoPack; plus EPA, MGD, FWGI/FWEI, CZ0–CZ4, BSG, GCP, GFB, and OGGPAK media decoders). All implementations are safe managed C# with bounds, cancellation, and resource-limit checks, and zero runtime GARbro dependency.
+
+- **GARbro-Mod** (MIT) provided additional archive and media layout references for Waves 6–10. The PW10 and Kaas sample tables in `ClassicAdditionalAudio.cs` are adapted from `ArcFormats/BellDa/AudioPW.cs` and `ArcFormats/Kaas/AudioKAAS.cs`, Copyright (C) 2017 by morkt.
+
+### GARbro and GARbro-Mod license
+
+The MIT License (MIT)
+
+Copyright (c) 2014-2020 morkt
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+### VGAudio license
+
+The MIT License (MIT)
+
+Copyright (c) 2016 Alex Barney
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## Explicitly Excluded Dependencies
 

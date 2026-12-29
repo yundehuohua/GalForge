@@ -23,7 +23,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **98 个归档/资源组读取器、36 个图像解码器、10 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、1 个脚本/文本反汇编解码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **广泛引擎覆盖**：内置 **314 个归档/资源组读取器、203 个图像解码器、43 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、1 个脚本/文本反汇编解码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
 - **纯 C# 骨骼动画预览**：内置 MIT 纯托管 Live2D Cubism 3/4/5（`.moc3`）与 Spine 3.x/4.x（`.json`/`.skel`）渲染器，无需闭源第三方 SDK 即可实时播放/拖动时间轴或 CLI 渲染 PNG 帧序列。
@@ -92,7 +92,7 @@ dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self
 | 分类 | 代表引擎 / 容器 | 典型附加能力 |
 | :--- | :--- | :--- |
 | **主流经典日系** | Kirikiri 2/Z (`.xp3`/`.tlg`/HXV4)、SiglusEngine (`.pck`/`.ovk`/`.g00`/`.owp`)、Artemis (`.pfs`)、BGI/Ethornell (`.arc`/CBG/`DSC`/`._bp`/`._bsi`/`bw`)、AdvHD (`.arc`/`.wip`/`.pna`)、CatSystem2 (`.int`/`.hg3`)、Lucifen (`.lpk`/`.elg`)、M2 PSB/E-mote (`.pimg`/`.psb`/`.mdf`) | 离线密钥/方案自动恢复与强校验、无损图像/音频转码、BGI 字节码反汇编、多层立绘坐标读取 |
-| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK 等 | 91 个经典归档读取器、36 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf` 与魔数嗅探）、10 个音频解码器 |
+| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK 等 | 305 个经典归档读取器、203 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf`/`.bjr` 与魔数嗅探）、41 个音频解码器 |
 | **现代跨平台引擎** | Unity (`.bundle`/`.unity3d`/`.assets`)、Unreal Engine (`PAK`/IoStore + MIT Kraken)、Electron/TyranoScript (`.asar`)、RPG Maker MV/MZ/XP/VX/Ace、Ren'Py (`.rpa` 受限 VM)、Godot (`.pck`)、ZIP/分卷 ZIP | Texture2D/Sprite 裁剪导出 PNG、流式大 `.assets` 打开、安全 `SafePickleReader` |
 | **骨骼动画与视频** | Live2D Cubism 3/4/5 (`.moc3`/`.model3.json`)、Spine 3.x/4.x (`.atlas`/`.json`/`.skel`)、常见与老引擎视频容器（MP4/MKV/AVI/WMV/MPEG-TS/Bink/USM/Entis MEI 等） | 纯 C# 实时骨骼播放/导出序列帧、视频魔数分类与安全临时副本外部播放 |
 | **立绘合成工作台** | `GalForge.Studio`（GUI 页签 + CLI `compose`） | 直通 Alpha 合成、智能分组、撤销/重做、自动边缘对齐、批量差分导出、分层 PSD 写入 |

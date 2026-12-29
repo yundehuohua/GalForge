@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using GalForge.Application;
+using VGAudio.Codecs.CriHca;
+using VGAudio.Containers.Hca;
+using VGAudio.Formats.Pcm16;
 using GalForge.Core.Catalog;
 using GalForge.Core.Operations;
 using GalForge.Engines.Classic;
@@ -50,6 +53,7 @@ public sealed class RuntimeKeyExtractorTests
     [InlineData("media.rpgmaker", true)]
     [InlineData("archive.xp3", true)]
     [InlineData("archive.lucifen.lpk", true)]
+    [InlineData("audio.cri.hca", true)]
     [InlineData("archive.godot.pck", false)]
     [InlineData("archive.unknown", false)]
     public void RuntimeCandidateValidatorCoverageIsExplicit(string formatId, bool expected) =>
@@ -416,6 +420,166 @@ public sealed class RuntimeKeyExtractorTests
             TerminateProcessesRunning(waitfor);
             if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
         }
+    }
+
+    [Theory]
+    [InlineData("qword")]
+    [InlineData("swapped")]
+    [InlineData("unaligned4")]
+    [InlineData("utf16odd")]
+    [InlineData("hex14")]
+    public async Task ExtractAsyncOfflineRecoversHcaType56KeyFromExecutableOrConfig(string storage)
+    {
+        ulong key = storage == "hex14" ? 0x00A1B2C3D4E5F607UL : 0x1122334455667788UL;
+        byte[] hca = EncodeHca(1, key);
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-hca-offline-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string archivePath = Path.Combine(tmpDir, "sample.hca");
+            await File.WriteAllBytesAsync(archivePath, hca);
+            string exePath = Path.Combine(tmpDir, "game.exe");
+            byte[] exe = new byte[0x400];
+            for (int i = 0; i < exe.Length; i++) exe[i] = (byte)(i * 17 + 3);
+            if (storage == "qword")
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(exe.AsSpan(0x180), key);
+            }
+            else if (storage == "swapped")
+            {
+                // Two 32-bit halves stored in the opposite order from a little-endian qword.
+                BinaryPrimitives.WriteUInt32LittleEndian(exe.AsSpan(0x180), (uint)(key >> 32));
+                BinaryPrimitives.WriteUInt32LittleEndian(exe.AsSpan(0x184), unchecked((uint)key));
+            }
+            else if (storage == "unaligned4")
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(exe.AsSpan(0x184), key);
+            }
+            else if (storage == "utf16odd")
+            {
+                byte[] textBytes = System.Text.Encoding.Unicode.GetBytes($"hca_key={key}");
+                await File.WriteAllBytesAsync(Path.Combine(tmpDir, "config.txt"), [0x00, .. textBytes]);
+            }
+            else if (storage == "hex14")
+            {
+                await File.WriteAllTextAsync(Path.Combine(tmpDir, "config.txt"), $"audio_key={key:X14}\r\n");
+            }
+            await File.WriteAllBytesAsync(exePath, exe);
+
+            var request = new RuntimeKeyExtractionRequest(
+                tmpDir,
+                exePath,
+                archivePath,
+                "audio.cri.hca",
+                "hca_key",
+                "CRIWARE",
+                Mode: RuntimeKeyExtractionMode.Offline);
+            var result = await new RuntimeKeyExtractor().ExtractAsync(request, new OperationContext());
+            Assert.True(result.IsSuccess, result.Error?.Message);
+            var candidate = Assert.Single(result.Value.Candidates, c =>
+                c.Verified && c.Value == CriHcaKeyValidator.FormatKeyCode(key));
+            Assert.True(candidate.Confidence >= 0.9);
+            Assert.DoesNotContain($"{key:X}", string.Join('\n', result.Value.Diagnostics), StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public async Task ExtractAsyncOfflineRecoversHcaKeyFromKnownPublicTable()
+    {
+        const ulong known = 0x4C8UL;
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-hca-known-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            string archivePath = Path.Combine(tmpDir, "sample.hca");
+            await File.WriteAllBytesAsync(archivePath, EncodeHca(1, known));
+            var request = new RuntimeKeyExtractionRequest(
+                tmpDir,
+                Path.Combine(tmpDir, "missing.exe"),
+                archivePath,
+                "audio.cri.hca",
+                "hca_key",
+                "CRIWARE",
+                Mode: RuntimeKeyExtractionMode.Offline);
+            var result = await new RuntimeKeyExtractor().ExtractAsync(request, new OperationContext());
+            Assert.True(result.IsSuccess, result.Error?.Message);
+            Assert.Contains(result.Value.Candidates, c =>
+                c.Verified && c.Value == CriHcaKeyValidator.FormatKeyCode(known));
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    [WindowsFact]
+    public async Task ExtractAsyncMemoryScanFindsHcaKeyFromWideNumericProcessArgument()
+    {
+        const ulong key = 0x1122334455667788UL;
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"galforge-hca-memory-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        string archivePath = Path.Combine(tmpDir, "sample.hca");
+        await File.WriteAllBytesAsync(archivePath, EncodeHca(2, key));
+        string waitfor = CreateUniqueWaitfor(tmpDir);
+        string decimalKey = key.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var request = new RuntimeKeyExtractionRequest(
+            tmpDir,
+            waitfor,
+            archivePath,
+            "audio.cri.hca",
+            "hca_key",
+            "CRIWARE",
+            Arguments: $"/t 20 {decimalKey}",
+            StartupDelayMilliseconds: 700,
+            MaxScanBytes: 128L * 1024 * 1024,
+            Mode: RuntimeKeyExtractionMode.MemoryScan);
+
+        try
+        {
+            var result = await new RuntimeKeyExtractor().ExtractAsync(request, new OperationContext());
+            Assert.True(result.IsSuccess, result.Error?.Message);
+            Assert.Contains(result.Value.Candidates, c =>
+                c.Verified && c.Value == CriHcaKeyValidator.FormatKeyCode(key));
+            Assert.DoesNotContain(decimalKey, string.Join('\n', result.Value.Diagnostics), StringComparison.Ordinal);
+        }
+        finally
+        {
+            TerminateProcessesRunning(waitfor);
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+    }
+
+    private static byte[] EncodeHca(int channels, ulong key)
+    {
+        short[][] input = new short[channels][];
+        for (int ch = 0; ch < channels; ch++)
+        {
+            input[ch] = new short[2687];
+            input[ch][137 + ch * 313] = 20000;
+            input[ch][1847 + ch * 127] = -15000;
+        }
+        byte[] data = new HcaWriter().GetFile(new Pcm16Format(input, 44100), new HcaConfiguration());
+        int headerSize = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(6));
+        int frameSize = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(28));
+        int ciph = data.AsSpan(0, headerSize).IndexOf("ciph"u8);
+        Assert.True(ciph > 0);
+        data[ciph + 5] = 56;
+        SetCrc(data.AsSpan(0, headerSize));
+        byte[] table = new CriHcaKey(key).EncryptionTable;
+        for (int p = headerSize; p < data.Length; p += frameSize)
+        {
+            var frame = data.AsSpan(p, frameSize);
+            for (int i = 0; i < frame.Length - 2; i++) frame[i] = table[frame[i]];
+            SetCrc(frame);
+        }
+        return data;
+
+        static void SetCrc(Span<byte> bytes) =>
+            BinaryPrimitives.WriteUInt16BigEndian(bytes[^2..], CriHcaAudioDecoder.ComputeChecksum(bytes[..^2]));
     }
 
     private static string CreateUniqueWaitfor(string tmpDir)

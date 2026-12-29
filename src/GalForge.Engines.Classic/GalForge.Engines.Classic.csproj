@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BouncyCastle.Cryptography" />
+    <PackageReference Include="VGAudio" />
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="Aliphaticus.KrakenDecoder" />
     <PackageReference Include="SkiaSharp" />
@@ -18,6 +19,7 @@
     <EmbeddedResource Include="Resources\Wave1Schemes.json" LogicalName="GalForge.Wave1Schemes.json" />
     <EmbeddedResource Include="Resources\Wave2Schemes.json" LogicalName="GalForge.Wave2Schemes.json" />
     <EmbeddedResource Include="Resources\Wave3Schemes.json" LogicalName="GalForge.Wave3Schemes.json" />
+    <EmbeddedResource Include="Resources\Wave6Schemes.json" LogicalName="GalForge.Wave6Schemes.json" />
     <EmbeddedResource Include="Resources\NitroSchemes.json" LogicalName="GalForge.NitroSchemes.json" />
     <EmbeddedResource Include="Resources\LucifenKnownKeys.json" LogicalName="GalForge.LucifenKnownKeys.json" />
     <EmbeddedResource Include="Resources\NCFileMap.idx" LogicalName="GalForge.NCFileMap.idx" />

@@ -108,6 +108,17 @@ public interface IArchiveSession : IAsyncDisposable
         OperationContext context);
 }
 
+/// <summary>
+/// Optional fast-path for archive sessions whose full entry open is expensive (e.g. compressed/encrypted streams).
+/// Returns a source readable at least up to <see cref="ResourceLimits.MaxProbeBytes"/> for header sniffing.
+/// </summary>
+public interface IArchiveEntryProbeSession
+{
+    ValueTask<Result<IBinarySource>> OpenEntryProbeSourceAsync(
+        ArchiveEntryId entryId,
+        OperationContext context);
+}
+
 /// <summary>Logical collection of sibling files. Expand only on an explicit open.</summary>
 public interface ICompanionGroupFormat : IArchiveFormat { }
 

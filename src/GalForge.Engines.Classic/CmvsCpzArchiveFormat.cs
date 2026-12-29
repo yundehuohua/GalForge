@@ -606,7 +606,47 @@ public sealed class CmvsCpzArchiveFormat()
             data[p] = decodeTable[data[p] ^ scheme.EntryTailKey];
     }
 
-    private static byte[] UnpackPs2(byte[] data, long maxBytes)
+    internal static byte[] UnpackPss0Lzss(byte[] data, long maxBytes)
+    {
+        Require(data.Length >= 0x30, "Truncated PSS0 block.");
+        int unpackedSize = Size(I32(data, 0x28), maxBytes - 0x30);
+        byte[] output = new byte[checked(0x30 + unpackedSize)];
+        data.AsSpan(0, 0x30).CopyTo(output);
+        byte[] frame = new byte[0x800];
+        int framePos = 0x7DF, src = 0x30, dst = 0x30, ctl = 1;
+        while (dst < output.Length && src < data.Length)
+        {
+            if (ctl == 1) ctl = data[src++] | 0x100;
+            if ((ctl & 1) != 0)
+            {
+                if (src >= data.Length) break;
+                byte b = data[src++];
+                output[dst++] = b;
+                frame[framePos] = b;
+                framePos = (framePos + 1) & 0x7FF;
+            }
+            else
+            {
+                if (src + 2 > data.Length) break;
+                int lo = data[src++];
+                int hi = data[src++];
+                int off = lo | ((hi & 0xE0) << 3);
+                int count = (hi & 0x1F) + 2;
+                for (int i = 0; i < count && dst < output.Length; i++)
+                {
+                    byte b = frame[(off + i) & 0x7FF];
+                    output[dst++] = b;
+                    frame[framePos] = b;
+                    framePos = (framePos + 1) & 0x7FF;
+                }
+            }
+            ctl >>= 1;
+        }
+        Require(dst == output.Length, "Truncated PSS0 stream.");
+        return output;
+    }
+
+    internal static byte[] UnpackPs2(byte[] data, long maxBytes)
     {
         Require(data.Length >= 0x30, "Truncated PS2A block.");
         uint key = U32(data, 12);
@@ -652,7 +692,7 @@ public sealed class CmvsCpzArchiveFormat()
         return output;
     }
 
-    private static void DecryptPb3(byte[] data)
+    internal static void DecryptPb3(byte[] data)
     {
         byte key1 = data[^3];
         byte key2 = data[^2];

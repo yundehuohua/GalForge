@@ -19,6 +19,8 @@ public static class ModernEngineRegistration
 
         addArchive(new UnityBundleArchiveFormat());
         addArchive(new UnityAssetsArchiveFormat());
+        addArchive(new UnityResourceArchiveFormat());
+        addArchive(new UnityStreamingTexturesFormat());
         addArchive(new AsarArchiveFormat());
         addArchive(new RpgMakerImageContainerFormat());
         addArchive(new RgssadArchiveFormat());
@@ -26,5 +28,6 @@ public static class ModernEngineRegistration
         addArchive(new GodotPckArchiveFormat());
 
         addAudio(new RpgMakerAudioDecoder());
+        addAudio(new Fsb5AudioDecoder());
     }
 }

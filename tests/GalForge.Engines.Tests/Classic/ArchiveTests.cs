@@ -37,7 +37,7 @@ public class ArchiveTests
     {
         var all = new List<IFormatProbe>();
         ClassicEngineRegistration.Register(all.Add, all.Add, all.Add);
-        Assert.Equal(137, all.Count);
+        Assert.Equal(514, all.Count);
         Assert.Equal(all.Count, all.Select(f => f.FormatId).Distinct().Count());
         using var nonsense = new MemoryBinarySource(new byte[200]);
         foreach (var f in all)
@@ -298,6 +298,66 @@ public class ArchiveTests
         Assert.False(wrongKey.IsSuccess);
         Assert.Equal(DiagnosticCode.ProtectedResource, wrongKey.Error!.Code);
         Assert.NotNull(wrongKey.Error.Requirement);
+    }
+
+    private static byte[] Xp3ObfuscatedIndex()
+    {
+        static byte[] Chunk(string tag, byte[] data) => [.. Encoding.ASCII.GetBytes(tag), .. L(data.Length), .. data];
+        static byte[] Info(uint flags, long orig, long packed, string name) =>
+        [
+            .. I((int)flags), .. L(orig), .. L(packed),
+            .. BitConverter.GetBytes((ushort)name.Length), .. Encoding.Unicode.GetBytes(name)
+        ];
+        static byte[] OneSegment() => [.. I(0), .. L(19), .. L(4), .. L(4)];
+
+        byte[] plain = "REAL"u8.ToArray();
+        uint checksum = Xp3SchemeValidator.Adler32(plain);
+        byte[] real = Chunk("File",
+        [
+            .. Chunk("info", Info(0, 12, 4, "a.txt")),
+            .. Chunk("segm", [.. OneSegment(), .. OneSegment(), .. OneSegment()]),
+            .. Chunk("adlr", I((int)checksum))
+        ]);
+        byte[] decoy = Chunk("File",
+        [
+            .. Chunk("info", Info(0, 4, 4, "a.txt.警告/../a.txt")),
+            .. Chunk("segm", OneSegment())
+        ]);
+        byte[] bogus = Chunk("File",
+        [
+            .. Chunk("info", Info(0, uint.MaxValue, 4, "~")),
+            .. Chunk("segm", OneSegment())
+        ]);
+        byte[] index = [.. real, .. decoy, .. bogus];
+        long indexOffset = 19 + plain.Length;
+        return
+        [
+            88, 80, 51, 13, 10, 32, 10, 26, 139, 103, 1,
+            .. L(indexOffset),
+            .. plain,
+            0,
+            .. L(index.Length),
+            .. index
+        ];
+    }
+
+    [Fact]
+    public async Task Xp3ObfuscatedIndexDropsDecoysAndDummySegments()
+    {
+        byte[] archive = Xp3ObfuscatedIndex();
+        using var source = new MemoryBinarySource(archive);
+        var opened = await new Xp3ArchiveFormat().OpenAsync("a.xp3", source, Default);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var session = opened.Value;
+        var entries = new List<ArchiveEntry>();
+        await foreach (ArchiveEntry entry in session.EnumerateEntriesAsync(Default))
+            entries.Add(entry);
+        ArchiveEntry single = Assert.Single(entries);
+        Assert.Equal("a.txt", single.NormalizedPath);
+        var read = await session.OpenEntrySourceAsync(single.Id, Default);
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        using var data = read.Value;
+        Assert.Equal("REAL"u8.ToArray(), await data.ReadAllBytesBoundedAsync(1024));
     }
 
     [Fact]

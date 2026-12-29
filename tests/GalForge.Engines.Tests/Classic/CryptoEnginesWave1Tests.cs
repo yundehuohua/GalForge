@@ -534,6 +534,105 @@ public class CryptoEnginesWave1Tests
         Assert.Throws<ObjectDisposedException>(() => keyFile.ReadUInt8(0));
     }
 
+    [Fact]
+    public async Task QlieV31ReadsEmbeddedPackKeyfileWithoutExternalKey()
+    {
+        var format = new QliePackArchiveFormat();
+        byte[] keyFile = new byte[256];
+        "KeyFile ver1.0"u8.CopyTo(keyFile);
+        for (int i = 16; i < keyFile.Length; i++)
+            keyFile[i] = (byte)(i * 37 + 11);
+        const string keyName = "pack_keyfile_test.key";
+        const string entryName = "sec.bin";
+        byte[] plain = "ABCDEFGH"u8.ToArray();
+        byte[] keyCipher = (byte[])keyFile.Clone();
+        QlieV31EncryptMethod1(keyCipher, keyName, arcKey: 0);
+        byte[] payloadCipher = (byte[])plain.Clone();
+        QlieV31EncryptMethod2(payloadCipher, entryName, keyFile, arcKey: 0);
+
+        static byte[] Entry(string name, long offset, int size, int protection) =>
+        [
+            .. BitConverter.GetBytes((ushort)name.Length),
+            .. EncodeQlieName(name, "3.1", arcKey: 0, hash: true),
+            .. L(offset), .. I(size), .. I(size), .. I(0), .. I(protection), .. I(0)
+        ];
+        byte[] index =
+        [
+            .. Entry(keyName, 0, keyCipher.Length, 1),
+            .. Entry(entryName, keyCipher.Length, payloadCipher.Length, 2)
+        ];
+        long indexOffset = keyCipher.Length + payloadCipher.Length;
+        byte[] archive =
+        [
+            .. keyCipher, .. payloadCipher, .. index,
+            .. "FilePackVer"u8, .. "3.1"u8, 0, 0,
+            .. I(2), .. L(indexOffset)
+        ];
+
+        using var source = new MemoryBinarySource(archive);
+        var open = await format.OpenAsync("data.pack", source, Default);
+        Assert.True(open.IsSuccess, open.Error?.Message);
+        await using var session = open.Value;
+        var entries = new List<ArchiveEntry>();
+        await foreach (ArchiveEntry entry in session.EnumerateEntriesAsync(Default))
+            entries.Add(entry);
+        Assert.Equal(2, entries.Count);
+        ArchiveEntry payload = Assert.Single(entries, e => e.NormalizedPath == entryName);
+        var read = await session.OpenEntrySourceAsync(payload.Id, Default);
+        Assert.True(read.IsSuccess, read.Error?.Message);
+        using var data = read.Value;
+        Assert.Equal(plain, await data.ReadAllBytesBoundedAsync(1024));
+    }
+
+    private static void QlieV31EncryptMethod2(byte[] data, string name, byte[] keyFile, uint arcKey)
+    {
+        uint len = (uint)data.Length;
+        uint hash = 0x86F7E2u, seed = 0x4437F1u;
+        for (int i = 0; i < name.Length; i++)
+        {
+            hash = unchecked(hash + ((uint)name[i] << (i & 7)));
+            seed ^= hash;
+        }
+        seed = unchecked(13u * ((seed + (arcKey ^ (13u * (len & 0xFFFFFFu) + len + hash + (hash ^ len ^ 0x56E213u)))) & 0xFFFFFFu));
+        uint[] table = new uint[0x20];
+        for (int i = 0; i < table.Length; i++)
+        {
+            ulong x = 0x8A77F473ul * (seed ^ 0x8A77F473u);
+            seed = unchecked((uint)(x >> 32) + (uint)x);
+            table[i] = seed;
+        }
+        byte[] keyData = new byte[0x400];
+        for (int i = 0; i < 0x100; i++)
+        {
+            int v = (i % 3 != 0) ? (i + 7) * -(i + 3) : (i + 7) * (i + 3);
+            BinaryPrimitives.WriteInt32LittleEndian(keyData.AsSpan(i * 4), v);
+        }
+        if (keyFile.Length >= 128)
+        {
+            int k = keyFile[49] % 73 + 128;
+            int l = keyFile[79] % 7 + 7;
+            for (int i = 0; i < keyData.Length; i++)
+            {
+                k = (k + l) % keyFile.Length;
+                keyData[i] ^= keyFile[k];
+            }
+        }
+        int cursor = (8 * ((int)table[8] & 0xD)) & 0x7F;
+        ulong hash64 = table[6] | ((ulong)table[7] << 32);
+        for (int i = 0; i + 8 <= data.Length; i += 8)
+        {
+            int ti = 2 * (cursor & 0xF);
+            ulong t = (table[ti] | ((ulong)table[ti + 1] << 32))
+                ^ BinaryPrimitives.ReadUInt64LittleEndian(keyData.AsSpan(8 * cursor));
+            hash64 = PAddD(hash64 ^ t, t);
+            ulong d = BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(i));
+            BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(i), d ^ hash64);
+            hash64 = PAddB(hash64, d) ^ d;
+            hash64 = PAddW(PSllD(hash64, 1), d);
+            cursor = (cursor + 1) & 0x7F;
+        }
+    }
+
     private static void QlieV31EncryptMethod1(byte[] data, string name, uint arcKey)
     {
         uint len = (uint)data.Length;

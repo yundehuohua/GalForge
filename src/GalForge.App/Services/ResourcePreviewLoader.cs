@@ -92,18 +92,45 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         {
             var decoded = await audio.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
+            bool recoveredKey = false;
+            if (!decoded.IsSuccess &&
+                audio.Decoder.FormatId == "audio.cri.hca" &&
+                decoded.Error is { Code: DiagnosticCode.KeyRequired } &&
+                vfs is VirtualFileSystem hostVfs)
+            {
+                var recovered = await AutomaticOfflineArchiveKeyRecovery.TryRecoverHcaKeyAsync(
+                    hostVfs.TryGetHostAnchorPath(node.Id), hostVfs.HostRootPath, source, ctx).ConfigureAwait(false);
+                if (recovered is { } key)
+                {
+                    OperationContext retryContext = AutomaticOfflineArchiveKeyRecovery.WithRecoveredKey(ctx, key);
+                    var retried = await audio.Decoder.DecodeAsync(node.Name, source, retryContext).ConfigureAwait(false);
+                    ct.ThrowIfCancellationRequested();
+                    if (retried.IsSuccess)
+                    {
+                        decoded = retried;
+                        recoveredKey = true;
+                        ctx.Diagnostics.Report(DiagnosticMessage.Info(
+                            "已自动离线恢复 CRIWARE HCA 密钥（仅当前会话有效）。", node.DisplayPath));
+                    }
+                }
+            }
             if (decoded.IsSuccess)
             {
                 var data = decoded.Value;
+                string suffix = recoveredKey ? " · 已自动恢复密钥" : string.Empty;
                 return new ResourcePreview.Audio(data.Data, data.SuggestedExtension ?? "." + data.ContainerFormat,
-                    $"已解码音频 ({data.ContainerFormat}) · {UiFormat.Size(data.Data.Length)}");
+                    $"已解码音频 ({data.ContainerFormat}) · {UiFormat.Size(data.Data.Length)}{suffix}");
             }
+            // The native player cannot decode HCA. Preserve the actual decoder
+            // diagnostic, especially the per-title key requirement.
+            if (audio.Decoder.FormatId == "audio.cri.hca")
+                return new ResourcePreview.Error(UiFormat.LocalizeDiagnostic(decoded.Error!, node.Name), decoded.Error);
             diagnostic ??= decoded.Error!;
             note ??= $"音频解码提示：{decoded.Error!.Message}";
         }
 
         if (source.Length <= MaxEncodedBytes && node.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewAudio) &&
-            ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".hca" or ".adx" or ".wem")
+            ext is ".wav" or ".mp3" or ".m4a" or ".aac" or ".wma" or ".ogg" or ".adx" or ".wem")
         {
             var raw = await source.ReadAllBytesBoundedAsync(MaxEncodedBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();

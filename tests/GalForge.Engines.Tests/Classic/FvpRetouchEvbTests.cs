@@ -572,6 +572,362 @@ public sealed class FvpRetouchEvbTests
         Assert.Equal([30, 20, 10, 255, 30, 20, 10, 255, 30, 20, 10, 255, 30, 20, 10, 255], set.Images[0].Pixels);
     }
 
+    private static byte[] EncodeLzssWithRepeats(byte[] input)
+    {
+        var frame = new byte[0x1000];
+        int framePos = 0x0FEE;
+        var output = new List<byte>();
+        int pos = 0;
+
+        while (pos < input.Length)
+        {
+            int flagPos = output.Count;
+            output.Add(0);
+            byte flags = 0;
+
+            for (int bit = 0; bit < 8 && pos < input.Length; bit++)
+            {
+                int bestLen = 0;
+                int bestOff = 0;
+                int maxLen = Math.Min(18, input.Length - pos);
+                if (maxLen >= 3)
+                {
+                    for (int dist = 1; dist <= 0x0F00; dist++)
+                    {
+                        int off = (framePos - dist) & 0x0FFF;
+                        int len = 0;
+                        while (len < maxLen && frame[(off + len) & 0x0FFF] == input[pos + len])
+                        {
+                            if (((off + len) & 0x0FFF) == framePos)
+                            {
+                                break;
+                            }
+
+                            len++;
+                        }
+
+                        if (len > bestLen)
+                        {
+                            bestLen = len;
+                            bestOff = off;
+                            if (bestLen == maxLen)
+                            {
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (bestLen >= 3)
+                {
+                    output.Add((byte)(bestOff & 0xFF));
+                    output.Add((byte)(((bestOff >> 4) & 0xF0) | (bestLen - 3)));
+                    for (int i = 0; i < bestLen; i++)
+                    {
+                        frame[framePos] = input[pos++];
+                        framePos = (framePos + 1) & 0x0FFF;
+                    }
+                }
+                else
+                {
+                    flags |= (byte)(1 << bit);
+                    byte value = input[pos++];
+                    output.Add(value);
+                    frame[framePos] = value;
+                    framePos = (framePos + 1) & 0x0FFF;
+                }
+            }
+
+            output[flagPos] = flags;
+        }
+
+        return output.ToArray();
+    }
+
+    private static byte[] EncodeBitstreamAllLiteralsAligned(byte[] input)
+    {
+        // Build bits lazily in the exact order DecodeBitstream consumes flag bytes and literal bytes.
+        var output = new List<byte>(input.Length + input.Length / 8 + 16)
+        {
+            (byte)(input.Length >> 24),
+            (byte)(input.Length >> 16),
+            (byte)(input.Length >> 8),
+            (byte)input.Length,
+            input[0]
+        };
+
+        int flagIndex = -1;
+        int bitCount = 0;
+        void WriteBit(int bit)
+        {
+            if (bitCount == 0)
+            {
+                flagIndex = output.Count;
+                output.Add(0);
+            }
+
+            output[flagIndex] |= (byte)((bit & 1) << (7 - bitCount));
+            bitCount = (bitCount + 1) & 7;
+        }
+
+        for (int pos = 1; pos < input.Length; pos++)
+        {
+            WriteBit(1);
+            output.Add(input[pos]);
+        }
+
+        WriteBit(0);
+        WriteBit(1);
+        output.Add(0);
+        output.Add(0);
+        output.Add(0);
+        return output.ToArray();
+    }
+
+    private static (string NumericId, List<(string Title, uint Key)> CollidingEntries, string StringTitle, string StringStem, uint StringKey) LoadDynamicTestSchemes()
+    {
+        using Stream stream = typeof(RetouchGyuImageDecoder).Assembly
+            .GetManifestResourceStream("GalForge.Wave2Schemes.json")
+            ?? throw new InvalidOperationException("Missing embedded Wave2Schemes.json.");
+        using var doc = System.Text.Json.JsonDocument.Parse(stream);
+        var gyu = doc.RootElement.GetProperty("GYU");
+
+        var byNum = new Dictionary<string, List<(string Title, uint Key)>>();
+        foreach (var titleProp in gyu.GetProperty("NumericKeys").EnumerateObject())
+        {
+            foreach (var kv in titleProp.Value.EnumerateObject())
+            {
+                if (!byNum.TryGetValue(kv.Name, out var list))
+                {
+                    list = [];
+                    byNum[kv.Name] = list;
+                }
+
+                list.Add((titleProp.Name, kv.Value.GetUInt32()));
+            }
+        }
+
+        var chosenNum = byNum
+            .Where(kv => kv.Value.Select(e => e.Key).Distinct().Count() >= 3)
+            .OrderBy(kv => int.Parse(kv.Key, System.Globalization.CultureInfo.InvariantCulture))
+            .First();
+
+        var strTitleProp = gyu.GetProperty("StringKeys").EnumerateObject().First();
+        var strEntry = strTitleProp.Value.EnumerateObject().First();
+        return (chosenNum.Key, chosenNum.Value, strTitleProp.Name, strEntry.Name, strEntry.Value.GetUInt32());
+    }
+
+    [Fact]
+    public async Task RetouchGyu_DecodesLegacy0200LzssWithPaletteAndAlpha()
+    {
+        var decoder = new RetouchGyuImageDecoder();
+        byte[] palette = [10, 20, 30, 0, 40, 50, 60, 0];
+        byte[] indices = [0, 1, 0, 0];
+        byte[] colorPayload = EncodeLzssAllLiterals(indices);
+        const uint sampleKey = 0x2468_ACE0u;
+        ScrambleMt19937LegacyReverse(colorPayload, sampleKey);
+        byte[] alphaPayload = EncodeLzssAllLiterals([0, 16, 0, 0]);
+        byte[] gyu = BuildGyu(1, 0x0200, sampleKey, 8, 2, 1, colorPayload, alphaPayload, palette);
+
+        using var s = new MemoryBinarySource(gyu);
+        Assert.True(decoder.Probe("legacy.gyu", s, Default.Limits).IsMatch);
+        var res = await decoder.DecodeAsync("legacy.gyu", s, Default);
+        Assert.True(res.IsSuccess, res.Error?.Message);
+        using var set = res.Value;
+        Assert.Equal([30, 20, 10, 0, 60, 50, 40, 255], set.Images[0].Pixels);
+    }
+
+    [Fact]
+    public async Task RetouchGyu_AutoResolvesZeroKeyFromEmbeddedNumericAndStringSchemes()
+    {
+        var decoder = new RetouchGyuImageDecoder();
+        var (numId, colliding, _, strStem, strKey) = LoadDynamicTestSchemes();
+        var chosen = colliding[0];
+
+        // 64x4 24bpp synthetic image with repeating blocks so LZSS emits real back-references.
+        const int w = 64, h = 4;
+        byte[] bgr = new byte[w * 3 * h];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int off = (h - 1 - y) * w * 3 + x * 3;
+                bgr[off] = (byte)((x % 8) * 32);
+                bgr[off + 1] = (byte)((y * 60 + x % 4) & 0xFF);
+                bgr[off + 2] = (byte)(((x / 8) % 2) * 200);
+            }
+        }
+
+        byte[] expectedRgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int sOff = (h - 1 - y) * w * 3 + x * 3;
+                int dOff = (y * w + x) * 4;
+                expectedRgba[dOff] = bgr[sOff + 2];
+                expectedRgba[dOff + 1] = bgr[sOff + 1];
+                expectedRgba[dOff + 2] = bgr[sOff];
+                expectedRgba[dOff + 3] = 255;
+            }
+        }
+
+        string paddedName = $"{int.Parse(numId, System.Globalization.CultureInfo.InvariantCulture):D4}.gyu";
+
+        // 1. Numeric ID colliding across multiple titles, mode 0x0400 LZSS with back-references, leading zeros.
+        byte[] lzssPayload = EncodeLzssWithRepeats(bgr);
+        ScrambleMt19937LegacyReverse(lzssPayload, chosen.Key);
+        using (var s = new MemoryBinarySource(BuildGyu(0, 0x0400, 0u, 24, w, h, lzssPayload)))
+        {
+            var res = await decoder.DecodeAsync(paddedName, s, Default);
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            using var set = res.Value;
+            Assert.Equal(expectedRgba, set.Images[0].Pixels);
+        }
+
+        // 2. Numeric ID colliding across multiple titles, mode 0x0800 bitstream standalone.
+        byte[] bsPayload = EncodeBitstreamAllLiteralsAligned(bgr);
+        ScrambleMt19937LegacyReverse(bsPayload, chosen.Key);
+        using (var s = new MemoryBinarySource(BuildGyu(0, 0x0800, 0u, 24, w, h, bsPayload)))
+        {
+            var res = await decoder.DecodeAsync(paddedName, s, Default);
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            using var set = res.Value;
+            Assert.Equal(expectedRgba, set.Images[0].Pixels);
+        }
+
+        // 3. StringKeys entry with uppercase filename.
+        byte[] strPayload = EncodeLzssWithRepeats(bgr);
+        ScrambleMt19937LegacyReverse(strPayload, strKey);
+        using (var s = new MemoryBinarySource(BuildGyu(0, 0x0400, 0u, 24, w, h, strPayload)))
+        {
+            var res = await decoder.DecodeAsync(strStem.ToUpperInvariant() + ".GYU", s, Default);
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            using var set = res.Value;
+            Assert.Equal(expectedRgba, set.Images[0].Pixels);
+        }
+    }
+
+    [Fact]
+    public async Task RetouchGyu_ResolvesZeroKeyViaExhibitIniAndGyuSchemeAndRejectsUnlistedOrInvalidKeys()
+    {
+        var decoder = new RetouchGyuImageDecoder();
+        var (numId, colliding, _, _, _) = LoadDynamicTestSchemes();
+        var distinct = colliding
+            .GroupBy(e => e.Key)
+            .Select(g => g.First())
+            .Take(2)
+            .ToList();
+        var chosen = distinct[0];
+        var other = distinct[1];
+        string fileName = $"{int.Parse(numId, System.Globalization.CultureInfo.InvariantCulture):D4}.gyu";
+
+        // 8x4 24bpp raw image scrambled with chosen.Key (different from other.Key).
+        const int w = 8, h = 4;
+        byte[] rawBgr = new byte[w * 3 * h];
+        for (int i = 0; i < rawBgr.Length; i++)
+        {
+            rawBgr[i] = (byte)((i * 37 + 13) & 0xFF);
+        }
+
+        byte[] expectedRgba = new byte[w * h * 4];
+        for (int y = 0; y < h; y++)
+        {
+            for (int x = 0; x < w; x++)
+            {
+                int sOff = (h - 1 - y) * w * 3 + x * 3;
+                int dOff = (y * w + x) * 4;
+                expectedRgba[dOff] = rawBgr[sOff + 2];
+                expectedRgba[dOff + 1] = rawBgr[sOff + 1];
+                expectedRgba[dOff + 2] = rawBgr[sOff];
+                expectedRgba[dOff + 3] = 255;
+            }
+        }
+
+        byte[] rawPayload = (byte[])rawBgr.Clone();
+        ScrambleMt19937LegacyReverse(rawPayload, chosen.Key);
+        byte[] rawGyu = BuildGyu(0, 0x0100, 0u, 24, w, h, rawPayload);
+
+        // 1. ExHIBIT.ini ancestor discovery (4 levels up: <tmp>/<dir>/res/g/ev/01/ -> <tmp>/<dir>/ExHIBIT.ini).
+        string tmpRoot = Path.Combine(Path.GetTempPath(), $"galforge-gyu-{Guid.NewGuid():N}");
+        string subDir = Path.Combine(tmpRoot, "res", "g", "ev", "01");
+        Directory.CreateDirectory(subDir);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(tmpRoot, "ExHIBIT.ini"), $"[setting]\r\nTITLE={chosen.Title}\r\n");
+            var resolver = new GalForge.Infrastructure.Vfs.HostCompanionResolver(tmpRoot, "res/g/ev/01");
+            using var s = new MemoryBinarySource(rawGyu);
+            var res = await decoder.DecodeAsync(fileName, s, Default.WithCompanionResolver(resolver));
+            Assert.True(res.IsSuccess, res.Error?.Message);
+            using var set = res.Value;
+            Assert.Equal(expectedRgba, set.Images[0].Pixels);
+            Assert.Equal(chosen.Title, set.Metadata["gyu.scheme"]);
+        }
+        finally
+        {
+            if (Directory.Exists(tmpRoot))
+            {
+                Directory.Delete(tmpRoot, recursive: true);
+            }
+        }
+
+        // 2. Explicit gyu_scheme selects the requested title's key; unknown gyu_scheme fails with ProtectedResource.
+        using (var s = new MemoryBinarySource(rawGyu))
+        {
+            var keys = new DictionaryKeyMaterialProvider();
+            keys.Set("gyu_scheme", chosen.Title);
+            var ok = await decoder.DecodeAsync(fileName, s, new OperationContext { Keys = keys });
+            Assert.True(ok.IsSuccess, ok.Error?.Message);
+            using var set = ok.Value;
+            Assert.Equal(expectedRgba, set.Images[0].Pixels);
+            Assert.Equal(chosen.Title, set.Metadata["gyu.scheme"]);
+
+            var wrongKeys = new DictionaryKeyMaterialProvider();
+            wrongKeys.Set("gyu_scheme", "No Such Title");
+            var badScheme = await decoder.DecodeAsync(fileName, s, new OperationContext { Keys = wrongKeys });
+            Assert.False(badScheme.IsSuccess);
+            Assert.Equal(DiagnosticCode.ProtectedResource, badScheme.Error!.Code);
+
+            // 3. Malformed gyu_key fails with ProtectedResource.
+            var badKeyProvider = new DictionaryKeyMaterialProvider();
+            badKeyProvider.Set("gyu_key", "not-a-number");
+            var badKey = await decoder.DecodeAsync(fileName, s, new OperationContext { Keys = badKeyProvider });
+            Assert.False(badKey.IsSuccess);
+            Assert.Equal(DiagnosticCode.ProtectedResource, badKey.Error!.Code);
+
+            // Verify second distinct key is indeed different (guard against test drift).
+            Assert.NotEqual(chosen.Key, other.Key);
+        }
+
+        // 4. Colliding numeric ID scrambled with an unlisted key fails with KeyRequired (no silent corruption).
+        byte[] unlistedBgr = new byte[64 * 3 * 4];
+        for (int y = 0; y < 4; y++)
+        {
+            for (int x = 0; x < 64; x++)
+            {
+                int off = (3 - y) * 64 * 3 + x * 3;
+                unlistedBgr[off] = (byte)((x % 8) * 31);
+                unlistedBgr[off + 1] = (byte)((y * 55 + x % 5) & 0xFF);
+                unlistedBgr[off + 2] = (byte)(((x / 8) % 2) * 199);
+            }
+        }
+
+        uint unlistedKey = 0xDECA_FBADu;
+        while (colliding.Any(e => e.Key == unlistedKey))
+        {
+            unlistedKey++;
+        }
+
+        byte[] unlistedPayload = EncodeLzssWithRepeats(unlistedBgr);
+        ScrambleMt19937LegacyReverse(unlistedPayload, unlistedKey);
+        using (var s = new MemoryBinarySource(BuildGyu(0, 0x0400, 0u, 24, 64, 4, unlistedPayload)))
+        {
+            var res = await decoder.DecodeAsync(fileName, s, Default);
+            Assert.False(res.IsSuccess);
+            Assert.Equal(DiagnosticCode.KeyRequired, res.Error!.Code);
+        }
+    }
+
     #endregion
 
     #region EVB Container

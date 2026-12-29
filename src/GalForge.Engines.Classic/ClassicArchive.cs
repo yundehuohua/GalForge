@@ -6,10 +6,10 @@ namespace GalForge.Engines.Classic;
 public abstract class ClassicArchive(string id, string display, string family, params string[] extensions)
     : ClassicFormat(id, display, family, extensions), IArchiveFormat
 {
-    protected sealed record Item(string Path, long Offset, long Size, long? Unpacked = null,
+    protected internal sealed record Item(string Path, long Offset, long Size, long? Unpacked = null,
         Func<OperationContext, byte[]>? Decode = null, IReadOnlyDictionary<string,string>? Metadata = null,
         string? UnavailableReason = null, Func<OperationContext, IBinarySource>? OpenSource = null,
-        bool SkipOpenIntegrityCheck = false);
+        bool SkipOpenIntegrityCheck = false, Func<OperationContext, IBinarySource>? OpenProbeSource = null);
 
     protected virtual bool AllowEmptyArchive => false;
 
@@ -112,7 +112,7 @@ public abstract class ClassicArchive(string id, string display, string family, p
         }
     }
 
-    private sealed class Session(ClassicArchive format, string name, IBinarySource source, List<Item> entries) : IArchiveSession
+    private sealed class Session(ClassicArchive format, string name, IBinarySource source, List<Item> entries) : IArchiveSession, IArchiveEntryProbeSession
     {
         private int _disposed;
         public string FormatId => format.FormatId;
@@ -152,6 +152,26 @@ public abstract class ClassicArchive(string id, string display, string family, p
                     ? source.Slice(item.Offset, item.Size)
                     : new MemoryBinarySource(item.Decode(context)));
                 return ValueTask.FromResult(Result<IBinarySource>.Ok(result));
+            }
+            catch (UnauthorizedAccessException e)
+            { return ValueTask.FromResult(Result<IBinarySource>.Fail(DiagnosticCode.IoError, e.Message, name)); }
+            catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)
+            { return ValueTask.FromResult(Failure<IBinarySource>(e, name)); }
+        }
+
+        public ValueTask<Result<IBinarySource>> OpenEntryProbeSourceAsync(ArchiveEntryId entryId, OperationContext context)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            context.CancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                Require(entryId.Value >= 0 && entryId.Value < entries.Count);
+                var item = entries[(int)entryId.Value];
+                if (item.UnavailableReason is not null)
+                    throw new FormatFailure(DiagnosticCode.UnsupportedVariant, item.UnavailableReason);
+                if (item.OpenProbeSource is null)
+                    return OpenEntrySourceAsync(entryId, context);
+                return ValueTask.FromResult(Result<IBinarySource>.Ok(item.OpenProbeSource(context)));
             }
             catch (UnauthorizedAccessException e)
             { return ValueTask.FromResult(Result<IBinarySource>.Fail(DiagnosticCode.IoError, e.Message, name)); }

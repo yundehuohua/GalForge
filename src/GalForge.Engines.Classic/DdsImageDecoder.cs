@@ -67,6 +67,9 @@ public sealed class DdsImageDecoder()
         return ValueTask.FromResult(new DecodedImageSet([new DecodedImage(width, height, rgba)]));
     }
 
+    internal static void DecodeDxtBlocksInternal(byte[] src, long pos, int width, int height, uint fourCc, byte[] rgba,
+        CancellationToken ct) => DecodeBlocks(src, pos, width, height, fourCc, rgba, ct);
+
     private static void DecodeBlocks(byte[] src, long pos, int width, int height, uint fourCc, byte[] rgba,
         CancellationToken ct)
     {

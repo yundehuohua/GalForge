@@ -145,6 +145,157 @@ internal static class Wave2
         return output;
     }
 
+    internal static byte[] UnpackBmr(byte[] input, long maxOutputBytes, CancellationToken ct)
+    {
+        Require(input.Length >= 0x14 && input[0] == (byte)'B' && input[1] == (byte)'M' && input[2] == (byte)'R',
+            "Invalid BMR header.");
+        int step = input[3];
+        int finalSize = Size(I32(input, 4), maxOutputBytes);
+        int bwtKey = I32(input, 8);
+        int unpackedSize = Size(I32(input, 12), maxOutputBytes);
+        Require(unpackedSize > 0 && bwtKey >= 0 && bwtKey < unpackedSize && (step == 0 || finalSize > 0),
+            "Invalid BMR dimensions.");
+
+        Require(step != 0 || finalSize == unpackedSize, "Inconsistent BMR output size.");
+        // Account for source, Huffman/MTF bytes, 32-bit BWT permutation and both output buffers.
+        Size(input.LongLength + 6L * unpackedSize + (step == 0 ? 0 : finalSize), maxOutputBytes);
+        int posByte = 0x14, bitBuf = 0, bitCount = 0;
+        int ReadBit()
+        {
+            if (bitCount == 0)
+            {
+                Require(posByte < input.Length, "Truncated BMR bitstream.");
+                bitBuf = input[posByte++];
+                bitCount = 8;
+            }
+            bitCount--;
+            return (bitBuf >> bitCount) & 1;
+        }
+
+        int ReadByteBits()
+        {
+            int v = 0;
+            for (int i = 0; i < 8; i++)
+                v = (v << 1) | ReadBit();
+            return v;
+        }
+
+        ushort[] tree0 = new ushort[256];
+        ushort[] tree1 = new ushort[256];
+        int token = 256;
+        ushort CreateNode(int depth)
+        {
+            Require(depth <= 256, "BMR Huffman tree depth exceeded.");
+            if (ReadBit() != 0)
+            {
+                int v = token++;
+                Require(v < 512, "BMR Huffman tree overflow.");
+                tree0[v - 256] = CreateNode(depth + 1);
+                tree1[v - 256] = CreateNode(depth + 1);
+                return (ushort)v;
+            }
+            return (ushort)ReadByteBits();
+        }
+
+        ushort root = CreateNode(0);
+        byte[] data = new byte[unpackedSize];
+        for (int i = 0; i < unpackedSize; i++)
+        {
+            if ((i & 0x3FFF) == 0 && i > 0) ct.ThrowIfCancellationRequested();
+            ushort sym = root;
+            while (sym >= 256)
+            {
+                int idx = sym - 256;
+                sym = ReadBit() == 0 ? tree0[idx] : tree1[idx];
+            }
+            data[i] = (byte)sym;
+        }
+
+        // Inverse Move-To-Front.
+        Span<byte> dict = stackalloc byte[256];
+        for (int i = 0; i < 256; i++) dict[i] = (byte)i;
+        for (int i = 0; i < unpackedSize; i++)
+        {
+            if ((i & 0xFFFF) == 0 && i > 0) ct.ThrowIfCancellationRequested();
+            byte v = data[i];
+            byte sym = dict[v];
+            data[i] = sym;
+            for (int j = v; j > 0; j--) dict[j] = dict[j - 1];
+            dict[0] = sym;
+        }
+
+        // Inverse Burrows-Wheeler Transform.
+        int[] freq = new int[256];
+        for (int i = 0; i < unpackedSize; i++) freq[data[i]]++;
+        for (int i = 1; i < 256; i++) freq[i] += freq[i - 1];
+        int[] distrib = new int[unpackedSize];
+        for (int i = unpackedSize - 1; i >= 0; i--)
+        {
+            if ((i & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+            distrib[--freq[data[i]]] = i;
+        }
+        byte[] bwt = new byte[unpackedSize];
+        int p = bwtKey;
+        for (int i = 0; i < unpackedSize; i++)
+        {
+            if ((i & 0xFFFF) == 0 && i > 0) ct.ThrowIfCancellationRequested();
+            p = distrib[p];
+            bwt[i] = data[p];
+        }
+
+        if (step == 0) return bwt;
+
+        return ExpandKaguyaRuns(bwt, finalSize, step, ct);
+    }
+
+    // BMR and AN21 use the same interleaved run-length encoding.
+    internal static byte[] ExpandKaguyaRuns(ReadOnlySpan<byte> input, int finalSize, int step, CancellationToken ct)
+    {
+        Require(step > 0 && step <= finalSize, "Invalid KaGuYa run stride.");
+        byte[] result = new byte[finalSize];
+        int src = 0;
+        for (int i = 0; i < step; i++)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(src < input.Length, "Truncated KaGuYa RLE stream.");
+            byte v1 = input[src++];
+            result[i] = v1;
+            int dst = i + step;
+            while (dst < result.Length)
+            {
+                if ((dst & 0xFFFF) == 0) ct.ThrowIfCancellationRequested();
+                Require(src < input.Length, "Truncated KaGuYa RLE stream.");
+                byte v2 = input[src++];
+                result[dst] = v2;
+                dst += step;
+                if (v2 == v1)
+                {
+                    Require(src < input.Length, "Truncated KaGuYa RLE count.");
+                    int count = input[src++];
+                    if ((count & 0x80) != 0)
+                    {
+                        Require(src < input.Length, "Truncated KaGuYa RLE long count.");
+                        count = input[src++] + ((count & 0x7F) << 8) + 128;
+                    }
+                    while (count-- > 0 && dst < result.Length)
+                    {
+                        result[dst] = v2;
+                        dst += step;
+                    }
+                    if (dst < result.Length)
+                    {
+                        Require(src < input.Length, "Truncated KaGuYa RLE tail literal.");
+                        v2 = input[src++];
+                        result[dst] = v2;
+                        dst += step;
+                    }
+                }
+                v1 = v2;
+            }
+        }
+        return result;
+    }
+
     internal static JsonDocument? TryLoadEmbeddedJson(string logicalName)
     {
         using var stream = typeof(Wave2).Assembly.GetManifestResourceStream(logicalName);
@@ -322,10 +473,20 @@ public sealed class KaguyaLinkArchiveFormat()
                     return Wave2.KaguyaLz(Bytes(s, payOff, payLen, budget), (int)unpacked, ctx.CancellationToken);
                 });
             }
+            else if (packType == 2 && dataLen >= 0x14 && Magic(s, "BMR"u8, dataOff))
+            {
+                long unpackedBmr = s.ReadUInt32LE(dataOff + 4);
+                yield return new(entryName, dataOff, dataLen, unpackedBmr, ctx =>
+                {
+                    long budget = ctx.Limits.MaxMemoryCacheBytes;
+                    Size(checked(dataLen + unpackedBmr), budget);
+                    return Wave2.UnpackBmr(Bytes(s, dataOff, dataLen, budget, ctx.CancellationToken), budget, ctx.CancellationToken);
+                });
+            }
             else if (packType == 2 && dataLen >= 8 && Magic(s, "BMR"u8, dataOff))
             {
                 yield return new(entryName, dataOff, dataLen, s.ReadUInt32LE(dataOff + 4),
-                    UnavailableReason: "Compressed LINK BMR entries are unsupported.");
+                    UnavailableReason: "Truncated LINK BMR header.");
             }
             else
             {
@@ -340,23 +501,29 @@ public sealed class KaguyaLinkArchiveFormat()
 public sealed class Sas5IarArchiveFormat()
     : ClassicArchive("archive.sas5.iar", "SAS5 IAR", "SAS5", ".iar")
 {
-    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    // A v4 writer counts one extra slot, but the first payload starts immediately
+    // after the real table. Only accept that exact layout. Validate all offsets in Index.
+    private static int EntryCount(IBinarySource s, ResourceLimits limits)
     {
-        if (s.Length < 0x24 || !Magic(s, "iar "u8)) return false;
+        if (s.Length < 36 || limits.MaxProbeBytes < 36 || !Magic(s, "iar "u8)) return 0;
         int ver = s.ReadUInt16LE(4);
-        if (ver is < 1 or > 4) return false;
-        long fileCount = s.ReadUInt32LE(0x18), count = s.ReadUInt32LE(0x1C);
-        if (count < fileCount || count <= 0 || count > limits.MaxEntryCount) return false;
         int stride = ver < 3 ? 4 : 8;
-        if (0x20 + count * stride > s.Length) return false;
-        long first = stride == 4 ? s.ReadUInt32LE(0x20) : Wave2.I64At(s, 0x20);
-        return first >= 0x20 + count * stride && first <= s.Length;
+        if (ver is < 1 or > 4 || s.Length < 32 + stride || limits.MaxProbeBytes < 32 + stride) return 0;
+        long count = s.ReadUInt32LE(0x1C);
+        if (count == 0 || count < s.ReadUInt32LE(0x18) || count > limits.MaxEntryCount) return 0;
+        long first = stride == 4 ? s.ReadUInt32LE(32) : Wave2.I64At(s, 32);
+        if (first >= s.Length) return 0;
+        if (ver == 4 && count > 1 && first == 32 + (count - 1) * stride) count--;
+        return first >= 32 + count * stride ? checked((int)count) : 0;
     }
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) => EntryCount(s, limits) > 0;
 
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
     {
         int ver = s.ReadUInt16LE(4);
-        int count = Size(s.ReadUInt32LE(0x1C), c.Limits.MaxEntryCount);
+        int count = EntryCount(s, c.Limits);
+        Require(count > 0, "Invalid SAS5 IAR offset table.");
         int stride = ver < 3 ? 4 : 8;
         byte[] table = Bytes(s, 0x20, (long)count * stride, c.Limits.MaxIndexBytes);
         string baseName = Path.GetFileNameWithoutExtension(name);
@@ -368,7 +535,8 @@ public sealed class Sas5IarArchiveFormat()
         {
             long next = i + 1 == count ? s.Length : readOff(i + 1);
             Require(next >= cur && next <= s.Length);
-            yield return new($"{baseName}#{i:D5}.iarbin", cur, next - cur);
+            // Empty slots share the following offset. Keep the original IDs for delta references.
+            if (next > cur) yield return new($"{baseName}#{i:D5}.iarbin", cur, next - cur);
             cur = next;
         }
     }

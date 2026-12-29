@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-25",
+  "updatedAt": "2026-12-29",
   "schemes": [
     {
       "schemeId": "kirikiri.xp3",
@@ -8,7 +8,9 @@
       "formatId": "archive.xp3",
       "displayName": "Kirikiri 2/Z XP3 Archive",
       "defaultStatus": "supported",
-      "extensions": [ ".xp3" ],
+      "extensions": [
+        ".xp3"
+      ],
       "parameters": [
         {
           "keyName": "xp3_xor_key",
@@ -35,7 +37,9 @@
       "formatId": "image.tlg",
       "displayName": "Kirikiri TLG0/TLG5/TLG6 Image",
       "defaultStatus": "supported",
-      "extensions": [ ".tlg" ],
+      "extensions": [
+        ".tlg"
+      ],
       "parameters": [],
       "notes": "Extracts TLG0 embedded metadata tags and decodes TLG5/TLG6 to straight-alpha RGBA8888.",
       "provenance": "GalForge clean-room MIT specification"
@@ -46,7 +50,9 @@
       "formatId": "image.g00",
       "displayName": "SiglusEngine / RealLive G00 Image",
       "defaultStatus": "supported",
-      "extensions": [ ".g00" ],
+      "extensions": [
+        ".g00"
+      ],
       "parameters": [],
       "notes": "Supports Type 0 (24-bit), Type 1 (8-bit paletted), and Type 2 (multi-cut layers with signed offsets).",
       "provenance": "GalForge clean-room MIT specification"
@@ -57,7 +63,10 @@
       "formatId": "archive.siglus.pck",
       "displayName": "SiglusEngine PCK / OVK Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".pck", ".ovk" ],
+      "extensions": [
+        ".pck",
+        ".ovk"
+      ],
       "parameters": [
         {
           "keyName": "siglus_key",
@@ -77,7 +86,9 @@
       "formatId": "archive.artemis.pfs",
       "displayName": "Artemis PFS Archive (v2/v6/v8)",
       "defaultStatus": "supported",
-      "extensions": [ ".pfs" ],
+      "extensions": [
+        ".pfs"
+      ],
       "parameters": [],
       "notes": "Supports standard PFS v2, v6, and v8 (SHA-1 rolling XOR from index block).",
       "provenance": "GalForge clean-room MIT specification"
@@ -88,7 +99,9 @@
       "formatId": "archive.bgi.arc",
       "displayName": "BGI / Ethornell ARC Archive",
       "defaultStatus": "supported",
-      "extensions": [ ".arc" ],
+      "extensions": [
+        ".arc"
+      ],
       "parameters": [],
       "notes": "Supports PackFile (v1) and BURIKO ARC20 (v2) archives.",
       "provenance": "GalForge clean-room MIT specification"
@@ -99,7 +112,9 @@
       "formatId": "archive.advhd.arc",
       "displayName": "AdvHD / WillPlus ARC Archive",
       "defaultStatus": "supported",
-      "extensions": [ ".arc" ],
+      "extensions": [
+        ".arc"
+      ],
       "parameters": [],
       "notes": "Supports ARC v1/v2, WIP+MSK companion alpha merging, and PNA multi-layer images.",
       "provenance": "GalForge clean-room MIT specification"
@@ -110,7 +125,9 @@
       "formatId": "archive.catsystem2.int",
       "displayName": "CatSystem2 INT Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".int" ],
+      "extensions": [
+        ".int"
+      ],
       "parameters": [
         {
           "keyName": "v_code2",
@@ -130,7 +147,11 @@
       "formatId": "metadata.psb.pimg",
       "displayName": "PSB / MDF / PIMG Layered Image Metadata",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".pimg", ".psb", ".mdf" ],
+      "extensions": [
+        ".pimg",
+        ".psb",
+        ".mdf"
+      ],
       "parameters": [],
       "notes": "Clean-room MIT parser for standard unencrypted PSB v2-v4 and MDF zlib wrappers. Does not include FreeMote.",
       "provenance": "GalForge clean-room MIT specification"
@@ -141,7 +162,11 @@
       "formatId": "archive.unity.assets",
       "displayName": "Unity Serialized Assets & AssetBundle",
       "defaultStatus": "supported",
-      "extensions": [ ".assets", ".bundle", ".unity3d" ],
+      "extensions": [
+        ".assets",
+        ".bundle",
+        ".unity3d"
+      ],
       "parameters": [],
       "notes": "Powered by AssetsTools.NET (MIT). Supports standard unprotected LZ4/LZMA UnityFS bundles and Texture2D/Sprite/TextAsset/AudioClip extraction.",
       "keyGuide": "标准未加密的 UnityFS AssetBundle 与 .assets / CAB-* 可直接浏览；若遇到偏移或加密头变体，GalForge 会标注为 ProtectedResource，暂不内置绕过逻辑。",
@@ -153,7 +178,9 @@
       "formatId": "archive.asar",
       "displayName": "Chromium ASAR Archive",
       "defaultStatus": "supported",
-      "extensions": [ ".asar" ],
+      "extensions": [
+        ".asar"
+      ],
       "parameters": [],
       "notes": "Standard pickle-framed JSON header ASAR archives.",
       "provenance": "GalForge clean-room MIT specification"
@@ -164,7 +191,14 @@
       "formatId": "media.rpgmaker",
       "displayName": "RPG Maker MV/MZ Protected Media",
       "defaultStatus": "supported",
-      "extensions": [ ".rpgmvp", ".rpgmvo", ".rpgmvm", ".png_", ".ogg_", ".m4a_" ],
+      "extensions": [
+        ".rpgmvp",
+        ".rpgmvo",
+        ".rpgmvm",
+        ".png_",
+        ".ogg_",
+        ".m4a_"
+      ],
       "parameters": [
         {
           "keyName": "encryptionKey",
@@ -184,7 +218,9 @@
       "formatId": "archive.renpy.rpa",
       "displayName": "Ren'Py RPA Archive (v2.0 / v3.0)",
       "defaultStatus": "supported",
-      "extensions": [ ".rpa" ],
+      "extensions": [
+        ".rpa"
+      ],
       "parameters": [],
       "notes": "Uses a restricted non-executing C# pickle primitive reader; rejects all callable/global opcodes.",
       "provenance": "GalForge clean-room MIT specification"
@@ -195,11 +231,35 @@
       "formatId": "archive.godot.pck",
       "displayName": "Godot PCK Archive (v1 / v2 / v3)",
       "defaultStatus": "supported",
-      "extensions": [ ".pck" ],
+      "extensions": [
+        ".pck"
+      ],
       "parameters": [],
       "notes": "Supports standard GDPC v1/v2/v3 containers. Encrypted directories and entries are reported as ProtectedResource.",
       "keyGuide": "标准未加密 Godot PCK（v1/v2/v3）可直接浏览解包；若目录或文件启用了 Godot 加密，当前版本会将其标注为 ProtectedResource，需使用该游戏对应的合法构建密钥外部解包。",
       "provenance": "GalForge clean-room MIT specification"
+    },
+    {
+      "schemeId": "cri.hca",
+      "engineFamily": "CRIWARE",
+      "formatId": "audio.cri.hca",
+      "displayName": "CRIWARE HCA Audio",
+      "defaultStatus": "supported",
+      "extensions": [
+        ".hca"
+      ],
+      "parameters": [
+        {
+          "keyName": "hca_key",
+          "displayName": "HCA key code (type 56)",
+          "description": "Authorized unsigned 64-bit HCA key code, decimal or prefixed with 0x.",
+          "isSecret": true,
+          "formatHint": "uint64 / 0x…"
+        }
+      ],
+      "notes": "HCA with fixed-size frames, comp or dec headers. Types 0 and 1 decode directly; type 56 can be decoded with an explicit hca_key or automatically recovered from the public known-key table, game folder executables/config files, or runtime-key memory scanning.",
+      "keyGuide": "类型 0 和 1 无需填写。类型 56 可先直接预览或解包：程序会尝试内置公开已知密钥表并从当前游戏目录的可执行文件/配置中离线恢复；仍失败时可用「运行时密钥提取」扫描游戏进程内存，或在此填写 hca_key（无符号十进制或带 0x 前缀的十六进制）。自动恢复的密钥仅当前会话有效，不会写入内置方案。",
+      "provenance": "GalForge HCA decoder and VGAudio 2.2.1 (MIT)"
     },
     {
       "schemeId": "siglus.owp",
@@ -207,7 +267,9 @@
       "formatId": "audio.siglus.owp",
       "displayName": "SiglusEngine OWP Audio (XOR Ogg)",
       "defaultStatus": "supported",
-      "extensions": [ ".owp" ],
+      "extensions": [
+        ".owp"
+      ],
       "parameters": [],
       "notes": "Automatically derives the single-byte XOR key from the OggS page header and decodes directly to playable Ogg Vorbis.",
       "provenance": "GalForge clean-room MIT specification"
@@ -218,7 +280,9 @@
       "formatId": "archive.lucifen.lpk",
       "displayName": "Lucifen LPK Archive (LPK1)",
       "defaultStatus": "supported",
-      "extensions": [ ".lpk" ],
+      "extensions": [
+        ".lpk"
+      ],
       "parameters": [
         {
           "keyName": "lpk_scheme",
@@ -238,7 +302,9 @@
       "formatId": "image.lucifen.elg",
       "displayName": "Lucifen ELG Image",
       "defaultStatus": "supported",
-      "extensions": [ ".elg" ],
+      "extensions": [
+        ".elg"
+      ],
       "parameters": [],
       "notes": "Supports ELG type 0/1/2 images (8/24/32 bpp) decoded to straight-alpha RGBA8888 with signed offsets.",
       "provenance": "GalForge clean-room MIT specification"
@@ -249,7 +315,9 @@
       "formatId": "archive.minori.paz",
       "displayName": "Minori Musica PAZ Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".paz" ],
+      "extensions": [
+        ".paz"
+      ],
       "parameters": [
         {
           "keyName": "paz_scheme",
@@ -269,7 +337,9 @@
       "formatId": "archive.qlie.pack",
       "displayName": "QLIE FilePack Archive (v1.0-v3.1)",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".pack" ],
+      "extensions": [
+        ".pack"
+      ],
       "parameters": [
         {
           "keyName": "qlie_key",
@@ -303,7 +373,10 @@
       "formatId": "archive.malie.libp",
       "displayName": "Malie LIBP Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".dat", ".lib" ],
+      "extensions": [
+        ".dat",
+        ".lib"
+      ],
       "parameters": [
         {
           "keyName": "malie_key",
@@ -330,7 +403,10 @@
       "formatId": "archive.mirai.acv",
       "displayName": "Mirai ACV1 Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".dat", ".acv" ],
+      "extensions": [
+        ".dat",
+        ".acv"
+      ],
       "parameters": [
         {
           "keyName": "acv_key",
@@ -357,7 +433,10 @@
       "formatId": "archive.shiinario.warc",
       "displayName": "ShiinaRio WARC Archive (1.4-1.7)",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".war", ".warc" ],
+      "extensions": [
+        ".war",
+        ".warc"
+      ],
       "parameters": [
         {
           "keyName": "warc_scheme",
@@ -384,7 +463,9 @@
       "formatId": "archive.cmvs.cpz",
       "displayName": "CMVS CPZ Archive (CPZ6 / CPZ7)",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".cpz" ],
+      "extensions": [
+        ".cpz"
+      ],
       "parameters": [
         {
           "keyName": "cpz_scheme",
@@ -411,7 +492,16 @@
       "formatId": "archive.dxlib.dxa8",
       "displayName": "DxLib DXA8 Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".dxa", ".hud", ".usi", ".med", ".dat", ".bin", ".bcx", ".wolf" ],
+      "extensions": [
+        ".dxa",
+        ".hud",
+        ".usi",
+        ".med",
+        ".dat",
+        ".bin",
+        ".bcx",
+        ".wolf"
+      ],
       "parameters": [
         {
           "keyName": "dx_key",
@@ -431,7 +521,9 @@
       "formatId": "image.retouch.gyu",
       "displayName": "Retouch / ExHIBIT GYU Image",
       "defaultStatus": "supported",
-      "extensions": [ ".gyu" ],
+      "extensions": [
+        ".gyu"
+      ],
       "parameters": [
         {
           "keyName": "gyu_key",
@@ -439,11 +531,18 @@
           "description": "Optional uint32/hex seed key when header key is 0.",
           "isSecret": true,
           "formatHint": "0x12345678"
+        },
+        {
+          "keyName": "gyu_scheme",
+          "displayName": "GYU Scheme Title (Optional)",
+          "description": "Optional built-in GYU scheme title when header key is 0.",
+          "isSecret": false,
+          "formatHint": "Scheme title"
         }
       ],
-      "notes": "Decodes unencrypted and MT19937-1999 scrambled GYU images to straight-alpha RGBA8888.",
-      "keyGuide": "自带种子的 GYU 图像可直接解码为 PNG；仅 header key 为 0 的加密变体需要填入 gyu_key。",
-      "provenance": "GalForge implementation referencing MIT GARbro-Mod Retouch/ExHIBIT format"
+      "notes": "Decodes unencrypted, legacy 0x0200/0x0400 LZSS, 0x0800 bitstream, and MT19937-1999 scrambled GYU images to straight-alpha RGBA8888, with automatic Wave2Schemes.json GYU key lookup (NumericKeys/StringKeys, ExHIBIT.ini title hints, and strict stream validation).",
+      "keyGuide": "自带种子的 GYU 图像可直接解码为 PNG；header key 为 0 的图像会自动尝试内置方案表（结合 ExHIBIT.ini 标题匹配与严格流校验），未收录或冲突变体可手动填入 gyu_scheme 或 gyu_key。",
+      "provenance": "GalForge implementation referencing MIT GARbro-Mod Retouch/ExHIBIT format and offline-exported Wave2Schemes.json"
     },
     {
       "schemeId": "nitroplus.npa",
@@ -451,7 +550,9 @@
       "formatId": "archive.nitroplus.npa",
       "displayName": "Nitroplus NPA Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".npa" ],
+      "extensions": [
+        ".npa"
+      ],
       "parameters": [
         {
           "keyName": "npa_scheme",
@@ -478,7 +579,9 @@
       "formatId": "archive.nitroplus.npk",
       "displayName": "Nitroplus NPK2/NPK3 Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".npk" ],
+      "extensions": [
+        ".npk"
+      ],
       "parameters": [
         {
           "keyName": "npk_key",
@@ -498,7 +601,9 @@
       "formatId": "archive.noncolor.dat",
       "displayName": "NonColor DAT Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".dat" ],
+      "extensions": [
+        ".dat"
+      ],
       "parameters": [
         {
           "keyName": "noncolor_key",
@@ -525,7 +630,10 @@
       "formatId": "image.majiro.rct",
       "displayName": "Majiro RCT/RC8 Image (TC00/TC01/TS00/TS01)",
       "defaultStatus": "supported",
-      "extensions": [ ".rct", ".rc8" ],
+      "extensions": [
+        ".rct",
+        ".rc8"
+      ],
       "parameters": [
         {
           "keyName": "rct_key",
@@ -545,7 +653,10 @@
       "formatId": "archive.eagls.pak",
       "displayName": "EAGLS IDX/PAK Archive",
       "defaultStatus": "partiallySupported",
-      "extensions": [ ".pak", ".idx" ],
+      "extensions": [
+        ".pak",
+        ".idx"
+      ],
       "parameters": [
         {
           "keyName": "eagls_key",
@@ -572,7 +683,9 @@
       "formatId": "archive.glib2.g2",
       "displayName": "GLib2 G2 Archive",
       "defaultStatus": "protectedResource",
-      "extensions": [ ".g2" ],
+      "extensions": [
+        ".g2"
+      ],
       "parameters": [],
       "notes": "Recognizes GLib2 G2 containers strictly; extraction is not yet implemented due to per-entry randomized transform descriptors.",
       "keyGuide": "当前仅提供识别与受保护状态提示，暂不支持解包（.pgx 散装图像已支持解码）。",

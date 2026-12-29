@@ -214,6 +214,35 @@ public class ClassicWave2ArchiveTests
     }
 
     [Fact]
+    public async Task Sas5Iar_Ver4_OffByOneCount_OpensCleanly()
+    {
+        // Header claims 2 entries, while offset table holds 1 valid offset pointing at 0x20 + 8.
+        byte[] file = [.. "iar "u8, .. U16(4), .. U16(0), .. new byte[16], .. I(2), .. I(2), .. L(0x28), 11, 22, 33, 44];
+        await Check(new Sas5IarArchiveFormat(), "cg.iar", file, "cg#00000.iarbin", [11, 22, 33, 44], checkTruncated: false);
+    }
+
+    [Fact]
+    public async Task KaguyaLink_BmrCompressedEntry_DecompressesRoundTrip()
+    {
+        // Build a synthetic BMR payload: step=0, raw="abcd", BWT of "abcd" => last column "dabc", key=0,
+        // MTF over identity dict, single-leaf Huffman tree? Use 2-symbol trivial BMR "aaaa" (BWT="aaaa", key=0, MTF=[97,0,0,0]).
+        // Tree: internal(leaf 97, leaf 0) => bits: 1, 0,01100001(97), 0,00000000(0)
+        // Symbols: 97(bit 0), 0(bit 1), 0(bit 1), 0(bit 1)
+        var bits = new List<int> { 1, 0 };
+        for (int i = 7; i >= 0; i--) bits.Add((97 >> i) & 1);
+        bits.Add(0);
+        for (int i = 0; i < 8; i++) bits.Add(0);
+        bits.AddRange([0, 1, 1, 1]);
+        byte[] stream = new byte[(bits.Count + 7) / 8];
+        for (int i = 0; i < bits.Count; i++)
+            if (bits[i] != 0) stream[i >> 3] |= (byte)(1 << (7 - (i & 7)));
+        byte[] bmr = [.. "BMR\0"u8, .. I(4), .. I(0), .. I(4), .. I(0), .. stream];
+        byte[] rec = [.. I(16 + 5 + bmr.Length), .. U16(2), .. new byte[7], 5, 0, 0, .. "a.bin"u8, .. bmr];
+        byte[] file = [.. "LINK4cgd\0\0"u8, .. rec];
+        await Check(new KaguyaLinkArchiveFormat(), "test.arc", file, "a.bin", "aaaa"u8.ToArray(), checkTruncated: false);
+    }
+
+    [Fact]
     public async Task Sas5WarAndGar()
     {
         byte[] fmt = new byte[16];

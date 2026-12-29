@@ -110,6 +110,25 @@ public sealed class ExtractionOrchestrator(
         if (options.DecodeAudioToStandard && registry.MatchAudio(node.Name, probe, context.Limits) is { } audio)
         {
             var decoded = await audio.Decoder.DecodeAsync(node.Name, source, nodeContext).ConfigureAwait(false);
+            if (!decoded.IsSuccess &&
+                audio.Decoder.FormatId == "audio.cri.hca" &&
+                decoded.Error is { Code: DiagnosticCode.KeyRequired } &&
+                vfs is VirtualFileSystem hostVfs)
+            {
+                var recovered = await AutomaticOfflineArchiveKeyRecovery.TryRecoverHcaKeyAsync(
+                    hostVfs.TryGetHostAnchorPath(node.Id), hostVfs.HostRootPath, source, nodeContext).ConfigureAwait(false);
+                if (recovered is { } key)
+                {
+                    OperationContext retryContext = AutomaticOfflineArchiveKeyRecovery.WithRecoveredKey(nodeContext, key);
+                    var retried = await audio.Decoder.DecodeAsync(node.Name, source, retryContext).ConfigureAwait(false);
+                    if (retried.IsSuccess)
+                    {
+                        decoded = retried;
+                        output.Diagnostics.Add(DiagnosticMessage.Info(
+                            "已自动离线恢复 CRIWARE HCA 密钥（仅当前会话有效）。", node.DisplayPath));
+                    }
+                }
+            }
             if (decoded.IsSuccess)
             {
                 string extension = decoded.Value.SuggestedExtension ?? "." + decoded.Value.ContainerFormat;

@@ -37,14 +37,65 @@ public sealed class HunexHfaArchiveFormat() : FixedRecordArchive(
 public sealed class SoftPalPacArchiveFormat() : FixedRecordArchive(
     "archive.softpal.pac", "SoftPal PAC", "SoftPal", "PAC \0\0\0\0", 8, 0x804, 40, ".pac")
 {
-    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
-        base.Matches(name, s, limits) && Magic(s, "EOF "u8, s.Length - 4);
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    {
+        if (!base.Matches(name, s, limits)) return false;
+        if (Magic(s, "EOF "u8, s.Length - 4)) return true;
+        long count = RecordCount(s);
+        long indexEnd = 0x804L + count * 40L;
+        if (s.Length < indexEnd || s.ReadUInt32LE(0x804 + 36) != indexEnd) return false;
+        long tableBytes = count * 40L;
+        if (tableBytes > limits.MaxIndexBytes) return false;
+        byte[] table = Bytes(s, 0x804, tableBytes, limits.MaxIndexBytes);
+        long maxEnd = indexEnd;
+        for (int p = 0; p < table.Length; p += 40)
+        {
+            long end = checked(U32(table, p + 36) + (long)U32(table, p + 32));
+            if (end > s.Length) return false;
+            if (end > maxEnd) maxEnd = end;
+        }
+        return maxEnd == s.Length;
+    }
 
     protected override Item Record(byte[] t, int p, long data, IBinarySource s)
     {
+        string entryName = Name(t.AsSpan(p, 32));
         long pos = U32(t, p + 36), len = U32(t, p + 32);
-        Bounds(pos, len, s.Length - 4);
-        return new(Name(t.AsSpan(p, 32)), pos, len);
+        long end = Magic(s, "EOF "u8, s.Length - 4) ? s.Length - 4 : s.Length;
+        Bounds(pos, len, end);
+        if (ShouldDecryptScript(entryName, len, s, pos))
+        {
+            return new(entryName, pos, len, len, ctx =>
+                DecryptSoftpalScript(Bytes(s, pos, len, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken)));
+        }
+        return new(entryName, pos, len);
+    }
+
+    internal static bool ShouldDecryptScript(string entryName, long len, IBinarySource s, long pos)
+    {
+        if (len <= 16) return false;
+        string ext = Path.GetExtension(entryName).ToLowerInvariant();
+        if (ext is ".pgd" or ".bpic" or ".pic" or ".bmp" or ".png" or ".jpg" or ".jpeg" or ".tga"
+            or ".ogg" or ".wav" or ".mp3" or ".bgm")
+            return false;
+        return s.ReadUInt8(pos) == (byte)'$';
+    }
+
+    internal static byte[] DecryptSoftpalScript(byte[] data)
+    {
+        if (data.Length <= 16 || data[0] != (byte)'$') return data;
+        int count = (data.Length - 16) / 4;
+        int shift = 4;
+        const uint xorKey = 0x084DF873u ^ 0xFF987DEEu;
+        for (int i = 0; i < count; i++)
+        {
+            int off = 16 + i * 4;
+            data[off] = Wave2.RotL8(data[off], shift & 7);
+            shift++;
+            uint v = BinaryPrimitives.ReadUInt32LittleEndian(data.AsSpan(off, 4)) ^ xorKey;
+            BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(off, 4), v);
+        }
+        return data;
     }
 }
 
@@ -123,6 +174,23 @@ public sealed class AosArchiveFormat() : FixedRecordArchive(
 
     protected override long RecordCount(IBinarySource s) => s.ReadUInt32LE(8) / 40;
 
-    protected override Item Record(byte[] t, int p, long data, IBinarySource s) =>
-        new(Name(t.AsSpan(p, 32)), data + U32(t, p + 32), U32(t, p + 36));
+    protected override Item Record(byte[] t, int p, long data, IBinarySource s)
+    {
+        string entryName = Name(t.AsSpan(p, 32));
+        long pos = data + U32(t, p + 32), len = U32(t, p + 36);
+        bool isCmp = entryName.EndsWith(".cmp", StringComparison.OrdinalIgnoreCase);
+        bool isScr = entryName.EndsWith(".scr", StringComparison.OrdinalIgnoreCase);
+        if ((isScr || isCmp) && len >= 4)
+        {
+            Bounds(pos, len, s.Length);
+            string outName = isCmp ? Path.ChangeExtension(entryName, ".abm") : entryName;
+            long unpacked = s.ReadUInt32LE(pos);
+            return new(outName, pos, len, unpacked, ctx =>
+            {
+                byte[] packed = Bytes(s, pos, len, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+                return Wave5Shared.UnpackHuffman(packed, 4, I32(packed, 0), ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+            });
+        }
+        return new(entryName, pos, len);
+    }
 }

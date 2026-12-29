@@ -72,7 +72,7 @@ public sealed class ArtemisPfsArchiveFormat() : ClassicArchive("archive.artemis.
     }
 }
 
-public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc", "WillPlus ARC", "AdvHD / WillPlus", ".arc")
+public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc", "WillPlus ARC", "AdvHD / WillPlus", ".arc", ".ar2")
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
@@ -104,16 +104,81 @@ public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc"
             yield break;
         }
         var index = Bytes(s, 8, s.ReadUInt32LE(4), c.Limits.MaxIndexBytes);
+        bool isModel = Path.GetFileName(name).Contains("Model", StringComparison.Ordinal);
         int at = 0;
         for (int i = 0; i < count; i++)
         {
             long length = U32(index, at), offset = U32(index, at + 4);
             int start = at += 8;
             while (U16(index, at) != 0) at = checked(at + 2);
-            yield return new(Wide.GetString(index, start, at - start), 8L + index.Length + offset, length);
+            string entryName = Wide.GetString(index, start, at - start);
+            long absOffset = 8L + index.Length + offset;
+            if (!isModel && (entryName.EndsWith(".ws2", StringComparison.OrdinalIgnoreCase) ||
+                             entryName.EndsWith(".json", StringComparison.OrdinalIgnoreCase)))
+            {
+                yield return new(entryName, absOffset, length, length, ctx =>
+                {
+                    byte[] data = Bytes(s, absOffset, length, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+                    for (int k = 0; k < data.Length; k++)
+                        data[k] = Wave2.RotR8(data[k], 2);
+                    return data;
+                });
+            }
+            else if (!isModel && entryName.EndsWith(".psp", StringComparison.OrdinalIgnoreCase) && length >= 4)
+            {
+                Bounds(absOffset, length, s.Length);
+                long unpacked = s.ReadUInt32LE(absOffset);
+                yield return new(entryName, absOffset, length, unpacked, ctx =>
+                {
+                    byte[] packed = Bytes(s, absOffset, length, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+                    return UnpackPulltopPsp(packed, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+                });
+            }
+            else
+            {
+                yield return new(entryName, absOffset, length);
+            }
             at += 2;
         }
         Require(at == index.Length);
+    }
+
+    private static byte[] UnpackPulltopPsp(byte[] packed, long maxBytes, CancellationToken ct)
+    {
+        Require(packed.Length >= 4, "Truncated PSP stream.");
+        int unpackedSize = Size(I32(packed, 0), maxBytes);
+        byte[] output = new byte[unpackedSize];
+        byte[] frame = new byte[0x1000];
+        int framePos = 1, src = 4, dst = 0;
+        while (dst < unpackedSize)
+        {
+            ct.ThrowIfCancellationRequested();
+            Require(src < packed.Length, "Truncated PSP control byte.");
+            int ctl = packed[src++];
+            for (int bit = 1; dst < unpackedSize && bit != 0x100; bit <<= 1)
+            {
+                if ((ctl & bit) != 0)
+                {
+                    Require(src < packed.Length, "Truncated PSP literal.");
+                    byte b = packed[src++];
+                    output[dst++] = frame[framePos++ & 0xFFF] = b;
+                }
+                else
+                {
+                    Require(src + 2 <= packed.Length, "Truncated PSP match.");
+                    int hi = packed[src++];
+                    int lo = packed[src++];
+                    int offset = (hi << 4) | (lo >> 4);
+                    int count = 2 + (lo & 0xF);
+                    for (int k = 0; k < count && dst < unpackedSize; k++)
+                    {
+                        byte v = frame[offset++ & 0xFFF];
+                        output[dst++] = frame[framePos++ & 0xFFF] = v;
+                    }
+                }
+            }
+        }
+        return output;
     }
 
     private static (List<Item> Items, int Score)? TryLegacy(

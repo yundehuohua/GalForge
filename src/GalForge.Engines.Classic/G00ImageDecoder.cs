@@ -1,6 +1,6 @@
 namespace GalForge.Engines.Classic;
 
-public sealed class G00ImageDecoder() : ClassicImage("image.g00", "G00", "SiglusEngine", ".g00", ".g01")
+public sealed class G00ImageDecoder() : ClassicImage("image.g00", "G00", "SiglusEngine", ".g00", ".g01", ".chg")
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

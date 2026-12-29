@@ -28,6 +28,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     private int _activeOps;
 
     public string SessionId { get; } = Guid.NewGuid().ToString("N");
+    public string HostRootPath => _rootPath;
     public string RootLabel { get; }
     public VfsNode Root { get; }
 
@@ -159,6 +160,24 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         return _nodes.TryGetValue(nodeId.Value, out var rec)
             ? ValueTask.FromResult(Result<VfsNode>.Ok(rec.Node))
             : ValueTask.FromResult(Result<VfsNode>.Fail(DiagnosticCode.IoError, $"VFS node not found: {nodeId}"));
+    }
+
+    public string? TryGetHostAnchorPath(VfsNodeId nodeId)
+    {
+        string? currentId = nodeId.Value;
+        for (int depth = 0; depth < 32 && currentId is not null; depth++)
+        {
+            if (!_nodes.TryGetValue(currentId, out var rec))
+                return null;
+            if (rec.HostPath is not null)
+                return rec.HostPath;
+
+            if (rec.SessionKey is not null && !string.Equals(rec.SessionKey, currentId, StringComparison.Ordinal))
+                currentId = rec.SessionKey;
+            else
+                currentId = rec.Node.ParentId?.Value;
+        }
+        return null;
     }
 
     public ValueTask<Result<IReadOnlyList<VfsNode>>> ListChildrenAsync(VfsNodeId nodeId, OperationContext context)
@@ -372,6 +391,16 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                             else if (!inspect || (caps & ArchiveEntryCapabilities.Protected) != 0)
                             {
                                 inspection.Skip();
+                            }
+                            else if ((entry.Capabilities & (ArchiveEntryCapabilities.PreviewImage |
+                                                              ArchiveEntryCapabilities.PreviewAudio |
+                                                              ArchiveEntryCapabilities.PreviewVideo |
+                                                              ArchiveEntryCapabilities.PreviewText)) != 0)
+                            {
+                                // The archive session already declares an authoritative media kind.
+                                // Do not open the payload merely to sniff it: some sessions decode the
+                                // entire entry on open (e.g. Unity textures decoded from streaming data).
+                                inspection.Known();
                             }
                             else
                             {
@@ -856,7 +885,9 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     {
         try
         {
-            var opened = await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
+            var opened = session is IArchiveEntryProbeSession probeSession
+                ? await probeSession.OpenEntryProbeSourceAsync(entry.Id, context).ConfigureAwait(false)
+                : await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
             if (!opened.IsSuccess) return ArchiveEntryCapabilities.None;
             await using var source = opened.Value;
             return ClassifyMediaCapabilities(
@@ -884,7 +915,9 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     {
         try
         {
-            var opened = await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
+            var opened = session is IArchiveEntryProbeSession probeSession
+                ? await probeSession.OpenEntryProbeSourceAsync(entry.Id, context).ConfigureAwait(false)
+                : await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
             if (!opened.IsSuccess)
                 return caps;
             await using var source = opened.Value;
@@ -922,12 +955,24 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             ".hfa" or ".mpk" or ".pac" or ".nwk" or ".aos" or ".ykc" or ".crm" or ".nsa" or ".sar"
                 or ".ald" or ".noa" or ".nw" or ".love" or ".zip" or ".apk" or ".jar" or ".004" or ".gaf" when nested
                 => ArchiveEntryCapabilities.NestedArchive,
-            ".png" or ".mng" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif" or ".tif" or ".tiff" or ".tlg" or ".g00" or ".g01" or ".hg3" or ".wip" or ".pna" or ".elg" or ".wcg" or ".psd" or ".tga" or ".dds" or ".mgf" or ".s25"
+            ".png" or ".mng" or ".ykg" or ".kgf" or ".atx" or ".acd" or ".mcg" or ".mca" or ".clm" or ".ico" or ".cur" or ".jpg" or ".jpeg" or ".bmp" or ".webp" or ".gif" or ".tif" or ".tiff" or ".tlg" or ".g00" or ".g01" or ".chg" or ".hg3" or ".hg2" or ".wip" or ".pna" or ".elg" or ".wcg" or ".psd" or ".tga" or ".dds" or ".mgf" or ".s25"
                 or ".ggp" or ".gg" or ".gg0" or ".gg1" or ".gg2" or ".gg3" or ".ggd" or ".drg" or ".dgd"
-                or ".pb3" or ".pgx" or ".qnt" or ".eri" or ".atlas" or ".agf" or ".rpgmvp" or ".png_" or ".ctex"
+                or ".pb3" or ".pb2" or ".pgx" or ".qnt" or ".ajp" or ".eri" or ".atlas" or ".agf" or ".rpgmvp" or ".png_" or ".ctex"
+                or ".dcf" or ".crxd" or ".ydg" or ".qoi" or ".dzi" or ".typ1" or ".igf" or ".zit" or ".mfp" or ".gpcf"
+                or ".wm2" or ".wmk" or ".bgra" or ".cwl" or ".zbm" or ".crz" or ".cwp" or ".gax" or ".bpic"
+                or ".lff" or ".lcf" or ".mfg" or ".mi4" or ".lgf" or ".lfb" or ".lbg" or ".klz" or ".tm2" or ".lim" or ".bjr"
+                or ".epa" or ".mgd" or ".fwgi" or ".fwei" or ".cz" or ".cz0" or ".cz1" or ".cz2" or ".cz3" or ".cz4" or ".bsg" or ".gcp" or ".gfb"
+                or ".akb" or ".iarbin" or ".ycg" or ".pga" or ".fcb" or ".cpb" or ".pdt" or ".lfg" or ".ipg"
+                or ".alp" or ".bg_" or ".cg_" or ".cgw" or ".sp_" or ".aps"
+                or ".syg" or ".ipf" or ".iph" or ".cgd" or ".opf" or ".lag" or ".ant" or ".dbm" or ".pbm"
+                or ".piz" or ".rmt" or ".kbp" or ".jbp" or ".mal" or ".gpd" or ".msk" or ".mwp" or ".texb"
+                or ".pcg" or ".wbm" or ".sur" or ".btn" or ".ngp" or ".lsg" or ".ext" or ".lpg"
+                or ".g16" or ".g24" or ".g32" or ".gp8" or ".zaw" or ".grp" or ".af" or ".tx" or ".tmx"
+                or ".agi" or ".fac" or ".tag" or ".tex" or ".txf" or ".gim" or ".mig" or ".gpc"
                 => ArchiveEntryCapabilities.PreviewImage,
             ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".owp" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
-                or ".xwm" or ".mio" or ".wma" or ".aac" or ".m4b"
+                or ".xwm" or ".mio" or ".wma" or ".aac" or ".m4b" or ".adx" or ".hca" or ".waf" or ".aog" or ".eog" or ".p16" or ".vwf" or ".oggpak"
+                or ".dwv" or ".kog" or ".ikm" or ".pcm" or ".tmr" or ".esd" or ".pw" or ".wst" or ".kaas" or ".wpn"
                 => ArchiveEntryCapabilities.PreviewAudio,
             ".mp4" or ".m4v" or ".mov" or ".mkv" or ".webm" or ".avi" or ".wmv" or ".asf" or ".mpg" or ".mpeg" or ".mpe"
                 or ".m2v" or ".mpv" or ".vob" or ".m2ts" or ".mts" or ".3gp" or ".3g2" or ".flv" or ".amv" or ".divx"
@@ -937,10 +982,20 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 => ArchiveEntryCapabilities.PreviewVideo,
             ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua"
                 => ArchiveEntryCapabilities.PreviewText,
+            ".c24" or ".c25" or ".cp3" or ".raw" => ArchiveEntryCapabilities.PreviewImage | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
             ".pimg" or ".pbd" => ArchiveEntryCapabilities.SpriteMetadata | ArchiveEntryCapabilities.PreviewImage,
             ".xp3" or ".pfs" or ".arc" or ".int" or ".pck" or ".ovk" or ".lpk" or ".asar" or ".rpa" or ".bundle" or ".unity3d" or ".assets"
                 or ".npa" or ".npk" or ".alf" or ".aai" or ".cpk" or ".g2" or ".lib" or ".cpn" or ".rgssad" or ".rgss2a" or ".rgss3a"
-                or ".gan" or ".moc" or ".moc3" or ".utoc" or ".pak" when nested
+                or ".gan" or ".moc" or ".moc3" or ".utoc" or ".pak"
+                or ".afs" or ".alk" or ".aar" or ".red" or ".koe" or ".farc" or ".gpda" or ".zt" or ".lin2" or ".lwg" or ".ifl"
+                or ".awf" or ".npp" or ".fjsys" or ".iga" or ".gxp" or ".mcdat" or ".vndat" or ".nkpack" or ".flt" or ".bsa" or ".bsc"
+                or ".saf" or ".ddp" or ".hxp" or ".gpk2" or ".pkg" or ".ar2"
+                or ".ipq" or ".fa2" or ".cfp" or ".ifp" or ".ifx" or ".fpk" or ".tlz" or ".glk" or ".mlk"
+                or ".slk" or ".ets" or ".etg" or ".etm" or ".vsd" or ".mc" or ".gsd" or ".wrc" or ".wvx"
+                or ".cab" or ".ipac" or ".pb" or ".am2" or ".cdt" or ".vdt" or ".ovd" or ".pcd" or ".dpk"
+                or ".vol" or ".sud" or ".iaf" or ".pack" or ".lzs" or ".qpk" or ".spd" or ".cls" or ".gr2" or ".vic"
+                or ".apg" or ".wax" or ".six" or ".gx" or ".fx" or ".vx" or ".vpk" or ".mbf"
+                or ".vfs" or ".bmx" or ".pcarc" or ".sqz" or ".ani" when nested
                 => ArchiveEntryCapabilities.NestedArchive,
             _ => ArchiveEntryCapabilities.None
         };

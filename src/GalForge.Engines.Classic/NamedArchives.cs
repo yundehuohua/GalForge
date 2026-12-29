@@ -64,19 +64,48 @@ public sealed class YukaYkcArchiveFormat() : ClassicArchive("archive.yuka.ykc", 
     }
 }
 
-public sealed class GameDatArchiveFormat() : ClassicArchive("archive.gamedat.pac2", "GAMEDAT PAC2", "GAMEDAT", ".dat", ".pak")
+public sealed class GameDatArchiveFormat() : ClassicArchive("archive.gamedat.pac2", "GAMEDAT PACK / PAC2", "GAMEDAT", ".dat", ".pak")
 {
+    private static ReadOnlySpan<byte> EncryptedTextSig => [0x95, 0x6B, 0x3C, 0x9D, 0x63];
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
-        s.Length >= 56 && limits.MaxProbeBytes >= 12 && Magic(s, "GAMEDAT PAC2"u8);
+        s.Length >= 40 && limits.MaxProbeBytes >= 12 &&
+        (Magic(s, "GAMEDAT PACK"u8) || Magic(s, "GAMEDAT PAC2"u8));
 
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
     {
+        int nameLen = Magic(s, "GAMEDAT PACK"u8) ? 16 : 32;
         int count = Size(s.ReadUInt32LE(12), c.Limits.MaxEntryCount);
-        var t = Bytes(s, 16, count * 40L, c.Limits.MaxIndexBytes);
+        var t = Bytes(s, 16, (long)count * (nameLen + 8), c.Limits.MaxIndexBytes);
+        long baseOffset = 16L + t.Length;
         for (int i = 0; i < count; i++)
         {
-            int p = 32 * count + 8 * i;
-            yield return new(Name(t.AsSpan(i * 32, 32)), 16L + t.Length + U32(t, p), U32(t, p + 4));
+            string entryName = Name(t.AsSpan(i * nameLen, nameLen));
+            int p = nameLen * count + 8 * i;
+            long pos = baseOffset + U32(t, p);
+            long len = U32(t, p + 4);
+            Bounds(pos, len, s.Length);
+            bool decryptText = entryName.EndsWith("textdata.bin", StringComparison.OrdinalIgnoreCase) &&
+                               len >= 5 && Magic(s, EncryptedTextSig, pos);
+            if (decryptText)
+            {
+                long capturedPos = pos, capturedLen = len;
+                yield return new(entryName, capturedPos, capturedLen, capturedLen, ctx =>
+                {
+                    byte[] data = Bytes(s, capturedPos, capturedLen, ctx.Limits.MaxMemoryCacheBytes, ctx.CancellationToken);
+                    byte key = 0xC5;
+                    for (int k = 0; k < data.Length; k++)
+                    {
+                        data[k] ^= key;
+                        key = unchecked((byte)(key + 0x5C));
+                    }
+                    return data;
+                });
+            }
+            else
+            {
+                yield return new(entryName, pos, len);
+            }
         }
     }
 }

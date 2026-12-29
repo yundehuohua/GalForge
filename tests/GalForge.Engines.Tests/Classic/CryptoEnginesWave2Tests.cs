@@ -823,4 +823,37 @@ public class CryptoEnginesWave2Tests
         I(-1).CopyTo(file, 24);
         await Reject(format, file);
     }
+
+    [Fact]
+    public async Task NexasPacWithDirectoryCollisionIsNotClaimedByDigitalWorks()
+    {
+        var archives = new List<IArchiveFormat>();
+        ClassicEngineRegistration.Register(archives.Add, _ => { }, _ => { });
+
+        // 100 raw NeXAS records: DigitalWorks would read the NeXAS count as a UTF-16 name
+        // offset and the 4 byte method field as its entry count.
+        const int count = 100;
+        const int stride = 44;
+        int dataOffset = 12 + count * stride;
+        byte[] directory = new byte[count * stride];
+        for (int i = 0; i < count; i++)
+        {
+            Encoding.ASCII.GetBytes($"entry{i:D3}_0123456789abcdef012345").CopyTo(directory, i * stride);
+            BinaryPrimitives.WriteUInt32LittleEndian(directory.AsSpan(i * stride + 32), (uint)dataOffset);
+            BinaryPrimitives.WriteUInt32LittleEndian(directory.AsSpan(i * stride + 36), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(directory.AsSpan(i * stride + 40), 1);
+        }
+        byte[] file = [.. "PAC\0"u8, .. I(count), .. I(4), .. directory, (byte)'x'];
+        using var source = new MemoryBinarySource(file);
+        IArchiveFormat format = Assert.Single(archives, a => a.Probe("Face.pac", source, Default.Limits).IsMatch);
+        Assert.Equal("archive.nexas.pac", format.FormatId);
+        var opened = await format.OpenAsync("Face.pac", source, Default);
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var session = opened.Value;
+        var entries = new List<ArchiveEntry>();
+        await foreach (var entry in session.EnumerateEntriesAsync(Default)) entries.Add(entry);
+        Assert.Equal(count, entries.Count);
+        using var entrySource = (await session.OpenEntrySourceAsync(entries[0].Id, Default)).Value;
+        Assert.Equal("x"u8.ToArray(), await entrySource.ReadAllBytesBoundedAsync(16));
+    }
 }

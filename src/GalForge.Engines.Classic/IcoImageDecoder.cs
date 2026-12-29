@@ -5,20 +5,20 @@ namespace GalForge.Engines.Classic;
 /// The largest frame is selected for preview; palette and bit-mask DIB variants are handled.
 /// </summary>
 public sealed class IcoImageDecoder()
-    : ClassicImage("image.ico", "Windows Icon", "Windows", ".ico")
+    : ClassicImage("image.ico", "Windows Icon / Cursor", "Windows", ".ico", ".cur")
 {
     private const int DirectoryHeaderSize = 6;
     private const int DirectoryEntrySize = 16;
     private const int MaxFrames = 1024;
     private static ReadOnlySpan<byte> PngSignature => [137, 80, 78, 71, 13, 10, 26, 10];
 
-    private sealed record IconFrame(int Width, int Height, int ReportedBits, uint Offset, uint Length);
+    private sealed record IconFrame(int Width, int Height, int ReportedBits, uint Offset, uint Length, int HotX, int HotY);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < DirectoryHeaderSize + DirectoryEntrySize ||
             s.ReadUInt16LE(0) != 0 ||
-            s.ReadUInt16LE(2) != 1)
+            s.ReadUInt16LE(2) is not (1 or 2))
         {
             return false;
         }
@@ -44,6 +44,7 @@ public sealed class IcoImageDecoder()
 
     protected override ValueTask<DecodedImageSet> Decode(string name, IBinarySource s, OperationContext c)
     {
+        bool isCursor = s.ReadUInt16LE(2) == 2;
         int count = s.ReadUInt16LE(4);
         var frames = new List<IconFrame>(count);
         long directoryEnd = DirectoryHeaderSize + (long)count * DirectoryEntrySize;
@@ -54,7 +55,9 @@ public sealed class IcoImageDecoder()
             int frameHeight = s.ReadUInt8(entry + 1);
             if (frameWidth == 0) frameWidth = 256;
             if (frameHeight == 0) frameHeight = 256;
-            int reportedBits = s.ReadUInt16LE(entry + 6);
+            int hotX = isCursor ? s.ReadUInt16LE(entry + 4) : 0;
+            int hotY = isCursor ? s.ReadUInt16LE(entry + 6) : 0;
+            int reportedBits = isCursor ? 0 : s.ReadUInt16LE(entry + 6);
             uint length = s.ReadUInt32LE(entry + 8);
             uint offset = s.ReadUInt32LE(entry + 12);
             if (length == 0 || offset < directoryEnd || (long)offset + length > s.Length)
@@ -62,7 +65,7 @@ public sealed class IcoImageDecoder()
                 throw new InvalidDataException("ICO frame is outside the file.");
             }
 
-            frames.Add(new(frameWidth, frameHeight, reportedBits, offset, length));
+            frames.Add(new(frameWidth, frameHeight, reportedBits, offset, length, hotX, hotY));
         }
 
         IconFrame selected = frames
@@ -96,6 +99,8 @@ public sealed class IcoImageDecoder()
             ["ico.frames"] = count.ToString(),
             ["ico.selectedFrame"] = $"{width}x{height}"
         };
+        if (isCursor)
+            metadata["cur.hotspot"] = $"{selected.HotX},{selected.HotY}";
         var image = new DecodedImage(width, height, pixels, metadata: metadata) { Name = name };
         return ValueTask.FromResult(new DecodedImageSet([image], metadata));
     }

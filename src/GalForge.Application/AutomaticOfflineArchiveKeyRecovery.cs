@@ -1,5 +1,8 @@
+using System.Collections.Concurrent;
 using GalForge.Core.Catalog;
+using GalForge.Core.IO;
 using GalForge.Core.Operations;
+using GalForge.Engines.Classic;
 
 namespace GalForge.Application;
 
@@ -8,7 +11,7 @@ namespace GalForge.Application;
 /// an explicit key. Recovered keys are used only to retry the current open operation; they
 /// are never launched with the game or persisted to the user scheme catalog.
 /// </summary>
-internal static class AutomaticOfflineArchiveKeyRecovery
+public static class AutomaticOfflineArchiveKeyRecovery
 {
     private const int MaxCandidates = 4;
     private const int MaxCandidateLength = 1024 * 1024;
@@ -104,6 +107,145 @@ internal static class AutomaticOfflineArchiveKeyRecovery
         }
     }
 
+    private sealed record HcaCacheEntry(ulong[] Keys, DateTime CheckedUtc, DateTime? LastMissUtc);
+    private const int MaxCachedHcaKeys = 16;
+    private static readonly ConcurrentDictionary<string, HcaCacheEntry> HcaCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly TimeSpan HcaCacheLifetime = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan HcaNegativeCacheLifetime = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// Attempts bounded offline recovery of a CRI HCA type-56 key code for the
+    /// given HCA sample source, using the public known-key table and static
+    /// scanning of the game folder's executables and config files. Results are
+    /// cached per game folder for the current process only.
+    /// </summary>
+    public static ValueTask<KeyValuePair<string, string>?> TryRecoverHcaKeyAsync(
+        string gameFolder,
+        IBinarySource sampleSource,
+        OperationContext context) =>
+        TryRecoverHcaKeyAsync(anchorHostPath: null, gameFolder, sampleSource, context);
+
+    public static async ValueTask<KeyValuePair<string, string>?> TryRecoverHcaKeyAsync(
+        string? anchorHostPath,
+        string hostRoot,
+        IBinarySource sampleSource,
+        OperationContext context)
+    {
+        try
+        {
+            var sampleResult = CriHcaKeyValidator.TryReadSample(sampleSource, context.Limits);
+            if (!sampleResult.IsSuccess) return null;
+            CriHcaKeyValidator.Sample sample = sampleResult.Value;
+            if (CriHcaKeyValidator.TryKnownKey(sample, out ulong knownCode, out _))
+                return new KeyValuePair<string, string>("hca_key", CriHcaKeyValidator.FormatKeyCode(knownCode));
+
+            string? folder = ResolveHcaRecoveryFolder(anchorHostPath, hostRoot);
+            if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return null;
+
+            DateTime now = DateTime.UtcNow;
+            if (HcaCache.TryGetValue(folder, out HcaCacheEntry? existing) &&
+                now - existing.CheckedUtc < HcaCacheLifetime)
+            {
+                foreach (ulong code in existing.Keys)
+                {
+                    if (CriHcaKeyValidator.ValidateCode(sample, code).IsValid)
+                        return new KeyValuePair<string, string>("hca_key", CriHcaKeyValidator.FormatKeyCode(code));
+                }
+                if (existing.LastMissUtc is { } missUtc && now - missUtc < HcaNegativeCacheLifetime)
+                    return null;
+            }
+
+            string executable = GameExecutableLocator.TryFindPrimaryExecutable(folder) ?? string.Empty;
+            var diagnostics = new List<string>();
+            IReadOnlyList<RuntimeKeyCandidate> candidates = await Task.Run(
+                () => RuntimeKeyExtractor.RecoverHcaCandidatesFromFolder(
+                    folder,
+                    executable,
+                    sample,
+                    context.Limits,
+                    context.CancellationToken,
+                    diagnostics),
+                context.CancellationToken).ConfigureAwait(false);
+            var newCodes = new List<ulong>();
+            foreach (RuntimeKeyCandidate candidate in candidates)
+            {
+                if (!CriHcaKeyValidator.TryParseKeyCode(candidate.Value, out ulong code)) continue;
+                if (newCodes.Contains(code)) continue;
+                newCodes.Add(code);
+            }
+
+            DateTime updatedAt = DateTime.UtcNow;
+            HcaCache.AddOrUpdate(
+                folder,
+                _ => new HcaCacheEntry(
+                    newCodes.Take(MaxCachedHcaKeys).ToArray(),
+                    updatedAt,
+                    newCodes.Count == 0 ? updatedAt : null),
+                (_, current) =>
+                {
+                    bool fresh = updatedAt - current.CheckedUtc < HcaCacheLifetime;
+                    if (newCodes.Count == 0)
+                    {
+                        return fresh
+                            ? current with { LastMissUtc = updatedAt }
+                            : new HcaCacheEntry([], updatedAt, updatedAt);
+                    }
+                    var merged = new List<ulong>(Math.Min(MaxCachedHcaKeys, newCodes.Count + current.Keys.Length));
+                    foreach (ulong code in newCodes)
+                    {
+                        if (merged.Count >= MaxCachedHcaKeys) break;
+                        if (!merged.Contains(code)) merged.Add(code);
+                    }
+                    if (fresh)
+                    {
+                        foreach (ulong code in current.Keys)
+                        {
+                            if (merged.Count >= MaxCachedHcaKeys) break;
+                            if (!merged.Contains(code)) merged.Add(code);
+                        }
+                    }
+                    return new HcaCacheEntry(merged.ToArray(), updatedAt, null);
+                });
+
+            if (newCodes.Count > 0)
+                return new KeyValuePair<string, string>("hca_key", CriHcaKeyValidator.FormatKeyCode(newCodes[0]));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                       or InvalidDataException or ArgumentException
+                                       or NotSupportedException or OverflowException)
+        {
+        }
+        return null;
+    }
+
+    private static string? ResolveHcaRecoveryFolder(string? anchorHostPath, string hostRoot)
+    {
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(anchorHostPath) && !string.IsNullOrWhiteSpace(hostRoot))
+            {
+                string anchorFull = Path.GetFullPath(anchorHostPath);
+                string rootFull = Path.GetFullPath(hostRoot);
+                if (IsSameOrChild(anchorFull, rootFull))
+                {
+                    return Directory.Exists(anchorFull)
+                        ? FindRecoveryRootForDirectory(anchorFull, rootFull)
+                        : FindRecoveryRoot(anchorFull, rootFull);
+                }
+            }
+            return string.IsNullOrWhiteSpace(hostRoot) ? null : Path.GetFullPath(hostRoot);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException
+                                       or PathTooLongException or System.Security.SecurityException)
+        {
+            return null;
+        }
+    }
+
     public static OperationContext WithRecoveredKey(
         OperationContext context,
         KeyValuePair<string, string> recovered)
@@ -162,11 +304,16 @@ internal static class AutomaticOfflineArchiveKeyRecovery
     private static string FindRecoveryRoot(string archivePath, string hostRoot)
     {
         string archiveDirectory = Path.GetDirectoryName(archivePath) ?? hostRoot;
-        string current = archiveDirectory;
-        for (int depth = 0; depth < 3; depth++)
+        return FindRecoveryRootForDirectory(archiveDirectory, hostRoot);
+    }
+
+    private static string FindRecoveryRootForDirectory(string startDirectory, string hostRoot)
+    {
+        string current = startDirectory;
+        for (int depth = 0; depth < 5; depth++)
         {
             if (LooksLikeGameRoot(current)) return current;
-            if (!IsSameOrChild(archiveDirectory, hostRoot) ||
+            if (!IsSameOrChild(startDirectory, hostRoot) ||
                 string.Equals(current, hostRoot, StringComparison.OrdinalIgnoreCase))
             {
                 break;
@@ -177,7 +324,7 @@ internal static class AutomaticOfflineArchiveKeyRecovery
             current = parent;
         }
 
-        return archiveDirectory;
+        return startDirectory;
     }
 
     private static bool LooksLikeGameRoot(string directory)

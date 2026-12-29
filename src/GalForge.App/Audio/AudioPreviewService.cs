@@ -198,10 +198,35 @@ public sealed class AudioPreviewService : IDisposable
             return new VorbisSampleProvider(_vorbisReader).ToWaveProvider();
         }
 
-        if (safeExt == ".wav")
+        if (safeExt == ".wav" || LooksLikeWav(audioBytes))
         {
-            _memStream = new MemoryStream(audioBytes, writable: false);
-            return _reader = new WaveFileReader(_memStream);
+            var ms = new MemoryStream(audioBytes, writable: false);
+            WaveFileReader wavReader;
+            try
+            {
+                wavReader = new WaveFileReader(ms);
+            }
+            catch
+            {
+                ms.Dispose();
+                throw;
+            }
+
+            if (WavPcmDecoder.IsDirectPlayableWaveFormat(wavReader.WaveFormat))
+            {
+                _memStream = ms;
+                return _reader = wavReader;
+            }
+
+            wavReader.Dispose();
+            ms.Dispose();
+            if (WavPcmDecoder.TryDecodeToPcm16(audioBytes, out byte[] pcmBytes, out WaveFormat pcmFormat))
+            {
+                _memStream = new MemoryStream(pcmBytes, writable: false);
+                return _reader = new RawSourceWaveStream(_memStream, pcmFormat);
+            }
+
+            safeExt = ".wav";
         }
 
         _tempFile = Path.Combine(Path.GetTempPath(), $"galforge-audio-{Guid.NewGuid():N}{safeExt}");
@@ -223,13 +248,28 @@ public sealed class AudioPreviewService : IDisposable
     public static byte[] ConvertToWavBytes(byte[] audioBytes, string extension, long maxOutputBytes = 256L * 1024 * 1024)
     {
         string safeExt = NormalizeExt(extension);
-        if (safeExt == ".wav")
+        if (safeExt == ".wav" || LooksLikeWav(audioBytes))
         {
-            if (audioBytes.LongLength > maxOutputBytes)
+            using (var ms = new MemoryStream(audioBytes, writable: false))
+            using (var wavReader = new WaveFileReader(ms))
             {
-                throw new InvalidDataException($"WAV data exceeds output limit ({maxOutputBytes} bytes).");
+                if (WavPcmDecoder.IsDirectPlayableWaveFormat(wavReader.WaveFormat))
+                {
+                    if (audioBytes.LongLength > maxOutputBytes)
+                    {
+                        throw new InvalidDataException($"WAV data exceeds output limit ({maxOutputBytes} bytes).");
+                    }
+                    return audioBytes;
+                }
             }
-            return audioBytes;
+
+            if (maxOutputBytes >= 44 &&
+                WavPcmDecoder.TryDecodeToPcm16(audioBytes, out byte[] pcmBytes, out WaveFormat pcmFormat, maxOutputBytes - 44))
+            {
+                return WavPcmDecoder.WrapPcm16AsWav(pcmBytes, pcmFormat, maxOutputBytes);
+            }
+
+            safeExt = ".wav";
         }
 
         if (safeExt == ".ogg" || LooksLikeOgg(audioBytes))
@@ -290,6 +330,10 @@ public sealed class AudioPreviewService : IDisposable
 
     private static bool LooksLikeOgg(ReadOnlySpan<byte> data)
         => data.Length >= 5 && data[0] == (byte)'O' && data[1] == (byte)'g' && data[2] == (byte)'g' && data[3] == (byte)'S' && data[4] == 0x00;
+
+    private static bool LooksLikeWav(ReadOnlySpan<byte> data)
+        => data.Length >= 12 && data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' && data[3] == (byte)'F'
+           && data[8] == (byte)'W' && data[9] == (byte)'A' && data[10] == (byte)'V' && data[11] == (byte)'E';
 
     public void Stop()
     {

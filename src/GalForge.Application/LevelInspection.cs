@@ -20,6 +20,8 @@ internal sealed class LevelInspection(FormatRegistry registry, OperationContext 
 
     public void Skip() => _skipped++;
 
+    public void Known() => _inspected++;
+
     public LevelReport Finish() => new(_inspected, _skipped, _formats.Values
         .Select(group => group.ToItem())
         .OrderByDescending(item => item.Confidence)
@@ -98,7 +100,9 @@ internal sealed class LevelInspection(FormatRegistry registry, OperationContext 
     {
         try
         {
-            var opened = await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
+            var opened = session is IArchiveEntryProbeSession probeSession
+                ? await probeSession.OpenEntryProbeSourceAsync(entry.Id, context).ConfigureAwait(false)
+                : await session.OpenEntrySourceAsync(entry.Id, context).ConfigureAwait(false);
             if (opened.IsSuccess)
             {
                 await using var source = opened.Value;

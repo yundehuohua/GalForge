@@ -450,7 +450,7 @@ internal static class Xp3KnownCxSchemes
         return fileName;
     }
 
-    private static uint[]? TryExtractControlBlock(ReadOnlySpan<byte> data)
+    internal static uint[]? TryExtractControlBlock(ReadOnlySpan<byte> data)
     {
         int limit = data.Length - ControlWordCount * 4;
         for (int position = 0; position <= limit; position += 4)

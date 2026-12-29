@@ -485,7 +485,12 @@ public sealed partial class MainWindowViewModel
             var res = await _vfs.GetNodeAsync(nodeId, ct);
             if (res.IsSuccess) node = res.Value;
         }
-        if (node is null || node.Kind == VfsNodeKind.ArchiveEntry) return null;
+        if (node is null) return null;
+        if (node.Kind == VfsNodeKind.ArchiveEntry)
+        {
+            string? anchor = _vfs?.TryGetHostAnchorPath(nodeId);
+            return !string.IsNullOrWhiteSpace(anchor) && File.Exists(anchor) ? Path.GetFullPath(anchor) : null;
+        }
 
         string baseDir = Path.GetFullPath(root);
         string rel = node.DisplayPath.TrimStart('/', '\\')

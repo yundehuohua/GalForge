@@ -618,6 +618,27 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             pointer = nextPointer;
         }
 
+        bool obfuscatedIndex = false;
+        foreach (FileInfo file in files)
+        {
+            if (HasObfuscatedPathSegment(file.Name))
+            {
+                obfuscatedIndex = true;
+                break;
+            }
+        }
+        if (obfuscatedIndex)
+        {
+            var retained = new List<FileInfo>(files.Count);
+            foreach (FileInfo file in files)
+            {
+                if (HasObfuscatedPathSegment(file.Name)) continue;
+                Segment first = file.Parts[0];
+                retained.Add(file with { Parts = [first], Packed = first.Size, Raw = first.Raw });
+            }
+            files = retained;
+        }
+
         byte[]? hxv4Payload = null;
         if (hxv4 is not null)
         {
@@ -915,6 +936,13 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
             }
         }
 
+        foreach (IXp3Transform candidate in Xp3TpmSchemeRecovery.CreateCandidates(archiveName, context))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            IXp3Transform? hit = TryCandidate(candidate);
+            if (hit is not null) return hit;
+        }
+
         foreach (IXp3Transform candidate in Xp3FilterScriptRecovery.EnumerateCandidates(archiveName, context))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -1109,6 +1137,22 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         return total > 0 && printable * 10 >= total * 8;
     }
 
+    private static bool HasObfuscatedPathSegment(string name)
+    {
+        for (int i = 1; i + 3 < name.Length; i++)
+        {
+            if (name[i] != '/' && name[i] != '\\') continue;
+            if (name[i + 1] != '.' || name[i + 2] != '.' ||
+                (name[i + 3] != '/' && name[i + 3] != '\\'))
+            {
+                continue;
+            }
+            if (name[i - 1] != '/' && name[i - 1] != '\\')
+                return true;
+        }
+        return false;
+    }
+
     private static bool IsStartupTjs(string name) =>
         string.Equals(name, "startup.tjs", StringComparison.OrdinalIgnoreCase);
 
@@ -1291,8 +1335,12 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 case "info":
                     if (path is not null || field.Length < 22) return null;
                     encrypted = (field.ReadUInt32LE(0) & 0x80000000) != 0;
-                    _ = field.ReadInt64LE(4);
-                    _ = field.ReadInt64LE(12);
+                    long infoSize = field.ReadInt64LE(4), infoPacked = field.ReadInt64LE(12);
+                    if (infoSize < 0 || infoPacked < 0 ||
+                        infoSize >= uint.MaxValue || infoPacked > uint.MaxValue)
+                    {
+                        return null;
+                    }
                     if (!TryFileName(field, 20, out path)) return null;
                     break;
                 case "segm":
@@ -1305,6 +1353,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                         long offset = field.ReadInt64LE(p + 4);
                         long unpacked = field.ReadInt64LE(p + 12), size = field.ReadInt64LE(p + 20);
                         if (unpacked < 0 || size < 0 || offset < 0 || size > end - offset) return null;
+                        if (size > 0 && offset < 19) return null;
                         if (!compressed && size != unpacked) return null;
                         if (long.MaxValue - rawSum < unpacked || long.MaxValue - packedSum < size) return null;
                         rawSum += unpacked;

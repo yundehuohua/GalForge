@@ -1,5 +1,9 @@
+using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Text;
+using VGAudio.Codecs.CriHca;
+using VGAudio.Containers.Hca;
+using VGAudio.Formats.Pcm16;
 using GalForge.App.Services;
 using GalForge.App.ViewModels;
 using GalForge.Application;
@@ -7,6 +11,7 @@ using GalForge.Core.Archives;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
+using GalForge.Engines.Classic;
 
 namespace GalForge.App.Tests;
 
@@ -28,6 +33,64 @@ public sealed class PreviewPipelineTests(ViewModelHost host)
         Assert.Equal("日本", ResourcePreviewLoader.DecodeText(cut, true, out var name));
         Assert.Equal(expected, name);
         Assert.Equal("日本" + suffix, ResourcePreviewLoader.DecodeText(data, false, out _));
+    }
+
+    [Fact]
+    public Task HcaMissingKeyShowsConfigurationHintInsteadOfPlayingEncodedBytes() =>
+        host.Run(async (vm, dir) =>
+        {
+            byte[] data = [.. "HCA\0"u8,2,0,0,48, .. "fmt\0"u8,1,0,0xAC,0x44,0,0,0,1,0,0,0,0,
+                .. "comp"u8,0,16,1,15,1,0,1,1,0,0,0,0, .. "ciph"u8,0,56,0,0, .. new byte[16]];
+            string file = Path.Combine(dir, "sample.hca");
+            await File.WriteAllBytesAsync(file, data);
+            Assert.True(await vm.OpenPathAsync(file));
+            await ViewModelHost.WaitForPreview(vm);
+            Assert.Equal(InspectorState.Error, vm.InspectorState);
+            Assert.Contains("hca_key", vm.PreviewErrorText);
+        });
+
+    [Fact]
+    public Task HcaKnownPublicKeyAutoRecoversPreviewWithoutManualConfig() =>
+        host.Run(async (vm, dir) =>
+        {
+            byte[] data = EncodeHca(1, 1500, 0x4C8UL);
+            string file = Path.Combine(dir, "sample.hca");
+            await File.WriteAllBytesAsync(file, data);
+            Assert.True(await vm.OpenPathAsync(file));
+            await ViewModelHost.WaitForPreview(vm);
+            Assert.Equal(InspectorState.Audio, vm.InspectorState);
+            Assert.True(vm.HasAudioPreview);
+            Assert.Contains("已自动恢复密钥", vm.AudioStatus);
+        });
+
+    private static byte[] EncodeHca(int channels, int sampleCount, ulong key)
+    {
+        var rng = new Random(77);
+        short[][] input = new short[channels][];
+        for (int ch = 0; ch < channels; ch++)
+        {
+            input[ch] = new short[sampleCount];
+            for (int i = 0; i < sampleCount; i++)
+                input[ch][i] = (short)rng.Next(-18000, 18000);
+        }
+        byte[] data = new HcaWriter().GetFile(new Pcm16Format(input, 44100), new HcaConfiguration());
+        int headerSize = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(6));
+        int frameSize = BinaryPrimitives.ReadUInt16BigEndian(data.AsSpan(28));
+        int ciph = data.AsSpan(0, headerSize).IndexOf("ciph"u8);
+        Assert.True(ciph > 0);
+        data[ciph + 5] = 56;
+        SetCrc(data.AsSpan(0, headerSize));
+        byte[] table = new CriHcaKey(key).EncryptionTable;
+        for (int p = headerSize; p < data.Length; p += frameSize)
+        {
+            var frame = data.AsSpan(p, frameSize);
+            for (int i = 0; i < frame.Length - 2; i++) frame[i] = table[frame[i]];
+            SetCrc(frame);
+        }
+        return data;
+
+        static void SetCrc(Span<byte> bytes) =>
+            BinaryPrimitives.WriteUInt16BigEndian(bytes[^2..], CriHcaAudioDecoder.ComputeChecksum(bytes[..^2]));
     }
 
     [Theory]
