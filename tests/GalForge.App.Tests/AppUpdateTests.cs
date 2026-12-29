@@ -279,6 +279,66 @@ public sealed class AppUpdateTests
         Assert.False(Directory.Exists(allowedStage));
     }
 
+    [Fact]
+    public void ApplierHandlesOptionalCliAndReadmeIntroductionAndUpgradeWithRollback()
+    {
+        using var temp = new TempDir();
+        string legacyTarget = temp.CreateSub("legacy-target");
+        string sourceV130 = temp.CreateSub("source-v130");
+        string sourceV131 = temp.CreateSub("source-v131");
+        string updates = temp.CreateSub("updates");
+        string errorLog = Path.Combine(updates, "error.log");
+
+        CreateDesktopLayout(legacyTarget, "v1.2.0");
+        File.WriteAllText(Path.Combine(legacyTarget, "keep-me.txt"), "user-data");
+
+        CreateDesktopLayout(sourceV130, "v1.3.0");
+        File.WriteAllText(Path.Combine(sourceV130, "galforge-cli.exe"), "cli-1.3.0");
+        File.WriteAllText(Path.Combine(sourceV130, "README.txt"), "readme-1.3.0");
+
+        // 1a. Upgrade legacy 3-item layout -> rollback must remove newly introduced optional files
+        var legacyRollback = AppUpdateApplier.ApplyDirectorySwap(
+            sourceV130, legacyTarget, errorLogPath: errorLog,
+            beforeMoveNewHook: _ => throw new IOException("simulated failure"));
+        Assert.False(legacyRollback.Succeeded);
+        Assert.Equal("v1.2.0", File.ReadAllText(Path.Combine(legacyTarget, "data", "marker.txt")));
+        Assert.False(File.Exists(Path.Combine(legacyTarget, "galforge-cli.exe")));
+        Assert.False(File.Exists(Path.Combine(legacyTarget, "README.txt")));
+        Assert.Equal("user-data", File.ReadAllText(Path.Combine(legacyTarget, "keep-me.txt")));
+        Assert.Empty(Directory.GetDirectories(legacyTarget, ".galforge-update-*"));
+
+        // 1b. Upgrade legacy 3-item layout -> success installs optional files and preserves user files
+        var legacyOk = AppUpdateApplier.ApplyDirectorySwap(sourceV130, legacyTarget);
+        Assert.True(legacyOk.Succeeded, legacyOk.ErrorMessage);
+        Assert.Equal("v1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "data", "marker.txt")));
+        Assert.Equal("cli-1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "galforge-cli.exe")));
+        Assert.Equal("readme-1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "README.txt")));
+        Assert.Equal("user-data", File.ReadAllText(Path.Combine(legacyTarget, "keep-me.txt")));
+
+        CreateDesktopLayout(sourceV131, "v1.3.1");
+        File.WriteAllText(Path.Combine(sourceV131, "galforge-cli.exe"), "cli-1.3.1");
+        File.WriteAllText(Path.Combine(sourceV131, "README.txt"), "readme-1.3.1");
+
+        // 2a. Subsequent upgrade -> rollback must restore previous optional files
+        var upgradeRollback = AppUpdateApplier.ApplyDirectorySwap(
+            sourceV131, legacyTarget, errorLogPath: errorLog,
+            beforeMoveNewHook: _ => throw new IOException("simulated failure"));
+        Assert.False(upgradeRollback.Succeeded);
+        Assert.Equal("v1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "data", "marker.txt")));
+        Assert.Equal("cli-1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "galforge-cli.exe")));
+        Assert.Equal("readme-1.3.0", File.ReadAllText(Path.Combine(legacyTarget, "README.txt")));
+        Assert.Equal("user-data", File.ReadAllText(Path.Combine(legacyTarget, "keep-me.txt")));
+
+        // 2b. Subsequent upgrade -> success replaces optional files and preserves user files
+        var upgradeOk = AppUpdateApplier.ApplyDirectorySwap(sourceV131, legacyTarget);
+        Assert.True(upgradeOk.Succeeded, upgradeOk.ErrorMessage);
+        Assert.Equal("v1.3.1", File.ReadAllText(Path.Combine(legacyTarget, "data", "marker.txt")));
+        Assert.Equal("cli-1.3.1", File.ReadAllText(Path.Combine(legacyTarget, "galforge-cli.exe")));
+        Assert.Equal("readme-1.3.1", File.ReadAllText(Path.Combine(legacyTarget, "README.txt")));
+        Assert.Equal("user-data", File.ReadAllText(Path.Combine(legacyTarget, "keep-me.txt")));
+        Assert.Empty(Directory.GetDirectories(legacyTarget, ".galforge-update-*"));
+    }
+
     private static AppUpdateService CreateZipService(
         byte[] zipBytes,
         string installDir,

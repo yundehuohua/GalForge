@@ -23,6 +23,7 @@ public static class AppUpdateApplier
     ];
 
     private static readonly string[] ManagedEntries = ["GalForge.exe", "runtime", "data"];
+    private static readonly string[] OptionalManagedFiles = ["galforge-cli.exe", "README.txt"];
     private static readonly TimeSpan WaitForParentTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan WaitForUnlockTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan PostUpdateWaitTimeout = TimeSpan.FromSeconds(15);
@@ -88,15 +89,28 @@ public static class AppUpdateApplier
             Directory.CreateDirectory(newDir);
 
             // Copy onto the target volume before swapping so subsequent moves stay atomic renames.
+            List<string> entriesToSwap = [.. ManagedEntries];
             CopyEntry(Path.Combine(srcFull, "GalForge.exe"), Path.Combine(newDir, "GalForge.exe"));
             CopyDirectoryRecursive(Path.Combine(srcFull, "runtime"), Path.Combine(newDir, "runtime"));
             CopyDirectoryRecursive(Path.Combine(srcFull, "data"), Path.Combine(newDir, "data"));
+            foreach (string file in OptionalManagedFiles)
+            {
+                string srcFile = Path.Combine(srcFull, file);
+                if (File.Exists(srcFile) && !File.GetAttributes(srcFile).HasFlag(FileAttributes.ReparsePoint))
+                {
+                    CopyEntry(srcFile, Path.Combine(newDir, file));
+                    entriesToSwap.Add(file);
+                }
+            }
 
             WaitForFileUnlock(targetExe, WaitForUnlockTimeout);
+            string targetCliExe = Path.Combine(dstFull, "galforge-cli.exe");
+            if (entriesToSwap.Contains("galforge-cli.exe") && File.Exists(targetCliExe))
+                WaitForFileUnlock(targetCliExe, TimeSpan.FromSeconds(3));
 
             Directory.CreateDirectory(backupDir);
 
-            foreach (string entry in ManagedEntries)
+            foreach (string entry in entriesToSwap)
             {
                 string destPath = Path.Combine(dstFull, entry);
                 string bakPath = Path.Combine(backupDir, entry);
@@ -106,7 +120,7 @@ public static class AppUpdateApplier
 
             beforeMoveNewHook?.Invoke(dstFull);
 
-            foreach (string entry in ManagedEntries)
+            foreach (string entry in entriesToSwap)
             {
                 string stagedPath = Path.Combine(newDir, entry);
                 string destPath = Path.Combine(dstFull, entry);

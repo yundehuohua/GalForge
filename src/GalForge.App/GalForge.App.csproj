@@ -16,24 +16,55 @@
           Condition="'$(PublishSingleFile)' != 'true' and '$(UseAppHost)' == 'true' and '$(SelfContained)' == 'true' and $(RuntimeIdentifier.StartsWith('win-'))">
     <PropertyGroup>
       <_GalForgeLauncher>$(IntermediateOutputPath)GalForge.launcher.exe</_GalForgeLauncher>
+      <_GalForgeCliLauncher>$(IntermediateOutputPath)galforge-cli.launcher.exe</_GalForgeCliLauncher>
+      <_GalForgeCliDeps>$(IntermediateOutputPath)galforge.runtime.deps.json</_GalForgeCliDeps>
+      <_GalForgeCliRuntimeConfig>$(IntermediateOutputPath)galforge.runtime.runtimeconfig.json</_GalForgeCliRuntimeConfig>
     </PropertyGroup>
+    <ItemGroup>
+      <_PublishedAppDeps Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).deps.json'" />
+      <_PublishedAppRuntimeConfig Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).runtimeconfig.json'" />
+      <_PublishedCliAssembly Include="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == 'galforge.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(_PublishedAppDeps)' == ''" Text="Expected $(AssemblyName).deps.json in ResolvedFileToPublish." />
+    <Error Condition="'@(_PublishedAppRuntimeConfig)' == ''" Text="Expected $(AssemblyName).runtimeconfig.json in ResolvedFileToPublish." />
+    <Error Condition="'@(_PublishedCliAssembly)' == ''" Text="Expected galforge.dll in ResolvedFileToPublish." />
+    <Copy SourceFiles="@(_PublishedAppDeps)" DestinationFiles="$(_GalForgeCliDeps)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(_PublishedAppRuntimeConfig)" DestinationFiles="$(_GalForgeCliRuntimeConfig)" SkipUnchangedFiles="true" />
     <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
                    AppHostDestinationPath="$(_GalForgeLauncher)"
                    AppBinaryName="runtime/$(TargetFileName)"
                    IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
                    WindowsGraphicalUserInterface="true"
                    DisableCetCompat="$(_DisableCetCompat)" />
+    <CreateAppHost AppHostSourcePath="$(AppHostSourcePath)"
+                   AppHostDestinationPath="$(_GalForgeCliLauncher)"
+                   AppBinaryName="runtime/galforge.dll"
+                   IntermediateAssembly="@(_PublishedCliAssembly->'%(FullPath)')"
+                   WindowsGraphicalUserInterface="false"
+                   DisableCetCompat="$(_DisableCetCompat)" />
     <ItemGroup>
-      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe'" />
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe' Or '%(ResolvedFileToPublish.RelativePath)' == 'galforge.exe' Or '%(ResolvedFileToPublish.RelativePath)' == 'galforge.deps.json' Or '%(ResolvedFileToPublish.RelativePath)' == 'galforge.runtimeconfig.json'" />
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
-      <ResolvedFileToPublish Condition="!$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('data/'))">
+      <ResolvedFileToPublish Condition="!$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('data/')) And '%(ResolvedFileToPublish.RelativePath)' != 'README.txt'">
         <RelativePath>runtime/%(ResolvedFileToPublish.RelativePath)</RelativePath>
       </ResolvedFileToPublish>
       <ResolvedFileToPublish Include="$(_GalForgeLauncher)">
         <RelativePath>GalForge.exe</RelativePath>
         <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
       </ResolvedFileToPublish>
-      <FileWrites Include="$(_GalForgeLauncher)" />
+      <ResolvedFileToPublish Include="$(_GalForgeCliLauncher)">
+        <RelativePath>galforge-cli.exe</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(_GalForgeCliDeps)">
+        <RelativePath>runtime/galforge.deps.json</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish Include="$(_GalForgeCliRuntimeConfig)">
+        <RelativePath>runtime/galforge.runtimeconfig.json</RelativePath>
+        <CopyToPublishDirectory>PreserveNewest</CopyToPublishDirectory>
+      </ResolvedFileToPublish>
+      <FileWrites Include="$(_GalForgeLauncher);$(_GalForgeCliLauncher);$(_GalForgeCliDeps);$(_GalForgeCliRuntimeConfig)" />
     </ItemGroup>
   </Target>
   <Target Name="NameGalForgeFrameworkLauncher" AfterTargets="ComputeFilesToPublish"
@@ -56,9 +87,12 @@
   <ItemGroup>
     <Content Include="..\..\LICENSE;..\..\THIRD_PARTY_NOTICES.md"
              Link="data\licenses\%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="Distribution\README.txt"
+             Link="README.txt" CopyToPublishDirectory="PreserveNewest" CopyToOutputDirectory="Never" />
     <AvaloniaResource Include="Assets\**" />
     <InternalsVisibleTo Include="GalForge.App.Tests" />
     <ProjectReference Include="..\GalForge.Application\GalForge.Application.csproj" />
+    <ProjectReference Include="..\GalForge.Cli\GalForge.Cli.csproj" />
     <PackageReference Include="Avalonia" />
     <PackageReference Include="Avalonia.Desktop" />
     <PackageReference Include="Avalonia.Themes.Fluent" />

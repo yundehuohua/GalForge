@@ -54,6 +54,8 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 | 发布目录中的项目 | 用途 |
 | :--- | :--- |
 | `GalForge.exe` | 桌面启动程序 |
+| `galforge-cli.exe` | 命令行工具（与桌面端共用 `runtime/`） |
+| `README.txt` | 目录与快速使用说明 |
 | `runtime/` | 主程序、运行库和依赖文件 |
 | `data/` | 随程序分发的默认数据和许可说明 |
 

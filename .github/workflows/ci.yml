@@ -70,12 +70,17 @@ jobs:
         shell: pwsh
         run: |
           $dir = 'artifacts/publish-win-x64'
-          foreach ($file in 'GalForge.exe','runtime/GalForge.App.dll','runtime/GalForge.App.runtimeconfig.json','runtime/GalForge.App.deps.json','runtime/hostfxr.dll','runtime/coreclr.dll','data/schemes.builtin.json','data/licenses/LICENSE','data/licenses/THIRD_PARTY_NOTICES.md') {
+          foreach ($file in 'GalForge.exe','galforge-cli.exe','README.txt','runtime/GalForge.App.dll','runtime/GalForge.App.runtimeconfig.json','runtime/GalForge.App.deps.json','runtime/galforge.dll','runtime/galforge.runtimeconfig.json','runtime/galforge.deps.json','runtime/hostfxr.dll','runtime/coreclr.dll','data/schemes.builtin.json','data/licenses/LICENSE','data/licenses/THIRD_PARTY_NOTICES.md') {
             if (!(Test-Path -LiteralPath (Join-Path $dir $file) -PathType Leaf)) { throw "Missing $file" }
           }
-          if (Get-ChildItem -LiteralPath $dir -File | Where-Object Name -ne 'GalForge.exe') { throw 'Unexpected top-level file' }
+          if (Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -notin 'GalForge.exe','galforge-cli.exe','README.txt' }) { throw 'Unexpected top-level file' }
           if (Get-ChildItem -LiteralPath $dir -File -Recurse | Where-Object { $_.Name -in 'recent.json','settings.json','schemes.user.json' }) { throw 'User data in distribution' }
           $env:DOTNET_DISABLE_GUI_ERRORS = '1'
           $launcher = (Resolve-Path "$dir/GalForge.exe").Path
           $check = Start-Process -FilePath $launcher -ArgumentList '--check-install' -WorkingDirectory $env:TEMP -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Desktop startup check failed ($($check.ExitCode))" }
+          $cli = (Resolve-Path "$dir/galforge-cli.exe").Path
+          foreach ($cliArgs in @(@('schemes','--json'), @('pack','--list-formats','--json'))) {
+            $cliCheck = Start-Process -FilePath $cli -ArgumentList $cliArgs -WorkingDirectory $env:TEMP -NoNewWindow -Wait -PassThru
+            if ($cliCheck.ExitCode -ne 0) { throw "CLI smoke check failed ($($cliArgs -join ' ')): $($cliCheck.ExitCode)" }
+          }

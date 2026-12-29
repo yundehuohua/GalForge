@@ -30,7 +30,8 @@ public static class GalForgePaths
             // Published Windows host lives one level above the managed DLL. CLI, tests
             // and normal development builds still keep their data beside the DLL.
             if (app.Name.Equals("runtime", StringComparison.OrdinalIgnoreCase) && app.Parent is { } parent &&
-                File.Exists(Path.Combine(parent.FullName, "GalForge.exe")))
+                (File.Exists(Path.Combine(parent.FullName, "GalForge.exe")) ||
+                 File.Exists(Path.Combine(parent.FullName, "galforge-cli.exe"))))
                 return parent.FullName;
             return app.FullName;
         }
