@@ -8,7 +8,9 @@ public sealed record AppSettings(
     string VgmstreamPath = "",
     string VgmstreamArgs = "-o {output_file} {input}",
     bool IsDarkTheme = true,
-    bool IsRailExpanded = false);
+    bool IsRailExpanded = false,
+    bool AutoCheckUpdates = true,
+    string SkippedUpdateVersion = "");
 
 public sealed class AppSettingsStore(string? filePath = null)
 {
@@ -21,7 +23,7 @@ public sealed class AppSettingsStore(string? filePath = null)
             using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length <= 64 * 1024 && JsonSerializer.Deserialize<AppSettings>(file, JsonSerializerOptions.Web) is
                 { VgmstreamPath: not null, VgmstreamArgs: not null } settings)
-                return settings;
+                return settings with { SkippedUpdateVersion = settings.SkippedUpdateVersion ?? string.Empty };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {

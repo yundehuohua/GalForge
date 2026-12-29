@@ -171,6 +171,7 @@ public sealed partial class MainWindow : Window
             _boundVm.KeyEntryFocusRequested -= OnKeyEntryFocusRequested;
             _boundVm.EntryListResetRequested -= OnEntryListResetRequested;
             _boundVm.Breadcrumbs.CollectionChanged -= OnBreadcrumbsChanged;
+            _boundVm.RestartForUpdateRequested -= OnRestartForUpdateRequested;
             _boundVm = null;
         }
     }
@@ -192,6 +193,7 @@ public sealed partial class MainWindow : Window
             _boundVm.KeyEntryFocusRequested -= OnKeyEntryFocusRequested;
             _boundVm.EntryListResetRequested -= OnEntryListResetRequested;
             _boundVm.Breadcrumbs.CollectionChanged -= OnBreadcrumbsChanged;
+            _boundVm.RestartForUpdateRequested -= OnRestartForUpdateRequested;
         }
 
         _boundVm = Vm;
@@ -203,6 +205,7 @@ public sealed partial class MainWindow : Window
         _boundVm.KeyEntryFocusRequested += OnKeyEntryFocusRequested;
         _boundVm.EntryListResetRequested += OnEntryListResetRequested;
         _boundVm.Breadcrumbs.CollectionChanged += OnBreadcrumbsChanged;
+        _boundVm.RestartForUpdateRequested += OnRestartForUpdateRequested;
 
         ApplyTheme(_boundVm.IsDarkTheme);
         ApplyRailWidth();
@@ -391,6 +394,19 @@ public sealed partial class MainWindow : Window
             vm.RepackMessage = string.Empty;
             await new RepackDialog { DataContext = vm }.ShowDialog(this);
         }, "打包封包");
+
+    private async void OnOpenUpdateDialogClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { } vm) return;
+            var dialog = new UpdateDialog { DataContext = vm };
+            if (!vm.IsUpdateBusy && !vm.HasUpdateCandidate && !vm.IsUpdateReadyToInstall)
+                vm.CheckForUpdatesCommand.Execute(null);
+            await dialog.ShowDialog(this);
+        }, "检查更新");
+
+    private void OnRestartForUpdateRequested(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(Close);
 
     private async void OnPastePathOpenClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>

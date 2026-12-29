@@ -58,6 +58,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 | `data/` | 随程序分发的默认数据和许可说明 |
 
 - 点击窗口右上角的 **用户数据** 可打开 `%LOCALAPPDATA%\GalForge`。这里的 `settings.json` 保存偏好设置，`recent.json` 保存最近打开记录，`schemes.user.json` 保存个人方案与密钥。更新程序时保留此目录。
+- **自动检查更新与自更新**：独立发布的桌面版启动后会在后台通过 `latest.json` 检查 GitHub Releases 新版本（可在“外部工具 → 应用更新”或更新弹窗中关闭）。检测到更新时仅从受信任的 GitHub HTTPS 地址下载 `.zip`，强制校验大小、SHA-256 与新版本 `--check-install` 启动自检后再执行可回滚的原子替换；发布维护者可使用 `dotnet run --file scripts/UpdateLatestManifest.cs -- --version <ver> --zip <path>` 生成或更新 `latest.json`。
 - **浏览与导出体验**：桌面端打开目录或封包时自动逐个检查当前层可读取文件的格式，包括大文件、未知扩展名和无扩展名资源。不会自动扫描父目录、子目录或嵌套封包内部。底部显示进度，可点击 **取消** 或按 **Esc** 中止。返回已浏览的目录会复用结果，按 **F5** 重新读取。需要跨目录查找引擎特征时，可点击 **全局扫描**。桌面端导出遇到同名文件会询问一次确认；命令行 `extract` 默认保留同名文件并报告冲突（需要覆盖时显式加 `--overwrite`），输出目录位于输入目录下时再次导出会自动跳过该子目录。
 
 ### 2. 从源码构建 / Build from Source

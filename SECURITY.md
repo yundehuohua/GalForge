@@ -16,4 +16,6 @@
 
 在仓库根目录运行 `dotnet run --file scripts/CheckPublicTree.cs`，检查 Git 已跟踪及未忽略的候选文件。检查只报告路径和风险类别。它不会删除文件，也无法替代对 Git 历史、二进制内容、第三方数据来源和再分发许可的人工审核。
 
+应用内更新检查（可选，可在设置中关闭）仅访问 HTTPS 地址读取静态 `latest.json`；更新包仅允许从受信任的 GitHub HTTPS 域名下载（含逐跳校验的重定向），并在替换前强制校验字节大小、SHA-256 哈希、ZIP 路径安全性及新版本 `--check-install` 启动自检。发布前请使用 `scripts/UpdateLatestManifest.cs` 重新生成清单并核对 SHA-256。
+
 发布前请在干净目录完成构建和测试。对新发布目录单独检查，确认没有混入个人资料或测试资源。不要直接打包包含调试输出的整个 `artifacts` 目录。

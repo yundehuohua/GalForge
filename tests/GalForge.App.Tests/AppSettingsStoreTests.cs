@@ -23,6 +23,26 @@ public sealed class AppSettingsStoreTests(ViewModelHost host)
             Assert.Equal(new AppSettings(), store.Load());
             await File.WriteAllTextAsync(file, """{"vgmstreamPath":null,"vgmstreamEnabled":true}""");
             Assert.False(store.Load().VgmstreamEnabled);
+
+            // Legacy v1.1.0 settings without update keys default cleanly.
+            await File.WriteAllTextAsync(file, """{"vgmstreamEnabled":false,"vgmstreamPath":"","vgmstreamArgs":"-o {output_file} {input}","isDarkTheme":false,"isRailExpanded":true}""");
+            var legacy = store.Load();
+            Assert.True(legacy.AutoCheckUpdates);
+            Assert.Equal("", legacy.SkippedUpdateVersion);
+            Assert.False(legacy.IsDarkTheme);
+            Assert.True(legacy.IsRailExpanded);
+
+            // Null skippedUpdateVersion coalesces to empty string.
+            await File.WriteAllTextAsync(file, """{"vgmstreamPath":"","vgmstreamArgs":"-o {output_file} {input}","skippedUpdateVersion":null,"autoCheckUpdates":false}""");
+            var coalesced = store.Load();
+            Assert.False(coalesced.AutoCheckUpdates);
+            Assert.Equal("", coalesced.SkippedUpdateVersion);
+
+            var withUpdate = new AppSettings(false, "", "-o {output_file} {input}", true, false, false, "v1.2.0");
+            await store.SaveAsync(withUpdate);
+            var reloaded = await new AppSettingsStore(file).LoadAsync();
+            Assert.False(reloaded.AutoCheckUpdates);
+            Assert.Equal("v1.2.0", reloaded.SkippedUpdateVersion);
         }
         finally { dir.Delete(true); }
     }

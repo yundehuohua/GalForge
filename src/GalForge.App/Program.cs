@@ -29,6 +29,13 @@ internal static class Program
                 return 1;
             }
         }
+        if (args.Length > 0 && args[0] == "--apply-update")
+            return Services.AppUpdateApplier.RunApplyUpdate(args);
+        if (args.Length >= 2 && args[0] == "--post-update-cleanup")
+        {
+            Services.AppUpdateApplier.SchedulePostUpdateCleanup(args);
+            args = [];
+        }
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

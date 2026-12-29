@@ -22,13 +22,16 @@ public sealed partial class App : global::Avalonia.Application
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
             _serviceProvider = GalForgeServices.BuildServiceProvider();
-            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(_serviceProvider, new Services.AppSettingsStore());
+            var updateService = new Services.AppUpdateService();
+            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
+                _serviceProvider, new Services.AppSettingsStore(), updateService);
             RequestedThemeVariant = vm.IsDarkTheme ? ThemeVariant.Dark : ThemeVariant.Light;
             var win = new MainWindow { DataContext = vm };
             desktop.MainWindow = win;
             desktop.Exit += (_, _) =>
             {
                 // MainWindow awaits vm.DisposeAsync() asynchronously on Closing to avoid UI-thread deadlocks.
+                updateService.Dispose();
                 _serviceProvider?.Dispose();
             };
             _ = InitializeViewModelSafeAsync(vm);

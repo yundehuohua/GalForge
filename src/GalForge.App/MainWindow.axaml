@@ -97,6 +97,14 @@
         </Button>
 
         <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+          <Button x:Name="UpdateBadgeButton" Classes="ghost small" Click="OnOpenUpdateDialogClick"
+                  IsVisible="{Binding ShowTopBarUpdateBadge}"
+                  ToolTip.Tip="发现新版本，点击查看更新说明并下载">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <PathIcon Classes="i12 accent" Data="{StaticResource Icon.Refresh}" />
+              <TextBlock Classes="accent-text" Text="{Binding UpdateBadgeText}" />
+            </StackPanel>
+          </Button>
           <Button x:Name="UserDataButton" Classes="ghost small" Click="OnOpenUserDataClick"
                   ToolTip.Tip="打开本机用户数据文件夹（设置、最近记录、已保存密钥与方案）。请勿随程序分享。">
             <StackPanel Orientation="Horizontal" Spacing="4">
@@ -1679,6 +1687,27 @@
                          IsVisible="{Binding VgmstreamValidationText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
 
               <Border Classes="section-divider" />
+
+              <StackPanel Spacing="10">
+                <TextBlock Classes="section" Text="应用更新" />
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                  <TextBlock Classes="field-label" Text="当前版本" />
+                  <TextBlock Grid.Column="1" Classes="mono muted" Text="{Binding CurrentAppVersionText}"
+                             VerticalAlignment="Center" />
+                  <Button Grid.Column="2" Classes="secondary" Command="{Binding CheckForUpdatesCommand}"
+                          Content="检查更新" />
+                  <Button Grid.Column="3" Classes="ghost" Click="OnOpenUpdateDialogClick"
+                          Content="更新详情…" />
+                </Grid>
+                <ToggleSwitch IsChecked="{Binding AutoCheckUpdates}"
+                              OnContent="启动时自动检查更新" OffContent="不自动检查更新" />
+                <TextBlock FontSize="12" Text="{Binding UpdateStatusText}" TextWrapping="Wrap"
+                           Classes.success-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsTrue}}"
+                           Classes.danger-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsFalse}}"
+                           Classes.muted="{Binding UpdateStatusOk, Converter={x:Static ObjectConverters.IsNull}}" />
+              </StackPanel>
+
+              <Border Classes="section-divider" />
               <TextBlock Classes="muted" Text="{Binding ExternalToolsNote}" TextWrapping="Wrap" LineHeight="18" />
               <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="18"
                          Text="许可证说明：FreeMote（CC BY-NC-SA 4.0）不随 GalForge 分发；核心库保持 MIT。" />
@@ -1767,7 +1796,7 @@
 
     <!-- ===== Bottom Status Bar (26px, flat chrome) ===== -->
     <Border Grid.Row="2" Classes="status-bar">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
         <TextBlock Text="{Binding FooterText}" FontSize="11.5" Classes="secondary"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                    ToolTip.Tip="{Binding FooterText}" />
@@ -1799,7 +1828,18 @@
           </StackPanel>
         </Button>
 
-        <Button x:Name="ThemeToggleButton" Grid.Column="4" Classes="icon" Width="24" Height="24" MinWidth="24" MinHeight="24"
+        <Button x:Name="VersionUpdateButton" Grid.Column="4" Classes="ghost small"
+                MinHeight="20" Height="20" Padding="6,0" Margin="8,0,0,0"
+                VerticalAlignment="Center"
+                Click="OnOpenUpdateDialogClick"
+                AutomationProperties.Name="版本与检查更新"
+                ToolTip.Tip="查看当前版本或检查更新">
+          <TextBlock FontSize="11" Classes="mono muted"
+                     Classes.accent-text="{Binding ShowTopBarUpdateBadge}"
+                     Text="{Binding VersionFooterText}" VerticalAlignment="Center" />
+        </Button>
+
+        <Button x:Name="ThemeToggleButton" Grid.Column="5" Classes="icon" Width="24" Height="24" MinWidth="24" MinHeight="24"
                 Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right"
                 Command="{Binding ToggleThemeCommand}"
                 AutomationProperties.Name="切换主题"

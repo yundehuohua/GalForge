@@ -28,7 +28,8 @@ public sealed partial class MainWindowViewModel
     private void SaveSettings()
     {
         if (IsClosing || !_settingsLoaded) return;
-        var snapshot = new AppSettings(VgmstreamEnabled, VgmstreamPath, VgmstreamArgs, IsDarkTheme, IsRailExpanded);
+        var snapshot = new AppSettings(VgmstreamEnabled, VgmstreamPath, VgmstreamArgs, IsDarkTheme, IsRailExpanded,
+            AutoCheckUpdates, SkippedUpdateVersion);
         long version = Interlocked.Increment(ref _settingsVersion);
         var previous = _settingsWrite;
         _settingsWrite = Track(Task.Run(async () =>

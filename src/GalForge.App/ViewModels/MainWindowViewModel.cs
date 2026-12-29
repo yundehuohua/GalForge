@@ -313,8 +313,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ArchiveRepackService repackService,
         RecentPathsStore? recentStore = null,
         AppSettingsStore? settingsStore = null,
-        AudioPreviewService? audioPlayer = null)
+        AudioPreviewService? audioPlayer = null,
+        IAppUpdateService? updateService = null)
     {
+        _updateService = updateService ?? NullAppUpdateService.Instance;
+        CanApplyUpdateInPlace = _updateService.CanApplyInPlace;
+        UpdateInPlaceHint = _updateService.InPlaceUnavailableReason ?? string.Empty;
         _recentStore = recentStore ?? new();
         _settingsStore = settingsStore ?? new();
         // Default DI construction permits a headless host to inject isolated stores before initialization.
@@ -383,6 +387,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         VgmstreamEnabled = settings.VgmstreamEnabled;
         VgmstreamPath = settings.VgmstreamPath;
         VgmstreamArgs = settings.VgmstreamArgs;
+        AutoCheckUpdates = settings.AutoCheckUpdates;
+        SkippedUpdateVersion = settings.SkippedUpdateVersion;
         _settingsLoaded = true;
     }
 
@@ -393,7 +399,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (!_settingsLoaded) ApplySettings(_settingsStore.Load());
         _ = Track(LoadRecentAsync(_lifetime.Token));
         await _catalog.ReloadAsync(_lifetime.Token);
-        if (!IsClosing) RefreshCatalogCollections();
+        if (!IsClosing)
+        {
+            RefreshCatalogCollections();
+            if (AutoCheckUpdates && _updateService is not NullAppUpdateService)
+                _ = Track(RunAutoUpdateCheckAsync(_lifetime.Token));
+        }
     }
 
     private async Task LoadRecentAsync(CancellationToken ct)
@@ -485,6 +496,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         NotifyStudioCommands();
         NotifyAudioCommands();
         NotifyVideoCommands();
+        NotifyUpdateState();
     }
 
     public void ReportError(string message, bool isWarning = false)
@@ -783,6 +795,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _activeCts?.Cancel();
         _runtimeKeyCts?.Cancel();
+        ReleaseUpdateResources();
         IsBusy = false;
 
         try { _audioPlayer.Dispose(); }

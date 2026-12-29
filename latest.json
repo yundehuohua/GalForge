@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "version": "1.1.0",
+  "tag": "v1.1.0",
+  "publishedAt": "2026-12-30T00:00:00Z",
+  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.1.0",
+  "notes": [
+    "内置读取器扩展至 314 个归档/资源组、203 个图像与 43 个音频解码器。",
+    "新增 Unity 无 TypeTree 资源、.resource/.resS 流式视图与 FMOD FSB5 音频解码。",
+    "音频预览新增可拖动进度条与压缩 WAV 解码，支持自动逐层格式识别。"
+  ],
+  "winX64": {
+    "fileName": "GalForge-v1.1.0-win-x64.zip",
+    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.1.0/GalForge-v1.1.0-win-x64.zip",
+    "sha256": "80C865A2F58940E6C7082E052D8FF65604DA5721D5A3955AAC7E3A2353358068",
+    "sizeBytes": 62004194
+  }
+}

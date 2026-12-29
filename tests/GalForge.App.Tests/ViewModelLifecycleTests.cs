@@ -22,7 +22,8 @@ public sealed class ViewModelHost : IDisposable
     private readonly HeadlessUnitTestSession _session = HeadlessUnitTestSession.StartNew(typeof(ViewModelHost));
 
     public Task Run(Func<MainWindowViewModel, string, Task> test, IExternalToolRunner? runner = null,
-        ISpriteCompositor? compositor = null, Action<FormatRegistry>? configure = null) => _session.Dispatch<int>(async () =>
+        ISpriteCompositor? compositor = null, Action<FormatRegistry>? configure = null,
+        IAppUpdateService? updateService = null) => _session.Dispatch<int>(async () =>
     {
         var dir = Directory.CreateTempSubdirectory("GalForge-VM-");
         try
@@ -34,8 +35,12 @@ public sealed class ViewModelHost : IDisposable
             if (compositor is not null) services.AddSingleton(compositor);
             using var provider = services.BuildServiceProvider();
             configure?.Invoke(provider.GetRequiredService<FormatRegistry>());
-            await using var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(provider,
-                new RecentPathsStore(Path.Combine(path, "recent.json")), new AppSettingsStore(Path.Combine(path, "settings.json")));
+            await using var vm = updateService is null
+                ? ActivatorUtilities.CreateInstance<MainWindowViewModel>(provider,
+                    new RecentPathsStore(Path.Combine(path, "recent.json")), new AppSettingsStore(Path.Combine(path, "settings.json")))
+                : ActivatorUtilities.CreateInstance<MainWindowViewModel>(provider,
+                    new RecentPathsStore(Path.Combine(path, "recent.json")), new AppSettingsStore(Path.Combine(path, "settings.json")),
+                    updateService);
             await test(vm, path);
             return 0;
         }
