@@ -158,38 +158,38 @@ public sealed class NexasGrpImageDecoder() : ClassicImage("image.nexas.grp", "Ne
         switch (bpp)
         {
             case 8:
-            {
-                int palBase = raw.Length - 0x300;
-                for (int i = 0; i < pixels; i++)
                 {
-                    if ((i & 0xFFFF) == 0 && i > 0) c.CancellationToken.ThrowIfCancellationRequested();
-                    int cIdx = palBase + raw[i] * 3;
-                    int dp = i * 4;
-                    rgba[dp] = raw[cIdx];
-                    rgba[dp + 1] = raw[cIdx + 1];
-                    rgba[dp + 2] = raw[cIdx + 2];
-                    rgba[dp + 3] = 255;
+                    int palBase = raw.Length - 0x300;
+                    for (int i = 0; i < pixels; i++)
+                    {
+                        if ((i & 0xFFFF) == 0 && i > 0) c.CancellationToken.ThrowIfCancellationRequested();
+                        int cIdx = palBase + raw[i] * 3;
+                        int dp = i * 4;
+                        rgba[dp] = raw[cIdx];
+                        rgba[dp + 1] = raw[cIdx + 1];
+                        rgba[dp + 2] = raw[cIdx + 2];
+                        rgba[dp + 3] = 255;
+                    }
+                    break;
                 }
-                break;
-            }
             case 16:
-            {
-                bool is565 = version == 2;
-                for (int i = 0; i < pixels; i++)
                 {
-                    if ((i & 0xFFFF) == 0 && i > 0) c.CancellationToken.ThrowIfCancellationRequested();
-                    int v = U16(raw, i * 2);
-                    int dp = i * 4;
-                    int b = (v & 0x1F) * 255 / 31;
-                    int g = is565 ? ((v >> 5) & 0x3F) * 255 / 63 : ((v >> 5) & 0x1F) * 255 / 31;
-                    int r = is565 ? ((v >> 11) & 0x1F) * 255 / 31 : ((v >> 10) & 0x1F) * 255 / 31;
-                    rgba[dp] = (byte)r;
-                    rgba[dp + 1] = (byte)g;
-                    rgba[dp + 2] = (byte)b;
-                    rgba[dp + 3] = 255;
+                    bool is565 = version == 2;
+                    for (int i = 0; i < pixels; i++)
+                    {
+                        if ((i & 0xFFFF) == 0 && i > 0) c.CancellationToken.ThrowIfCancellationRequested();
+                        int v = U16(raw, i * 2);
+                        int dp = i * 4;
+                        int b = (v & 0x1F) * 255 / 31;
+                        int g = is565 ? ((v >> 5) & 0x3F) * 255 / 63 : ((v >> 5) & 0x1F) * 255 / 31;
+                        int r = is565 ? ((v >> 11) & 0x1F) * 255 / 31 : ((v >> 10) & 0x1F) * 255 / 31;
+                        rgba[dp] = (byte)r;
+                        rgba[dp + 1] = (byte)g;
+                        rgba[dp + 2] = (byte)b;
+                        rgba[dp + 3] = 255;
+                    }
+                    break;
                 }
-                break;
-            }
             case 24:
                 for (int i = 0; i < pixels; i++)
                 {
