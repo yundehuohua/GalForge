@@ -19,11 +19,12 @@
 
 ---
 
-GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NET 10 + Avalonia 12 + SkiaSharp 3`），旨在替代老旧工具并把**多引擎解包、图像/音频/脚本/骨骼动画预览、立绘差分合成与 PSD 导出**整合到同一个轻量工作台中。
+GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NET 10 + Avalonia 12 + SkiaSharp 3`），旨在替代老旧工具并把**多引擎解包、回封、图像/音频/脚本/骨骼动画预览、立绘差分合成与 PSD 导出**整合到同一个轻量工作台中。
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **314 个归档/资源组读取器、203 个图像解码器、43 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、1 个脚本/文本反汇编解码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **广泛引擎覆盖**：内置 **336 个归档/资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、1 个脚本/文本反汇编解码器与 9 个归档回封写入器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **主流引擎归档回封（Repack）**：支持 9 种主流格式（XP3、ZIP、Artemis PFS、BGI ARC、AdvHD ARC、CatSystem2 INT、NScripter NSA、Ren'Py RPA-3.0、Godot PCK v2），提供 CLI `pack` 命令与桌面端“打包封包…”弹窗，支持原子写入与取消清理。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
 - **纯 C# 骨骼动画预览**：内置 MIT 纯托管 Live2D Cubism 3/4/5（`.moc3`）与 Spine 3.x/4.x（`.json`/`.skel`）渲染器，无需闭源第三方 SDK 即可实时播放/拖动时间轴或 CLI 渲染 PNG 帧序列。
@@ -89,10 +90,11 @@ dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self
 | 分类 | 代表引擎 / 容器 | 典型附加能力 |
 | :--- | :--- | :--- |
 | **主流经典日系** | Kirikiri 2/Z (`.xp3`/`.tlg`/HXV4)、SiglusEngine (`.pck`/`.ovk`/`.g00`/`.owp`)、Artemis (`.pfs`)、BGI/Ethornell (`.arc`/CBG/`DSC`/`._bp`/`._bsi`/`bw`)、AdvHD (`.arc`/`.wip`/`.pna`)、CatSystem2 (`.int`/`.hg3`)、Lucifen (`.lpk`/`.elg`)、M2 PSB/E-mote (`.pimg`/`.psb`/`.mdf`) | 离线密钥/方案自动恢复与强校验、无损图像/音频转码、BGI 字节码反汇编、多层立绘坐标读取 |
-| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK 等 | 305 个经典归档读取器、203 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf`/`.bjr` 与魔数嗅探）、41 个音频解码器 |
+| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK 等 | 327 个经典归档读取器、212 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf`/`.bjr` 与魔数嗅探）、45 个音频解码器（含 CRI ADX type 8/9 加密流、HCA type 56 与 Entis MIO `LOT_ERI_MSS`） |
 | **现代跨平台引擎** | Unity (`.bundle`/`.unity3d`/`.assets`)、Unreal Engine (`PAK`/IoStore + MIT Kraken)、Electron/TyranoScript (`.asar`)、RPG Maker MV/MZ/XP/VX/Ace、Ren'Py (`.rpa` 受限 VM)、Godot (`.pck`)、ZIP/分卷 ZIP | Texture2D/Sprite 裁剪导出 PNG、流式大 `.assets` 打开、安全 `SafePickleReader` |
 | **骨骼动画与视频** | Live2D Cubism 3/4/5 (`.moc3`/`.model3.json`)、Spine 3.x/4.x (`.atlas`/`.json`/`.skel`)、常见与老引擎视频容器（MP4/MKV/AVI/WMV/MPEG-TS/Bink/USM/Entis MEI 等） | 纯 C# 实时骨骼播放/导出序列帧、视频魔数分类与安全临时副本外部播放 |
 | **立绘合成工作台** | `GalForge.Studio`（GUI 页签 + CLI `compose`） | 直通 Alpha 合成、智能分组、撤销/重做、自动边缘对齐、批量差分导出、分层 PSD 写入 |
+| **归档回封（Repack）** | 9 个主流写入器：`archive.xp3`、`archive.zip`、`archive.artemis.pfs`、`archive.bgi.arc`、`archive.advhd.arc`、`archive.catsystem2.int`、`archive.nscripter.nsa`、`archive.renpy.rpa`、`archive.godot.pck` | CLI `pack` 命令与桌面端“打包封包…”弹窗，支持原子写入与取消清理 |
 
 ---
 
@@ -114,6 +116,11 @@ dotnet run --project src/GalForge.Cli -c Release -- runtime-key "D:\Games\Sample
 # 立绘合成（分层 PSD / 批量差分导出）
 dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --output "hero.psd" --format psd --rle
 dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --output "batch_out" --batch
+
+# 归档回封 / Archive Repack
+dotnet run --project src/GalForge.Cli -c Release -- pack --list-formats
+dotnet run --project src/GalForge.Cli -c Release -- pack "unpacked_dir" --output "out.xp3"
+dotnet run --project src/GalForge.Cli -c Release -- pack "unpacked_dir" --output "data.arc" --format archive.bgi.arc --variant arc20
 ```
 
 ---
@@ -125,7 +132,7 @@ dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --outp
 - `src/GalForge.Engines.Classic` / `src/GalForge.Engines.Modern` — 经典与现代引擎实现
 - `src/GalForge.Studio` — 无头立绘合成、PSD、批量导出与自动对齐
 - `src/GalForge.Application` — `FormatRegistry`、`VirtualFileSystem`、`EngineDetector`、`ExtractionOrchestrator` 与 DI 注册
-- `src/GalForge.Cli` — 命令行工具（`schemes` / `detect` / `list` / `extract` / `runtime-key` / `compose` / `render-anim`）
+- `src/GalForge.Cli` — 命令行工具（`schemes` / `detect` / `list` / `extract` / `pack` / `runtime-key` / `compose` / `render-anim`）
 - `src/GalForge.App` — Avalonia 12 桌面端（5 页签：资源解包、立绘合成、密钥与方案、外部工具、诊断日志）
 - `native/GalForge.Probe` & `native/Proxies` — x64/x86 原生探针与启动前系统 DLL 代理源码（构建脚本见 `scripts/`）
 - `docs/FORMATS.md` — 完整格式支持矩阵与技术说明

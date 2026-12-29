@@ -2,7 +2,7 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**314 个归档和资源组读取器、203 个图像解码器、43 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）和 1 个文本解码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**336 个归档和资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、1 个文本解码器与 9 个归档回封写入器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ---
 
@@ -10,7 +10,7 @@
 
 Wave 6 已注册 87 个归档读取器、33 个图像解码器和 2 个音频解码器。涵盖 Leaf、KaGuYa、KID、LiLiM、MAGES、QLIE、SAS5、Xuse 等引擎的子格式，以及 KTX、GXT、XTX、AIFF、VOC。
 
-Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个音频解码器。另扩展既有 PAC VER-1.00 读取器。Patisserie RAW 包和它的独立帧各有一个注册项，对应清单中的同一项。各项的接入情况和限制见[完整核对表](CLASSIC_COVERAGE.md)。
+Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个音频解码器。另扩展既有 PAC VER-1.00 读取器。Patisserie RAW 包和它的独立帧各有一个注册项，对应清单中的同一项。随后完成全部 459 项核对并新增 35 个长尾注册项（22 个归档、9 个图像、4 个音频，覆盖 Abogado、Ads、AnimeGameSystem、BellDa、BlueGale、Cromwell、CsWare、DenSDK、elf、Ffa、Ism、Maika、NipponIchi、Seraphim、Slg、Sviu、Tanaka、Triangle、UMeSoft、Youkai 等 20 个经典引擎），现合计 **172 项已接入 / 287 项待核对**（涉及 80 个引擎目录）。各项的接入情况和限制见[完整核对表](CLASSIC_COVERAGE.md)。
 
 | 使用场景 | 已接入的格式与注意事项 |
 | --- | --- |
@@ -66,6 +66,10 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 
 自动恢复会严格校验多个音频帧的语法、填充位与解码结果，并拒绝异常饱和的噪声候选；仍无法确认时，预览会提示缺少参数，批量导出保留原始 HCA 文件并记录诊断。音频块校验只能检测数据损坏，不能证明所填密钥正确。格式合法但不匹配的密钥仍可能导致音频异常。请先低音量试听一项，再批量转换。
 
+#### CRIWARE ADX 加密音频
+
+`audio.cri.adx` 除支持未加密 ADX v3/v4 外，还通过 VGAudio 支持由调用方显式提供 `adx_key` 的 Type 8 与 Type 9 加密流（支持口令字符串、无符号数值密钥码或 `start,mult,inc` 参数三元组）。缺少密钥或参数无效时分别返回 `KeyRequired` / `ProtectedResource` 诊断；由于 ADX 本身不含认证标签，错误密钥仍可能解出失真音频，建议先低音量试听确认。
+
 ## 其他已接入的资源包
 
 打开游戏目录或单个封包即可使用。导出原文件时会保留引擎内部的图像、音频和脚本格式；需要 PNG / WAV / OGG / TXT 时可在界面勾选“自动转标准格式”或 CLI 使用 `--decode-images` / `--decode-scripts`。
@@ -91,7 +95,7 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 | Eushully AGE | ALF、AAI、SYS4INI.BIN、AGF；配套 `.XWM` | 打开索引后可预览并导出 AGF 图片（4/8 位调色板、24/32 位真彩色、LZSS、ACIF 透明度平面）；`.XWM`（Microsoft xWMA）音频可预览并解码导出 WAV |
 | Propeller | `MPK`、`MGR` 多帧图片 | `MPK` 支持索引后追加条目；`MGR` 支持 1–256 帧、Propeller LZSS 解压及每帧 BMP→PNG（`name#0000` 多帧输出） |
 | rUGP (âge) | `.rio`、`.rio.ici`（含 `.rio.002`/`.rio.003` 分卷）、`CS5i`、`CRip`/`CRip007`、旧式 AGES（`Cr6Ti`/`CRip008`）、`RHA` | 支持明文 RIO（`0x596E32CD`）与加密 `.rio.ici` 多分卷目录读取，内置 `CS5i`/`CRip`/`CRip007`/旧式 AGES 图像解码与 `RHA`→MP3 音频转换 |
-| Entis GLS | NOA、ERI / EMI、MIO | 支持嵌套目录、原始条目、ERISA-N 压缩，以及 `SimpleCrypt32`、`BSHF`、`ERISA-Crypt`、`BSHF+ERISA` 加密与伴生 EXE `IDR_COTOMI` / `*data.noa` 双层 MD5 自动口令派生；支持无损与有损 8×8 DCT / LOT ERI 图像，以及 `.mio`（`LOT_ERI` / `Lossless_ERI`）解码为 WAV |
+| Entis GLS | NOA、ERI / EMI、MIO | 支持嵌套目录、原始条目、ERISA-N 压缩，以及 `SimpleCrypt32`、`BSHF`、`ERISA-Crypt`、`BSHF+ERISA` 加密与伴生 EXE `IDR_COTOMI` / `*data.noa` 双层 MD5 自动口令派生；支持无损与有损 8×8 DCT / LOT ERI 图像，以及 `.mio`（`LOT_ERI` / `LOT_ERI_MSS` 立体声 / `Lossless_ERI`）解码为 WAV |
 | Unreal Engine | PAK、IoStore | PAK 支持 v1–v8、非冻结 v9、v10/v11 `FullDirectoryIndex` 及仅含 `PathHashIndex`；IoStore 支持本地未加密 v1–v8 `.utoc`/`.ucas`。压缩支持原始、zlib、gzip、LZ4、Zstd 及 MIT 纯托管 Oodle Kraken（其余 Oodle 子算法可通过绝对路径环境变量 `GALFORGE_OODLE_DLL` 显式指定） |
 | Live2D Cubism | `.model3.json`、`.model.json`、`.moc3`、`.moc`、`.motion3.json`、`.exp3.json` | 双击打开资源组可按清单导出贴图/动作/表情；内置纯 C# + SkiaSharp（MIT，无闭源 Cubism Core DLL）Cubism 3/4/5 骨骼变形与动画渲染器，支持桌面端实时预览/播放/时间轴拖动与 CLI `render-anim` 导出 PNG 帧序列 |
 | Spine | `.atlas`、`.atlas.txt`、`.json`、`.skel` | 静态图集可按区域还原旋转/裁切导出 PNG；内置纯 C# + SkiaSharp（MIT）Spine 3.x/4.x `.json` 与 4.x 二进制 `.skel` 骨骼动画渲染器，普通解包默认保留原始 `.json`/`.skel` 文件 |
@@ -152,8 +156,27 @@ Wave 7–10 本次新增 72 个归档读取器、47 个图像解码器和 12 个
 
 ### Entis GLS `.mio` 音频
 
-- 解析 `SoundInf` / `Stream` / `SoundStm` 分块后，按 ERISA 位流与 ERINA 自适应 Huffman 解码 16 位 PCM，支持 `LOT_ERI` 重叠加窗 DCT/LOT 与无损 8/16 位流，输出标准 WAV，供内置播放与“自动转标准格式”导出。
-- 尚未实现的 `LOT_ERI_MSS`（`0x105`）与 `Nemesis` 变体会返回明确的“不支持变体”错误，不会输出伪音频。
+- 解析 `SoundInf` / `Stream` / `SoundStm` 分块后，按 ERISA 位流与 ERINA 自适应 Huffman 解码 16 位 PCM，支持 `LOT_ERI`、`LOT_ERI_MSS`（`0x105` 立体声，含旋转与重叠处理）及无损 8/16 位流，输出标准 WAV，供内置播放与“自动转标准格式”导出。
+- 尚未实现的 `Nemesis`（`-16`）变体会返回明确的“不支持变体”错误（GARbro-Mod 参考实现自身亦未实现该路径），不会输出伪音频。
+
+### 归档回封（Repack）
+
+支持将本地目录重新打包为以下 9 种主流归档格式（写入均采用临时文件原子替换，支持取消并自动清理未完成临时文件）：
+
+| 格式 ID | 扩展名 | 支持特性 |
+| :--- | :--- | :--- |
+| `archive.xp3` | `.xp3` | XP3 v2、原始/zlib 压缩、Adler-32 |
+| `archive.zip` | `.zip` | Store / Deflate、UTF-8 文件名、CRC-32 |
+| `archive.artemis.pfs` | `.pfs` | v8（默认）/ v6（`--variant`） |
+| `archive.bgi.arc` | `.arc` | PackFile v1（默认）/ ARC20（`--variant`） |
+| `archive.advhd.arc` | `.arc` | UTF-16LE 分组（含脚本与 PSP） |
+| `archive.catsystem2.int` | `.int` | 明文 KIF |
+| `archive.nscripter.nsa` | `.nsa` | 原始 NSA |
+| `archive.renpy.rpa` | `.rpa` | RPA-3.0（pickle v2） |
+| `archive.godot.pck` | `.pck` | GDPC v2 + MD5 |
+
+- **命令行**：`galforge pack --list-formats` 查看可写格式；`galforge pack <input-dir> --output <archive-path> [--format <id>] [--compress|--no-compress] [--variant <name>] [--overwrite]` 执行回封。两种 `.arc` 格式存在歧义时必须显式指定 `--format`。
+- **桌面端**：点击顶部工具栏 **“打包封包…”** 打开 `RepackDialog`，选择源目录、目标文件、格式与可选变体/压缩开关即可打包。
 
 ### 运行时密钥提取（Windows，`GalForge.Application.RuntimeKeyExtractor`）
 
