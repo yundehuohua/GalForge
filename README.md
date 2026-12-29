@@ -13,7 +13,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](global.json)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#快速开始--quick-start)
 
-[立即下载 v1.1.0（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表](docs/FORMATS.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
+[立即下载 v1.2.0（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表](docs/FORMATS.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
 
 </div>
 
@@ -47,7 +47,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ### 1. 直接使用发布包（推荐）
 
-前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.1.0-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
+前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.2.0-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
 
 解压后**保留整个文件夹结构**，双击 **`GalForge.exe`** 即可使用（已内置 .NET 10 运行时，无需额外安装环境）。
 

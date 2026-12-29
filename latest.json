@@ -1,18 +1,19 @@
 {
   "schemaVersion": 1,
-  "version": "1.1.0",
-  "tag": "v1.1.0",
-  "publishedAt": "2026-12-30T00:00:00Z",
-  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.1.0",
+  "version": "1.2.0",
+  "tag": "v1.2.0",
+  "publishedAt": "2026-12-29T18:43:56Z",
+  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.2.0",
   "notes": [
-    "内置读取器扩展至 314 个归档/资源组、203 个图像与 43 个音频解码器。",
-    "新增 Unity 无 TypeTree 资源、.resource/.resS 流式视图与 FMOD FSB5 音频解码。",
-    "音频预览新增可拖动进度条与压缩 WAV 解码，支持自动逐层格式识别。"
+    "新增 9 个主流引擎归档回封（Repack）写入器、CLI pack 命令与桌面端打包弹窗。",
+    "新增应用内自动检测版本与 SHA-256 强校验自更新功能（支持原子替换与失败回滚）。",
+    "新增 35 个经典长尾格式读取器（总计 336 归档 / 212 图像 / 47 音频），并补齐 CRI ADX 加密流与 Entis MIO 立体声 LOT_ERI_MSS 解码。",
+    "按引擎拆分重构 ClassicWave 批处理模块并同步更新格式文档。"
   ],
   "winX64": {
-    "fileName": "GalForge-v1.1.0-win-x64.zip",
-    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.1.0/GalForge-v1.1.0-win-x64.zip",
-    "sha256": "80C865A2F58940E6C7082E052D8FF65604DA5721D5A3955AAC7E3A2353358068",
-    "sizeBytes": 62004194
+    "fileName": "GalForge-v1.2.0-win-x64.zip",
+    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.2.0/GalForge-v1.2.0-win-x64.zip",
+    "sha256": "5B90AC90B5182DEEB430DD306122263C66946212AAC39766BECEDA06201D1170",
+    "sizeBytes": 62087105
   }
 }
