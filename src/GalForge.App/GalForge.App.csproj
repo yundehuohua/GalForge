@@ -25,10 +25,8 @@
                    DisableCetCompat="$(_DisableCetCompat)" />
     <ItemGroup>
       <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.RelativePath)' == '$(AssemblyName).exe'" />
-      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'">
-        <RelativePath>symbols/%(ResolvedFileToPublish.RelativePath)</RelativePath>
-      </ResolvedFileToPublish>
-      <ResolvedFileToPublish Condition="'%(ResolvedFileToPublish.Extension)' != '.pdb' and !$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('data/'))">
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%(ResolvedFileToPublish.Extension)' == '.pdb'" />
+      <ResolvedFileToPublish Condition="!$([System.String]::Copy('%(ResolvedFileToPublish.RelativePath)').Replace('\','/').StartsWith('data/'))">
         <RelativePath>runtime/%(ResolvedFileToPublish.RelativePath)</RelativePath>
       </ResolvedFileToPublish>
       <ResolvedFileToPublish Include="$(_GalForgeLauncher)">
