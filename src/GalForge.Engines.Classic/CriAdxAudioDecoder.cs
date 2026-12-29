@@ -1,4 +1,7 @@
 // Format references: GARbro-Mod (MIT, morkt) ArcFormats/Cri/AudioADX.cs and Softpal/AudioBGM.cs.
+using System.Globalization;
+using VGAudio.Codecs.CriAdx;
+
 namespace GalForge.Engines.Classic;
 
 /// <summary>
@@ -60,8 +63,20 @@ public sealed class CriAdxAudioDecoder : IAudioDecoder
             if (source.Length < 20 || !TryParseHeader(source, source.Length, out AdxHeader header))
                 return Result<DecodedAudio>.Fail(DiagnosticCode.MalformedData, "Invalid CRI ADX header.", virtualName);
 
-            if (header.Flags != 0)
-                return Result<DecodedAudio>.Fail(DiagnosticCode.UnsupportedVariant, "Encrypted ADX streams are not supported.", virtualName);
+            CriAdxKey? key = null;
+            if (header.Flags is 8 or 9)
+            {
+                if (!context.Keys.TryGetValue(FormatId, "adx_key", out string? value))
+                    context.Keys.TryGetValue(EngineFamily, "adx_key", out value);
+                if (string.IsNullOrWhiteSpace(value))
+                    return KeyError(virtualName, header.Flags, DiagnosticCode.KeyRequired);
+                key = ParseKey(value, header.Flags);
+                if (key is null)
+                    return KeyError(virtualName, header.Flags, DiagnosticCode.ProtectedResource);
+            }
+            else if (header.Flags != 0)
+                return Result<DecodedAudio>.Fail(DiagnosticCode.UnsupportedVariant,
+                    $"Unsupported ADX flags {header.Flags}.", virtualName);
 
             long pcmBytes = checked((long)header.SampleCount * header.Channels * 2);
             int wavSize = Size(checked(WavHeaderSize + pcmBytes), context.Limits.MaxMemoryCacheBytes);
@@ -80,6 +95,14 @@ public sealed class CriAdxAudioDecoder : IAudioDecoder
             byte[] encoded = new byte[Size(encodedBytes, context.Limits.MaxMemoryCacheBytes)];
             await source.ReadExactlyAtAsync(dataOffset, encoded, context.CancellationToken).ConfigureAwait(false);
 
+            // ADX interleaves complete frames. Treat the stream as one sequence so
+            // VGAudio advances the key once per frame, including silent frames.
+            if (key is not null)
+            {
+                CriAdxEncryption.EncryptDecrypt([encoded], key, header.Flags, FrameBytes);
+                context.CancellationToken.ThrowIfCancellationRequested();
+            }
+
             byte[] wav = new byte[wavSize];
             WriteWavHeader(wav, header.SampleRate, header.Channels, checked((int)pcmBytes));
 
@@ -97,6 +120,9 @@ public sealed class CriAdxAudioDecoder : IAudioDecoder
                 for (int ch = 0; ch < header.Channels; ch++)
                 {
                     int scale = BinaryPrimitives.ReadInt16BigEndian(encoded.AsSpan(src, 2)) + 1;
+                    // ADX has no authentication tag. Reject impossible scales only.
+                    if (key is not null && scale is < 1 or > 0x2000)
+                        return KeyError(virtualName, header.Flags, DiagnosticCode.ProtectedResource);
                     int p0 = prev0[ch];
                     int p1 = prev1[ch];
 
@@ -135,6 +161,41 @@ public sealed class CriAdxAudioDecoder : IAudioDecoder
         {
             return Failure<DecodedAudio>(ex, virtualName);
         }
+    }
+
+    private Result<DecodedAudio> KeyError(string name, byte type, DiagnosticCode code)
+    {
+        string message = code == DiagnosticCode.KeyRequired
+            ? $"ADX type {type} requires an adx_key."
+            : $"Invalid adx_key or damaged ADX type {type} stream.";
+        string hint = type == 8 ? "Type 8 passphrase" : "Type 9 unsigned key code";
+        return Result<DecodedAudio>.Fail(code, message, name, requirement: new ProtectionRequirement(
+            FormatId, DisplayName, message, [new ProtectionParameterSpec("adx_key", "ADX key",
+                $"{hint} or start,mult,inc (decimal or 0x-prefixed).", IsSecret: true)]));
+    }
+
+    private static CriAdxKey? ParseKey(string value, byte type)
+    {
+        static bool Number(string input, out ulong n)
+        {
+            var text = input.AsSpan().Trim();
+            bool hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+            return ulong.TryParse(hex ? text[2..] : text, hex ? NumberStyles.AllowHexSpecifier : NumberStyles.None,
+                CultureInfo.InvariantCulture, out n);
+        }
+
+        if (value.Contains(','))
+        {
+            string[] parts = value.Split(',', 4);
+            if (parts.Length != 3 || !Number(parts[0], out ulong seed) ||
+                !Number(parts[1], out ulong mult) || !Number(parts[2], out ulong inc) ||
+                (seed | mult | inc) is 0 or > 0x7fff)
+                return null;
+            return new CriAdxKey((int)seed, (int)mult, (int)inc);
+        }
+        if (type == 9)
+            return Number(value, out ulong code) && code != 0 ? new CriAdxKey(code) : null;
+        return value.All(ch => ch is >= ' ' and <= '~') ? new CriAdxKey(value) : null;
     }
 
     private static bool TryParseHeader(IBinarySource source, long maxReadEnd, out AdxHeader header)

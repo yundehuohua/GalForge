@@ -83,6 +83,9 @@ Security audit: `dotnet list GalForge.sln package --vulnerable --include-transit
 
 - **GARbro-Mod** (MIT) provided additional archive and media layout references for Waves 6–10. The PW10 and Kaas sample tables in `ClassicAdditionalAudio.cs` are adapted from `ArcFormats/BellDa/AudioPW.cs` and `ArcFormats/Kaas/AudioKAAS.cs`, Copyright (C) 2017 by morkt.
 
+- **GARbro-Mod** (MIT, https://github.com/nanami5270/GARbro-Mod) supplied the stereo LOT rotation and overlap reference in `ArcFormats/Entis/MioDecoder.cs` and `ErisaMatrix.cs`. The long-tail readers follow the individual files listed in `docs/CLASSIC_COVERAGE.md` under Abogado, Ads, AnimeGameSystem, BellDa, BlueGale, Cromwell, CsWare, DenSDK, elf, Ffa, Ism, Maika, NipponIchi, Seraphim, Slg, Sviu, Tanaka, Triangle, UMeSoft and Youkai. The C1/D1/F1 and BPR decoders also reference `Maika/ArcMK2.cs`. The WV5 magnitude table is adapted from `Maika/AudioWV5.cs`, Copyright (C) 2018 by morkt. The GRX displacement table is adapted from `UMeSoft/ImageGRX.cs`.
+- **VGAudio 2.2.1** (MIT) supplies ADX type 8 and 9 key construction and processing for caller-supplied keys.
+
 ### GARbro and GARbro-Mod license
 
 The MIT License (MIT)
