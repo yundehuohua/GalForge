@@ -14,6 +14,14 @@ public abstract class ArchiveWriterBase(
     public string DefaultExtension => extension;
     public virtual IReadOnlyList<string> SupportedExtensions { get; } = [extension];
     public bool SupportsCompression => supportsCompression;
+    public virtual bool SupportsEncryption => false;
+    public IReadOnlyList<string> SupportedVariants { get; } = variants;
+    public virtual IReadOnlyList<string> EncryptionKeyNames => [];
+
+    protected sealed class ArchiveWriteException(DiagnosticCode code, string message) : Exception(message)
+    {
+        public DiagnosticCode Code => code;
+    }
 
     public async ValueTask<Result<ArchiveRepackSummary>> WriteAsync(
         IReadOnlyList<ArchiveWriteEntry> entries, Stream output, ArchiveWriteOptions options, OperationContext context)
@@ -39,10 +47,14 @@ public abstract class ArchiveWriterBase(
                 total += entry.Length;
             }
 
-            var session = new WriteSession(context, total);
+            var session = new WriteSession(context, total, FormatId, EngineFamily);
             await WriteArchiveAsync(entries, output, options, session).ConfigureAwait(false);
             context.CancellationToken.ThrowIfCancellationRequested();
             return Result<ArchiveRepackSummary>.Ok(new(FormatId, Destination(output, options), entries.Count, total, output.Length));
+        }
+        catch (ArchiveWriteException ex)
+        {
+            return Result<ArchiveRepackSummary>.Fail(ex.Code, ex.Message);
         }
         catch (OverflowException ex)
         {
@@ -65,18 +77,84 @@ public abstract class ArchiveWriterBase(
     protected abstract ValueTask WriteArchiveAsync(
         IReadOnlyList<ArchiveWriteEntry> entries, Stream output, ArchiveWriteOptions options, WriteSession session);
 
-    protected sealed class WriteSession(OperationContext context, long total)
+    protected sealed class WriteSession(OperationContext context, long total, string formatId, string engineFamily)
     {
         private readonly byte[] _buffer = new byte[64 * 1024];
         private long _completed;
+        public OperationContext Context => context;
         public CancellationToken Token => context.CancellationToken;
         public ResourceLimits Limits => context.Limits;
+
+        public void ReportDiagnostic(DiagnosticMessage message) => context.Diagnostics.Report(message);
+
+        public string? TryGetKey(string keyName, ArchiveWriteOptions options)
+        {
+            bool preserveWhitespace = string.Equals(keyName, "zip_password", StringComparison.OrdinalIgnoreCase);
+
+            string? Normalize(string? raw)
+            {
+                if (preserveWhitespace)
+                    return string.IsNullOrEmpty(raw) ? null : raw;
+                return string.IsNullOrWhiteSpace(raw) ? null : raw.Trim();
+            }
+
+            if (options.ExtraOptions is { } extra)
+            {
+                if (extra.TryGetValue(keyName, out string? direct))
+                    return Normalize(direct);
+                foreach (var (k, v) in extra)
+                {
+                    if (string.Equals(k, keyName, StringComparison.OrdinalIgnoreCase))
+                        return Normalize(v);
+                }
+            }
+
+            if (context.Keys.TryGetValue(formatId, keyName, out string? value) ||
+                context.Keys.TryGetValue(engineFamily, keyName, out value))
+            {
+                return Normalize(value);
+            }
+
+            return null;
+        }
 
         public void CheckIndex(long length)
         {
             Token.ThrowIfCancellationRequested();
             if (length > Limits.MaxIndexBytes || length > Array.MaxLength)
                 throw new OverflowException("Archive index exceeds the configured size limit.");
+        }
+
+        public async ValueTask<byte[]> ReadAllBytesAsync(ArchiveWriteEntry entry, long? maxBytes = null)
+        {
+            Token.ThrowIfCancellationRequested();
+            long limit = Math.Min(maxBytes ?? Limits.MaxMemoryCacheBytes, Array.MaxLength);
+            if (entry.Length < 0 || entry.Length > limit)
+                throw new OverflowException($"Entry '{entry.RelativePath}' exceeds the memory budget ({entry.Length} > {limit}).");
+
+            var validated = SafePathValidator.ValidateRootPath(entry.SourcePath);
+            if (!validated.IsSuccess) throw new IOException(validated.Error!.Message);
+            await using var input = new FileStream(entry.SourcePath, FileMode.Open, FileAccess.Read, FileShare.Read,
+                1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+            if (input.Length != entry.Length)
+                throw new IOException($"Source size changed: {entry.RelativePath}");
+
+            byte[] data = entry.Length == 0 ? [] : new byte[(int)entry.Length];
+            int offset = 0;
+            do
+            {
+                int count = (int)Math.Min(_buffer.Length, entry.Length - offset);
+                if (count > 0)
+                    await input.ReadExactlyAsync(data.AsMemory(offset, count), Token).ConfigureAwait(false);
+                offset += count;
+                _completed += count;
+                context.Progress?.Report(new("pack.write", _completed, total, entry.RelativePath));
+                Token.ThrowIfCancellationRequested();
+            } while (offset < entry.Length);
+
+            if (input.Length != entry.Length)
+                throw new IOException($"Source size changed: {entry.RelativePath}");
+            return data;
         }
 
         public async ValueTask CopyAsync(ArchiveWriteEntry entry, Stream destination,

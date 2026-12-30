@@ -1552,22 +1552,27 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         }
     }
 
+    internal static IXp3Transform ResolveKeyTransform(string? xor, string? json, ResourceLimits limits)
+    {
+        if (xor != null)
+        {
+            string text = xor.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? xor[2..] : xor;
+            Require(text.Length is > 0 and <= 8192);
+            if (text.Length is 1 or 3 && byte.TryParse(text, out byte single)) return new Xor([single]);
+            if (text.Length == 1 && Uri.IsHexDigit(text[0])) text = "0" + text;
+            return new Xor(Convert.FromHexString(text));
+        }
+        Size(json!.Length, limits.MaxMetadataBytes);
+        return Xp3CryptoScheme.Parse(json);
+    }
+
     private IXp3Transform FromKeys(OperationContext c)
     {
         string? xor = Key(c, "xp3_xor_key"), json = Key(c, "xp3_cxdec_scheme");
         if (xor == null && json == null) throw Protected(true, "xp3_xor_key", "xp3_cxdec_scheme");
         try
         {
-            if (xor != null)
-            {
-                string text = xor.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? xor[2..] : xor;
-                Require(text.Length is > 0 and <= 8192);
-                if (text.Length is 1 or 3 && byte.TryParse(text, out byte single)) return new Xor([single]);
-                if (text.Length == 1 && Uri.IsHexDigit(text[0])) text = "0" + text;
-                return new Xor(Convert.FromHexString(text));
-            }
-            Size(json!.Length, c.Limits.MaxMetadataBytes);
-            return Xp3CryptoScheme.Parse(json);
+            return ResolveKeyTransform(xor, json, c.Limits);
         }
         catch (Exception e) when (BadInput(e) || e is InvalidOperationException or KeyNotFoundException
                                        or FormatException or InvalidDataException

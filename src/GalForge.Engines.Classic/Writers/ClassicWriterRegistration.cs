@@ -11,5 +11,16 @@ public static class ClassicWriterRegistration
         register(new AdvHdArcArchiveWriter());
         register(new CatSystem2IntArchiveWriter());
         register(new NScripterNsaArchiveWriter());
+        register(new EscudeArcArchiveWriter());
+        register(new MajiroArcArchiveWriter());
+        register(new SoftPalPacArchiveWriter());
+        register(new YuRisYpfArchiveWriter());
+        register(new YukaYkcArchiveWriter());
+        register(new LiarXflArchiveWriter());
+        register(new SilkysArcArchiveWriter());
+        register(new GameDatArchiveWriter());
+        register(new HunexHfaArchiveWriter());
+        register(new MagesMpkArchiveWriter());
+        register(new SiglusPckArchiveWriter());
     }
 }

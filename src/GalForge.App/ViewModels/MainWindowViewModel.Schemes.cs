@@ -603,6 +603,7 @@ public sealed partial class MainWindowViewModel
         BuiltInSchemes.ReplaceAll(_catalog.BuiltIn.Schemes);
         KeyedSchemes.ReplaceAll(_catalog.BuiltIn.Schemes.Where(s => s.Parameters.Count > 0));
         UserOverrides.ReplaceAll(_catalog.UserOverrides);
+        RefreshRepackSchemeOptions();
         ApplySchemeFilter();
     }
 

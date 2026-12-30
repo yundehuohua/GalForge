@@ -325,7 +325,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (settingsStore is not null) ApplySettings(settingsStore.Load());
         _registry = registry;
         _repackService = repackService;
-        SelectedRepackWriter = registry.ArchiveWriters.FirstOrDefault();
         _previewLoader = new ResourcePreviewLoader(registry);
         _detector = detector;
         _extractor = extractor;
@@ -335,6 +334,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _compositor = compositor;
         _runtimeKeyExtractor = runtimeKeyExtractor;
         _diagSink = new ForwardingDiagnosticSink(this);
+        SelectedRepackWriter = registry.ArchiveWriters.FirstOrDefault();
 
         _audioPlayer = audioPlayer ?? new AudioPreviewService();
         _audioTimer.Tick += UpdateAudioPosition;

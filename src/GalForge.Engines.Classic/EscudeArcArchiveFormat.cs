@@ -150,7 +150,7 @@ public sealed class EscudeArcArchiveFormat()
         return new Item(entryName, offset, size, size);
     }
 
-    private static uint NextKey(ref uint seed)
+    internal static uint NextKey(ref uint seed)
     {
         seed ^= 0x65AC9365u;
         seed ^= (((seed >> 1) ^ seed) >> 3) ^ (((seed << 1) ^ seed) << 3);

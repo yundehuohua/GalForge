@@ -21,6 +21,11 @@ internal interface IXp3HashAfterCrypt
     bool HashAfterCrypt { get; }
 }
 
+internal interface IXp3EncryptTransform
+{
+    void ApplyEncrypt(Span<byte> file, uint checksum);
+}
+
 internal static class Xp3CryptoScheme
 {
     private const int CxControlWordCount = 0x400;
@@ -604,7 +609,7 @@ internal static class Xp3CryptoScheme
         }
     }
 
-    private sealed class MizukakeTransform : IXp3Transform, IXp3HashAfterCrypt
+    private sealed class MizukakeTransform : IXp3Transform, IXp3HashAfterCrypt, IXp3EncryptTransform
     {
         public static readonly MizukakeTransform Instance = new();
         public bool HashAfterCrypt => true;
@@ -615,6 +620,14 @@ internal static class Xp3CryptoScheme
             for (int i = 0; i < file.Length; i++) file[i] ^= 0xB6;
             if (file.Length > 0x3F82) file[0x3F82] ^= 1;
             if (file.Length > 0x83) file[0x83] ^= 3;
+        }
+
+        public void ApplyEncrypt(Span<byte> file, uint checksum)
+        {
+            if (file.Length > 0x83) file[0x83] ^= 3;
+            if (file.Length > 0x3F82) file[0x3F82] ^= 1;
+            for (int i = 0; i < file.Length; i++) file[i] ^= 0xB6;
+            if (file.Length > 0x103) file[0x103] = unchecked((byte)(file[0x103] + 1));
         }
     }
 
@@ -757,7 +770,7 @@ internal static class Xp3CryptoScheme
         }
     }
 
-    private sealed class NinkiSeiyuuTransform : IXp3Transform, IXp3StreamingTransform
+    private sealed class NinkiSeiyuuTransform : IXp3Transform, IXp3StreamingTransform, IXp3EncryptTransform
     {
         private readonly byte[] _tbl2;
         private readonly byte[] _tbl3;
@@ -770,6 +783,24 @@ internal static class Xp3CryptoScheme
 
         public void Apply(Span<byte> file, uint checksum) =>
             ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyEncrypt(Span<byte> file, uint checksum)
+        {
+            if (file.Length == 0) return;
+            Span<byte> tbl1 = stackalloc byte[31];
+            uint v48 = checksum & 0x7FFFFFFFu;
+            for (int i = 0; i < 31; i++)
+            {
+                tbl1[i] = (byte)v48;
+                v48 = (v48 >> 8) | ((uint)(byte)v48 << 23);
+            }
+            for (int i = 0; i < file.Length; i++)
+            {
+                int tIndex = i % 0x3D;
+                byte value = unchecked((byte)(file[i] - (byte)(_tbl2[tIndex] ^ _tbl3[tIndex])));
+                file[i] = (byte)(value ^ tbl1[i % 0x1F]);
+            }
+        }
 
         public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {
@@ -892,7 +923,7 @@ internal static class Xp3CryptoScheme
     private sealed class ProfileTransform(
         string profile,
         uint Seed = 0,
-        byte StripeKey = 0) : IXp3Transform, IXp3StreamingTransform
+        byte StripeKey = 0) : IXp3Transform, IXp3StreamingTransform, IXp3EncryptTransform
     {
         private static readonly byte[] AlteredPinkKeyTable =
         [
@@ -916,6 +947,76 @@ internal static class Xp3CryptoScheme
 
         public void Apply(Span<byte> file, uint checksum) =>
             ApplyRange(file, 0, file.Length, checksum);
+
+        public void ApplyEncrypt(Span<byte> file, uint checksum)
+        {
+            if (file.Length == 0) return;
+            switch (profile)
+            {
+                case "flyingshine":
+                {
+                    int shift = (int)(checksum & 0xFFu);
+                    if (shift == 0) shift = 0x0F;
+                    byte xor = (byte)(checksum >> 8);
+                    if (xor == 0) xor = 0xF0;
+                    for (int i = 0; i < file.Length; i++)
+                        file[i] = (byte)(RotByteL(file[i], shift) ^ xor);
+                    break;
+                }
+                case "dieselmine":
+                {
+                    byte key = (byte)checksum;
+                    byte k1 = unchecked((byte)(21 * key));
+                    byte k2 = unchecked((byte)(-32 * key));
+                    byte k3 = unchecked((byte)(43 * key));
+                    byte k4 = unchecked((byte)(-54 * key));
+                    for (int i = 0; i < file.Length; i++)
+                    {
+                        if (i < 123) file[i] ^= k1;
+                        else if (i < 246) file[i] = unchecked((byte)(file[i] - k2));
+                        else if (i < 369) file[i] ^= k3;
+                        else file[i] = unchecked((byte)(file[i] - k4));
+                    }
+                    break;
+                }
+                case "seiten":
+                {
+                    for (int i = 0; i < file.Length; i++)
+                    {
+                        uint key = checksum ^ (uint)i;
+                        byte v = file[i];
+                        if ((key & 8) != 0)
+                            v = unchecked((byte)(v + (byte)(key >> (int)(key & 0x10))));
+                        if ((key & 4) != 0)
+                            v = unchecked((byte)(v - (byte)key));
+                        if ((key & 2) != 0)
+                        {
+                            int shift = (int)(key & 0x18);
+                            uint ebx = key >> shift;
+                            shift &= 8;
+                            v ^= (byte)(ebx | (key >> shift));
+                        }
+                        file[i] = v;
+                    }
+                    break;
+                }
+                case "pinpoint":
+                    for (int i = 0; i < file.Length; i++)
+                    {
+                        int bits = BitOperations.PopCount(file[i]);
+                        if (bits != 0)
+                            file[i] = RotByteR(file[i], bits);
+                    }
+                    break;
+                case "stripe":
+                    for (int i = 0; i < file.Length; i++)
+                        file[i] = (byte)(unchecked((byte)(file[i] - 1)) ^ StripeKey);
+                    break;
+                default:
+                    Apply(file, checksum);
+                    break;
+            }
+        }
 
         public void ApplyRange(Span<byte> data, long offset, long totalLength, uint checksum)
         {

@@ -392,6 +392,7 @@ public sealed partial class MainWindow : Window
             if (Vm is not { CanOpenRoot: true } vm) return;
             vm.RepackOverwrite = false;
             vm.RepackMessage = string.Empty;
+            vm.RefreshRepackSchemeOptions();
             await new RepackDialog { DataContext = vm }.ShowDialog(this);
         }, "打包封包");
 
