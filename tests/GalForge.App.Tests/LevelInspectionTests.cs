@@ -3,10 +3,12 @@ using System.IO.Compression;
 using System.Text;
 using GalForge.App.Presentation;
 using GalForge.App.ViewModels;
+using GalForge.Application;
 using GalForge.Core.Archives;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace GalForge.App.Tests;
 
@@ -146,6 +148,67 @@ public sealed class LevelInspectionTests(ViewModelHost host)
         Assert.Equal(InspectorState.Video, vm.InspectorState);
         Assert.True(vm.VideoRequiresSpecializedPlayer);
         Assert.False(vm.CanOpenVideoExternally);
+    });
+
+    [Fact]
+    public Task ArtemisScenarioAstIsClassifiedAsTextNotSpriteMetadata() => host.Run(async (vm, dir) =>
+    {
+        const string scenario = """
+            astver = 2.0
+            astname = "ast"
+            ast = {
+                ["0061_00001"] = {
+                    {"savetitle", text="Common Route"},
+                    {"bg", speed=80000, file="bg01a", path=":bg/", x2=0, y2=360, x=0, y=-360, ax=1280, ay=720, bx=-640, by=-360},
+                    {"bgm", file="bgm01"},
+                    {"text"},
+                    text = { ja = { { name = {"A"}, "「……」", {"rt2"} } } },
+                    linknext = "0061_00002",
+                    line = 22,
+                },
+            }
+            """;
+        const string ipt = """sprite={ file="eye.png", x=-3, y=4, width=6, height=7 }""";
+        const string panelAst = """{storage='eye.png', left:-3, top:4, width:6, height:7}""";
+
+        byte[] scenarioBytes = Encoding.UTF8.GetBytes(scenario);
+        byte[] iptBytes = Encoding.UTF8.GetBytes(ipt);
+        byte[] panelAstBytes = Encoding.UTF8.GetBytes(panelAst);
+
+        string zipPath = Path.Combine(dir, "sample.zip");
+        using (var archive = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            Write(archive, "script/01_common58.ast", scenarioBytes);
+            Write(archive, "sprite/hero.ipt", iptBytes);
+        }
+
+        Assert.True(await vm.OpenPathAsync(zipPath), vm.StatusText);
+        var astNode = vm.VisibleEntries.Single(n => n.DisplayPath == "script/01_common58.ast");
+        Assert.True(astNode.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewText));
+        Assert.False(astNode.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata));
+        Assert.Equal("text.nscripter", astNode.ContentFormatId);
+        Assert.Equal("文本", UiFormat.KindLabel(astNode));
+        Assert.False(UiFormat.CanSendToStudio(astNode));
+
+        var iptNode = vm.VisibleEntries.Single(n => n.DisplayPath == "sprite/hero.ipt");
+        Assert.True(iptNode.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata));
+        Assert.Equal("立绘元数据", UiFormat.KindLabel(iptNode));
+        Assert.True(UiFormat.CanSendToStudio(iptNode));
+
+        string hostDir = Path.Combine(dir, "host");
+        Directory.CreateDirectory(Path.Combine(hostDir, "script"));
+        Directory.CreateDirectory(Path.Combine(hostDir, "sprite"));
+        await File.WriteAllBytesAsync(Path.Combine(hostDir, "script", "01_common58.ast"), scenarioBytes);
+        await File.WriteAllBytesAsync(Path.Combine(hostDir, "sprite", "hero.ipt"), iptBytes);
+        await File.WriteAllBytesAsync(Path.Combine(hostDir, "sprite", "panel.ast"), panelAstBytes);
+
+        using var provider = GalForgeServices.BuildServiceProvider();
+        var detector = provider.GetRequiredService<EngineDetector>();
+        var report = await detector.InspectDirectoryAsync(hostDir, OperationContext.Default);
+        Assert.True(report.IsSuccess, report.Error?.Message);
+        Assert.Contains("sprite/hero.ipt", report.Value.SpriteMetadataPaths);
+        Assert.Contains("sprite/panel.ast", report.Value.SpriteMetadataPaths);
+        Assert.DoesNotContain("script/01_common58.ast", report.Value.SpriteMetadataPaths);
     });
 
     private static byte[] BuildXorProtectedXp3(string name, byte[] plain, byte key)

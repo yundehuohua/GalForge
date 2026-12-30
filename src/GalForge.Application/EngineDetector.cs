@@ -1,6 +1,7 @@
 using GalForge.Core.Catalog;
 using GalForge.Core.IO;
 using GalForge.Core.Operations;
+using GalForge.Core.Studio;
 using GalForge.Infrastructure.IO;
 using GalForge.Infrastructure.Security;
 
@@ -84,7 +85,7 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
 
             string rel = isSingleFile ? Path.GetFileName(file) : Path.GetRelativePath(fullPath, file).Replace('\\', '/');
             string ext = Path.GetExtension(file).ToLowerInvariant();
-            if (ext is ".pimg" or ".pbd" or ".ipt" or ".ast" or ".sinfo" or ".g00" or ".hg3" or ".pna" or ".pgd" or ".gyu" or ".rct" or ".rc8")
+            if (ext is ".pimg" or ".pbd" or ".ipt" or ".sinfo" or ".g00" or ".hg3" or ".pna" or ".pgd" or ".gyu" or ".rct" or ".rc8")
             {
                 spriteMetadataPaths.Add(rel);
             }
@@ -131,6 +132,11 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
                             "已识别 TS00 图像，暂不支持预览或转换。");
                     }
                     continue;
+                }
+
+                if (ext == ".ast" && matches.Any(m => m.Probe is ISpriteMetadataReader))
+                {
+                    spriteMetadataPaths.Add(rel);
                 }
 
                 var best = matches[0];

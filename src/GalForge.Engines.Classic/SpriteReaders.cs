@@ -192,12 +192,49 @@ public sealed class ArtemisSpriteMetadataReader() : SpriteReader("metadata.artem
     private static readonly Regex Fields = new("""(?<key>[a-z_]+)\s*[:=]\s*(?:"(?<value>[^"]+)"|'(?<value>[^']+)'|(?<value>[-.\w/\\]+))""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
-        Extension(name) && Rows(Text(s, limits.MaxProbeBytes, true)).Any(IsLayer);
+    private static readonly Regex ScenarioMarker = new("""\b(?:astver|astname|linknext|linkback)\s*=|\b(?:ast|text|block_\d+)\s*=\s*\{|\{\s*["'](?:text|savetitle|bgm|se|vo|cgdel|fgdel|fgact|msgoff|msgon|extrans|quake|movie|select|excall|exreturn|rt2|ruby)["']\s*[,}]""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    private static bool IsLayer(JsonObject row) =>
-        (row["file"] ?? row["storage"] ?? row["filename"] ?? row["source"] ?? row["name"]) != null &&
-        (row["x"] ?? row["left"]) != null && (row["y"] ?? row["top"]) != null;
+    private static readonly Regex ScenarioStageCommand = new("""^\s*["'](?:bg|fg|fg2|cg|ev)["']\s*,""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    private static readonly Regex ScenarioStageAttr = new("""\b(?:path\s*=\s*["']:|(?:speed|time|sync|ch|mx|my)\s*=)""",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    {
+        if (!Extension(name)) return false;
+        string text = Text(s, limits.MaxProbeBytes, true);
+        return !IsScenarioScript(name, text) && Rows(text).Any(IsLayer);
+    }
+
+    private static bool IsScenarioScript(string name, string text)
+    {
+        if (ScenarioMarker.IsMatch(text)) return true;
+        bool isAst = Path.GetExtension(name).Equals(".ast", StringComparison.OrdinalIgnoreCase);
+        foreach (string fragment in text.Split(['{', '}'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (ScenarioStageCommand.IsMatch(fragment) && (isAst || ScenarioStageAttr.IsMatch(fragment)))
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsInt(JsonNode? node) =>
+        node is JsonValue v && int.TryParse(v.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
+
+    private static bool OptionalInt(JsonObject row, string key) =>
+        row[key] is null || IsInt(row[key]);
+
+    private static bool IsLayer(JsonObject row)
+    {
+        string? source = (row["file"] ?? row["storage"] ?? row["filename"] ?? row["source"] ?? row["name"])?.ToString();
+        return !string.IsNullOrWhiteSpace(source) &&
+               (row["x"] ?? row["left"]) != null && (row["y"] ?? row["top"]) != null &&
+               OptionalInt(row, "x") && OptionalInt(row, "left") &&
+               OptionalInt(row, "y") && OptionalInt(row, "top") &&
+               OptionalInt(row, "width") && OptionalInt(row, "height");
+    }
 
     private static IEnumerable<JsonObject> Rows(string text)
     {
@@ -216,16 +253,18 @@ public sealed class ArtemisSpriteMetadataReader() : SpriteReader("metadata.artem
 
     protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
     {
+        string text = Text(s, c.Limits.MaxMetadataBytes);
+        Require(!IsScenarioScript(name, text), "Artemis scenario script is not sprite metadata.");
         var layers = new JsonArray();
         var root = new JsonObject { ["layers"] = layers };
-        foreach (var row in Rows(Text(s, c.Limits.MaxMetadataBytes)))
+        foreach (var row in Rows(text))
         {
             if (IsLayer(row))
             {
                 Size(layers.Count + 1L, c.Limits.MaxEntryCount);
                 layers.Add(row);
             }
-            else if (row["width"] != null && row["height"] != null)
+            else if (IsInt(row["width"]) && IsInt(row["height"]))
             {
                 root["width"] = row["width"]!.DeepClone();
                 root["height"] = row["height"]!.DeepClone();

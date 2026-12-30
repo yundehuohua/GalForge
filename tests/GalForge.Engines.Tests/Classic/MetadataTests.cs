@@ -93,6 +93,73 @@ public class MetadataTests
         Assert.Equal(DiagnosticCode.MalformedData, (await reader.ReadAsync("sprite.psb", bad, Default)).Error!.Code);
     }
 
+    [Fact]
+    public async Task ArtemisScenarioScriptsAreRejectedAsSpriteMetadata()
+    {
+        var metadataReader = new ArtemisSpriteMetadataReader();
+        var textDecoder = new NScripterTextDecoder();
+
+        const string scenario = """
+            astver = 2.0
+            astname = "ast"
+            ast = {
+                ["0061_00001"] = {
+                    {"savetitle", text="Common Route"},
+                    {"bg", speed=80000, file="bg01a", path=":bg/", x2=0, y2=360, x=0, y=-360, ax=1280, ay=720, bx=-640, by=-360},
+                    {"bgm", file="bgm01"},
+                    {"text"},
+                    text = {
+                        ja = {
+                            { name = {"A"}, "「……」", {"rt2"} },
+                        },
+                    },
+                    linknext = "0061_00002",
+                    line = 22,
+                },
+            }
+            """;
+        using var scenarioSource = new MemoryBinarySource(Encoding.UTF8.GetBytes(scenario));
+        Assert.False(metadataReader.Probe("01_common58.ast", scenarioSource, Default.Limits).IsMatch);
+        Assert.False((await metadataReader.ReadAsync("01_common58.ast", scenarioSource, Default)).IsSuccess);
+        Assert.True(textDecoder.Probe("01_common58.ast", scenarioSource, Default.Limits).IsMatch);
+        var decoded = await textDecoder.DecodeAsync("01_common58.ast", scenarioSource, Default);
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        Assert.Contains("Common Route", decoded.Value.Text);
+
+        foreach (string snippet in new[]
+                 {
+                     """{"bg", speed=80000, file="bg01a", path=":bg/", x=0, y=-360}""",
+                     """{"fg", ch="hero", file="ch01", x=10, y=20}"""
+                 })
+        {
+            using var snippetSource = new MemoryBinarySource(Encoding.UTF8.GetBytes(snippet));
+            Assert.False(metadataReader.Probe("stage.ast", snippetSource, Default.Limits).IsMatch);
+            Assert.False((await metadataReader.ReadAsync("stage.ast", snippetSource, Default)).IsSuccess);
+        }
+
+        foreach (string invalidCoords in new[]
+                 {
+                     """{ file="eye.png", x="center", y=4 }""",
+                     """{ file="eye.png", x=1.5, y=4 }"""
+                 })
+        {
+            using var invalidSource = new MemoryBinarySource(Encoding.UTF8.GetBytes(invalidCoords));
+            Assert.False(metadataReader.Probe("panel.ipt", invalidSource, Default.Limits).IsMatch);
+        }
+
+        const string ipt = """
+            ipt = {
+                version = 103,
+                mode = "diff",
+                { "face01", file = "chr01_f01.png", x = 120, y = 80, width = 200, height = 150 },
+            }
+            """;
+        var parsed = await Read(metadataReader, "chr01.ipt", Encoding.UTF8.GetBytes(ipt));
+        var layer = Assert.Single(parsed.Layers);
+        Assert.Equal("chr01_f01.png", layer.SourceRef);
+        Assert.Equal((120, 80), (layer.OffsetX, layer.OffsetY));
+    }
+
     private static byte[] Document(int version)
     {
         string[] keys = ["width", "height", "layers", "layer_id", "group_layer_id", "visible", "opacity",
