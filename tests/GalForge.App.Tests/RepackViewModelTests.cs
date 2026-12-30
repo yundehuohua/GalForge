@@ -13,7 +13,7 @@ public sealed class RepackViewModelTests(ViewModelHost host)
     [Fact]
     public Task CommandCreatesArchiveAndProtectsExistingOutput() => host.Run(async (vm, dir) =>
     {
-        Assert.Equal(9, vm.ArchiveWriters.Count);
+        Assert.Equal(20, vm.ArchiveWriters.Count);
         Assert.False(vm.RepackCommand.CanExecute(null));
         vm.SelectedRepackWriter = Assert.Single(vm.ArchiveWriters, w => w.FormatId == "archive.zip");
         Assert.True(vm.RepackCompress);
@@ -53,6 +53,57 @@ public sealed class RepackViewModelTests(ViewModelHost host)
         vm.SelectedRepackWriter = Assert.Single(vm.ArchiveWriters, w => w.FormatId == "archive.xp3");
         Assert.Empty(vm.RepackVariant);
         Assert.False(vm.HasRepackVariant);
+        Assert.True(vm.HasRepackEncryption);
+        Assert.True(vm.HasMultipleRepackKeys);
+    });
+
+    [Fact]
+    public Task EncryptionUiVisibilityAndSavedSchemePrefill() => host.Run(async (vm, dir) =>
+    {
+        string overridesPath = Path.Combine(dir, "overrides.json");
+        File.WriteAllText(overridesPath, """
+            [
+              {
+                "id": "ov-xp3-1",
+                "label": "My XP3 Key",
+                "engineId": "archive.xp3",
+                "matchGameFolder": "MyGame",
+                "parameters": {
+                  "xp3_xor_key": "0x5A"
+                },
+                "exactFolderMatch": false
+              }
+            ]
+            """);
+        await vm.InitializeAsync();
+
+        vm.SelectedRepackWriter = Assert.Single(vm.ArchiveWriters, w => w.FormatId == "archive.majiro.arc");
+        Assert.False(vm.HasRepackEncryption);
+        Assert.True(vm.HasRepackVariant);
+        Assert.Contains("v2", vm.RepackVariantHint);
+        Assert.Contains("v3", vm.RepackVariantHint);
+
+        vm.SelectedRepackWriter = Assert.Single(vm.ArchiveWriters, w => w.FormatId == "archive.xp3");
+        Assert.True(vm.HasRepackEncryption);
+        Assert.True(vm.HasMultipleRepackKeys);
+        var saved = Assert.Single(vm.RepackSchemeOptions, o => o.Override?.Id == "ov-xp3-1");
+        vm.SelectedRepackScheme = saved;
+        Assert.Equal("xp3_xor_key", vm.SelectedRepackKeyName);
+        Assert.Equal("0x5A", vm.RepackKeyValue);
+
+        vm.RepackInputDirectory = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        File.WriteAllText(Path.Combine(vm.RepackInputDirectory, "secret.txt"), "top-secret-payload");
+        vm.RepackOutputPath = Path.Combine(dir, "packed.xp3");
+        vm.RepackCompress = false;
+        await vm.RepackCommand.ExecuteAsync(null);
+        Assert.Contains("打包完成", vm.RepackMessage);
+        byte[] raw = File.ReadAllBytes(vm.RepackOutputPath);
+        Assert.Equal(-1, raw.AsSpan().IndexOf("top-secret-payload"u8));
+
+        vm.SelectedRepackWriter = Assert.Single(vm.ArchiveWriters, w => w.FormatId == "archive.zip");
+        Assert.True(vm.HasRepackEncryption);
+        Assert.False(vm.HasMultipleRepackKeys);
+        Assert.Equal("zip_password", vm.SelectedRepackKeyName);
     });
 
     [Fact]
@@ -104,8 +155,8 @@ public sealed class RepackDialogTests(HeadlessAppFixture host)
         try
         {
             HeadlessAppFixture.Layout(dialog);
-            var formats = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>());
-            Assert.Equal(9, formats.ItemCount);
+            var formats = Assert.Single(dialog.GetVisualDescendants().OfType<ComboBox>(), c => c.Name == "FormatComboBox");
+            Assert.Equal(20, formats.ItemCount);
             Assert.Same(vm.SelectedRepackWriter, formats.SelectedItem);
             var run = Assert.Single(dialog.GetVisualDescendants().OfType<Button>(), b => b.Command == vm.RepackCommand);
             Assert.False(run.IsEffectivelyEnabled);

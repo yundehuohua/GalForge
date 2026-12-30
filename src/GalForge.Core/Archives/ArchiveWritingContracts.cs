@@ -20,6 +20,9 @@ public interface IArchiveWriter
     string DefaultExtension { get; }
     IReadOnlyList<string> SupportedExtensions { get; }
     bool SupportsCompression { get; }
+    bool SupportsEncryption { get; }
+    IReadOnlyList<string> SupportedVariants { get; }
+    IReadOnlyList<string> EncryptionKeyNames { get; }
 
     /// <summary>Writes to an empty, seekable output stream owned by the caller.</summary>
     ValueTask<Result<ArchiveRepackSummary>> WriteAsync(

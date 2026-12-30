@@ -77,7 +77,7 @@ try
         "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
         "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
         "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
-        "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), jsonOptions),
+        "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), catalog, extraKeys, jsonOptions),
         "runtime-key" => await RunRuntimeKeyAsync(parsed, runtimeKeyExtractor, catalog, ctx, jsonOptions),
         "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
         "render-anim" => await RunRenderAnimAsync(parsed, registry, compositor, extractionService, ctx, jsonOptions),
@@ -267,7 +267,7 @@ static async Task<int> RunExtractAsync(
 }
 
 static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, ArchiveRepackService service,
-    JsonSerializerOptions jsonOptions)
+    ISchemeCatalog catalog, IKeyMaterialProvider extraKeys, JsonSerializerOptions jsonOptions)
 {
     if (cli.ListFormats && cli.Positionals.Count == 0 && cli.Output is null)
     {
@@ -275,14 +275,20 @@ static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, Archiv
             Console.WriteLine(JsonSerializer.Serialize(registry.ArchiveWriters, jsonOptions));
         else
             foreach (var writer in registry.ArchiveWriters)
-                Console.WriteLine($"{writer.FormatId,-26} {string.Join(", ", writer.SupportedExtensions),-12} {writer.DisplayName}" +
-                    (writer.SupportsCompression ? " (compression)" : ""));
+            {
+                var details = new List<string>();
+                if (writer.SupportsCompression) details.Add("compression");
+                if (writer.SupportsEncryption) details.Add($"encryption: {string.Join("/", writer.EncryptionKeyNames)}");
+                if (writer.SupportedVariants.Count > 0) details.Add($"variants: {string.Join(", ", writer.SupportedVariants)}");
+                string suffix = details.Count == 0 ? string.Empty : $" ({string.Join("; ", details)})";
+                Console.WriteLine($"{writer.FormatId,-26} {string.Join(", ", writer.SupportedExtensions),-12} {writer.DisplayName}{suffix}");
+            }
         return 0;
     }
     if (cli.ListFormats || cli.Positionals.Count != 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
         OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
-            "Usage: galforge pack --list-formats | galforge pack <input-dir> --output <archive-path> [--format <id>]"),
+            "Usage: galforge pack --list-formats | galforge pack <input-dir> --output <archive-path> [--format <id>] [--variant <name>] [--key k=v] [--scheme-dir <dir>]"),
             cli.Json, jsonOptions);
         return 2;
     }
@@ -296,9 +302,10 @@ static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, Archiv
     Console.CancelKeyPress += Cancel;
     try
     {
+        var keys = catalog.BuildKeyProvider(cli.SchemeDir ?? cli.Positionals[0], extraKeys);
         var result = await service.RepackAsync(cli.Positionals[0], cli.Output, cli.Format,
             new ArchiveWriteOptions(cli.Compress ?? true, cli.Variant), cli.Overwrite,
-            new OperationContext { CancellationToken = cancellation.Token });
+            new OperationContext { CancellationToken = cancellation.Token, Keys = keys });
         if (!result.IsSuccess)
         {
             OutputError(result.Error!, cli.Json, jsonOptions);
@@ -965,8 +972,9 @@ static void PrintHelp()
           --overwrite            Allow pack, extract or render-anim to replace existing output files
           --format, -f <id>      Archive format for pack (inferred from extension when unique)
           --compress | --no-compress
-                                 Enable (default) or disable XP3 / ZIP compression
-          --variant <name>       PFS v8 (default) or v6, BGI v1 (default) or arc20
+                                 Enable (default) or disable archive compression
+          --variant <name>       Format variant (e.g. PFS v8/v6, BGI v1/arc20, Escu:de v2/v1, Majiro v2/v3/v1, YPF v500/v290, GAMEDAT pac2/pack, Siglus pck/ovk)
+          --scheme-dir <dir>     Game folder name source for matching saved key schemes during pack
           --format, -f png|webp|psd  Output format for compose
           --trim                 Trim transparent margins on compose
           --rle                  Use PackBits RLE compression for PSD output
@@ -1037,6 +1045,7 @@ internal sealed class CliArgs
     public bool ListFormats { get; private set; }
     public bool? Compress { get; private set; }
     public string? Variant { get; private set; }
+    public string? SchemeDir { get; private set; }
 
     public static CliArgs Parse(string[] args)
     {
@@ -1069,6 +1078,9 @@ internal sealed class CliArgs
                     break;
                 case "--variant":
                     if (TryTakeValue(a, ref i, out string variant)) r.Variant = variant;
+                    break;
+                case "--scheme-dir":
+                    if (TryTakeValue(a, ref i, out string schemeDir)) r.SchemeDir = schemeDir;
                     break;
                 case "--decode-images": r.DecodeImages = true; break;
                 case "--decode-scripts": r.DecodeScripts = true; break;
