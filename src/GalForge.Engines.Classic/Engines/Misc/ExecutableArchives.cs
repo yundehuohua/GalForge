@@ -227,9 +227,21 @@ public sealed class HspDpmArchiveFormat()
             if (!Wave7Batch4Helper.TryReadPeInfo(s, out baseOff, out _) || baseOff + 0x10 > s.Length)
                 return false;
         }
-        if (s.ReadUInt32LE(baseOff) != DpmxMagic) return false;
+        else if (l.MaxProbeBytes < 0x10)
+        {
+            return false;
+        }
+        if (baseOff + 0x10 > s.Length || s.ReadUInt32LE(baseOff) != DpmxMagic) return false;
         int count = s.ReadInt32LE(baseOff + 8);
-        return count > 0 && count <= l.MaxEntryCount;
+        if (count <= 0 || count > l.MaxEntryCount) return false;
+        long dataBase = baseOff + s.ReadUInt32LE(baseOff + 4);
+        long indexOff = baseOff + 0x10L + s.ReadUInt32LE(baseOff + 0xC);
+        long indexBytes = (long)count * 32L;
+        return indexBytes <= l.MaxIndexBytes &&
+               indexOff >= baseOff + 0x10L &&
+               indexOff + indexBytes <= s.Length &&
+               dataBase >= baseOff + 0x10L &&
+               dataBase <= s.Length;
     }
 
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)

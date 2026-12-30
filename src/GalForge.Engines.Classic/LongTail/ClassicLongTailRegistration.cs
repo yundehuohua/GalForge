@@ -19,6 +19,16 @@ internal static class ClassicLongTailRegistration
         add(new NipponPsfs());
         add(new CromwellPack());
         add(new CromwellOpk());
+        add(new ElfHedArchive());
+        add(new StackGpkArchive());
+        add(new VnEngineAxrArchive());
+        add(new AimsPackArchive());
+        add(new DacDpkArchive());
+        add(new MaikaMk2Archive());
+        add(new PrimelPcfArchive());
+        add(new TechGianBinArchive());
+        add(new NekoSdkPakArchive());
+        add(new LiveMakerVfArchive());
     }
 
     internal static void RegisterStructural(Action<IArchiveFormat> add)
@@ -30,6 +40,17 @@ internal static class ClassicLongTailRegistration
         add(new YoukaiDat(false));
         add(new YoukaiDat(true));
         add(new YoukaiSound());
+        add(new ElfAi5DatArchive());
+        add(new ElfAi5ArcArchive());
+        add(new BlackCycGpkArchive());
+        add(new BlackCycVpkArchive());
+        add(new UGosDetArchive());
+        add(new BananaPkArchive());
+        add(new AbogadoDskArchive());
+        add(new KaasPdArchive());
+        add(new GScripterDataArchive());
+        add(new MaikaBkArchive());
+        add(new TriangleCgfArchive());
     }
 
     internal static void RegisterImages(Action<IImageDecoder> add)
@@ -43,6 +64,23 @@ internal static class ClassicLongTailRegistration
         add(new UmeGrx("MGX"));
         add(new UmeGrx("SGX"));
         add(new NipponNmt());
+        add(new ElfGccImage());
+        add(new ElfGphImage());
+        add(new BlackCycDwqImage());
+        add(new UGosBmpImage());
+        add(new AbogadoKgImage());
+        add(new OtemotoMagImage());
+        add(new MebiusMcgImage());
+        add(new DacDgcImage());
+        add(new PrimelGbcImage());
+        add(new Ps1TimImage());
+        add(new LiveMakerGalImage());
+        add(new BananaGecImage());
+        add(new BananaMagImage());
+        add(new MacintoshPictImage());
+        add(new KaasPicImage());
+        add(new TriangleIafImage());
+        add(new UGosTxtImage());
     }
 
     internal static void RegisterAudio(Action<IAudioDecoder>? add)
@@ -52,5 +90,8 @@ internal static class ClassicLongTailRegistration
         add(new SlgVoi());
         add(new SviuKpv());
         add(new AnimePcm());
+        add(new BlackCycVawAudio());
+        add(new MebiusKoeAudio());
+        add(new AbogadoAdpAudio());
     }
 }

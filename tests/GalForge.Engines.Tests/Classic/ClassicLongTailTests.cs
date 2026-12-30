@@ -196,7 +196,9 @@ public partial class ClassicLongTailTests
     [Fact]
     public void CoverageIncludesEveryNewRegistration()
     {
-        var ids = ArchiveCases().Concat(ImageCases()).Concat(AudioCases()).Select(row => (string)row[0]).Distinct();
+        var ids = ArchiveCases().Concat(ImageCases()).Concat(AudioCases()).Select(row => (string)row[0])
+            .Concat(ClassicLongTailWave2Tests.CoveredFormatIds)
+            .Distinct();
         Assert.Equal(Formats.Keys.Order(), ids.Order());
         var registered = new List<IFormatProbe>();
         ClassicEngineRegistration.Register(registered.Add, registered.Add, registered.Add, registered.Add);

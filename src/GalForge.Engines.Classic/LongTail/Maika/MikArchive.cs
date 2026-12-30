@@ -42,9 +42,11 @@ internal sealed class MaikaMik(bool bld) : LongTailArchive(bld ? "BellDa" : "Mai
         }
     }
 
-    private static byte[] DecodeEntry(IBinarySource s, long offset, long size, OperationContext c)
+    private static byte[] DecodeEntry(IBinarySource s, long offset, long size, OperationContext c) =>
+        DecodeBpr(ExpandLzss(s, offset, size, c), c);
+
+    internal static byte[] DecodeBpr(byte[] data, OperationContext c)
     {
-        byte[] data = ExpandLzss(s, offset, size, c);
         int repeat = data.AsSpan().StartsWith("BPR01"u8) ? 1 : data.AsSpan().StartsWith("BPR02"u8) ? 3 : 0;
         if (repeat == 0) return data;
 

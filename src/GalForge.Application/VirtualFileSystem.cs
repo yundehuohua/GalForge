@@ -969,10 +969,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".pcg" or ".wbm" or ".sur" or ".btn" or ".ngp" or ".lsg" or ".ext" or ".lpg"
                 or ".g16" or ".g24" or ".g32" or ".gp8" or ".zaw" or ".grp" or ".af" or ".tx" or ".tmx"
                 or ".agi" or ".fac" or ".tag" or ".tex" or ".txf" or ".gim" or ".mig" or ".gpc"
+                or ".alo" or ".kgp" or ".ksl" or ".gcc" or ".gph" or ".dwq" or ".gec" or ".mag" or ".kg" or ".pict" or ".pct" or ".tim" or ".dgc" or ".gbc" or ".gal"
                 => ArchiveEntryCapabilities.PreviewImage,
             ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".owp" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
                 or ".xwm" or ".mio" or ".wma" or ".aac" or ".m4b" or ".adx" or ".hca" or ".waf" or ".aog" or ".eog" or ".p16" or ".vwf" or ".oggpak"
                 or ".dwv" or ".kog" or ".ikm" or ".pcm" or ".tmr" or ".esd" or ".pw" or ".wst" or ".kaas" or ".wpn"
+                or ".vzy" or ".vaw" or ".adp"
                 => ArchiveEntryCapabilities.PreviewAudio,
             ".mp4" or ".m4v" or ".mov" or ".mkv" or ".webm" or ".avi" or ".wmv" or ".asf" or ".mpg" or ".mpeg" or ".mpe"
                 or ".m2v" or ".mpv" or ".vob" or ".m2ts" or ".mts" or ".3gp" or ".3g2" or ".flv" or ".amv" or ".divx"
@@ -983,11 +985,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua"
                 => ArchiveEntryCapabilities.PreviewText,
             ".c24" or ".c25" or ".cp3" or ".raw" => ArchiveEntryCapabilities.PreviewImage | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
+            ".koe" => ArchiveEntryCapabilities.PreviewAudio | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
             ".pimg" or ".pbd" => ArchiveEntryCapabilities.SpriteMetadata | ArchiveEntryCapabilities.PreviewImage,
             ".xp3" or ".pfs" or ".arc" or ".int" or ".pck" or ".ovk" or ".lpk" or ".asar" or ".rpa" or ".bundle" or ".unity3d" or ".assets"
                 or ".npa" or ".npk" or ".alf" or ".aai" or ".cpk" or ".g2" or ".lib" or ".cpn" or ".rgssad" or ".rgss2a" or ".rgss3a"
                 or ".gan" or ".moc" or ".moc3" or ".utoc" or ".pak"
-                or ".afs" or ".alk" or ".aar" or ".red" or ".koe" or ".farc" or ".gpda" or ".zt" or ".lin2" or ".lwg" or ".ifl"
+                or ".afs" or ".alk" or ".aar" or ".red" or ".farc" or ".gpda" or ".zt" or ".lin2" or ".lwg" or ".ifl"
                 or ".awf" or ".npp" or ".fjsys" or ".iga" or ".gxp" or ".mcdat" or ".vndat" or ".nkpack" or ".flt" or ".bsa" or ".bsc"
                 or ".saf" or ".ddp" or ".hxp" or ".gpk2" or ".pkg" or ".ar2"
                 or ".ipq" or ".fa2" or ".cfp" or ".ifp" or ".ifx" or ".fpk" or ".tlz" or ".glk" or ".mlk"
@@ -995,7 +998,8 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".cab" or ".ipac" or ".pb" or ".am2" or ".cdt" or ".vdt" or ".ovd" or ".pcd" or ".dpk"
                 or ".vol" or ".sud" or ".iaf" or ".pack" or ".lzs" or ".qpk" or ".spd" or ".cls" or ".gr2" or ".vic"
                 or ".apg" or ".wax" or ".six" or ".gx" or ".fx" or ".vx" or ".vpk" or ".mbf"
-                or ".vfs" or ".bmx" or ".pcarc" or ".sqz" or ".ani" when nested
+                or ".vfs" or ".bmx" or ".pcarc" or ".sqz" or ".ani"
+                or ".pkd" or ".kpc" or ".dpm" or ".gpk" or ".det" or ".dsk" or ".axr" or ".pcf" or ".cgf" or ".pk" or ".vf" when nested
                 => ArchiveEntryCapabilities.NestedArchive,
             _ => ArchiveEntryCapabilities.None
         };
