@@ -18,7 +18,37 @@ public sealed class UnityBinIdxArchiveFormat()
         // not mistaken for Unity archives requiring a companion .idx.
         Span<byte> head = stackalloc byte[4];
         s.ReadExactlyAt(0, head);
-        return !head.SequenceEqual("mdb\0"u8);
+        return !head.SequenceEqual("mdb\0"u8) && LooksLikeCiphertext(s, l);
+    }
+
+    private static bool LooksLikeCiphertext(IBinarySource s, ResourceLimits l)
+    {
+        int sampleLength = (int)Math.Min(s.Length, Math.Min(l.MaxProbeBytes, 4096));
+        if (sampleLength < 16) return false;
+        byte[] sample = new byte[sampleLength];
+        s.ReadExactlyAt(0, sample);
+        Span<int> frequency = stackalloc int[256];
+        frequency.Clear();
+        int zeros = 0, maxFrequency = 0;
+        foreach (byte value in sample)
+        {
+            if (value == 0) zeros++;
+            int count = ++frequency[value];
+            if (count > maxFrequency) maxFrequency = count;
+        }
+        // AES-CBC output is uniformly random. Reject plaintext scripts/containers whose
+        // sample is dominated by zero padding or a single repeated byte.
+        if (zeros * 8 > sampleLength || maxFrequency * 4 > sampleLength) return false;
+        if (sampleLength < 256) return true;
+        double entropy = 0;
+        for (int i = 0; i < frequency.Length; i++)
+        {
+            int count = frequency[i];
+            if (count == 0) continue;
+            double p = count / (double)sampleLength;
+            entropy -= p * Math.Log2(p);
+        }
+        return entropy >= 6.5;
     }
 
     public async ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)

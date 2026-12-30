@@ -335,8 +335,13 @@ public static class ClassicEngineRegistration
         addText?.Invoke(new CatSceneTextDecoder());
         addText?.Invoke(new MajiroTextDecoder());
         addText?.Invoke(new NScripterTextDecoder());
+        addText?.Invoke(new SoftpalTextListDecoder());
+        addText?.Invoke(new PropellerMscTextDecoder());
+        addText?.Invoke(new YukaYksTextDecoder());
+        addText?.Invoke(new FavoriteHcbTextDecoder());
         addText?.Invoke(new MesTextDecoder());
         addText?.Invoke(new YurisYstbTextDecoder());
+        addText?.Invoke(new NexasTextDecoder());
         addAnimation?.Invoke(new Live2DMoc3Renderer());
         addAnimation?.Invoke(new SpineSkeletonRenderer());
     }

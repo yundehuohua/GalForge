@@ -54,7 +54,66 @@ internal static class ScenarioText
         return Binary.NameLenient(bytes);
     }
 
-    private static int Score(string value)
+    /// <summary>
+    /// Decodes strings from Chinese fan-patch scripts that replace non-ASCII
+    /// byte pairs with big-endian indexes into a 61,440-entry mapping table
+    /// (for example <c>CHS.TBL</c>). Each table entry is a little-endian u16
+    /// containing the GBK code point, emitted high byte first.
+    /// </summary>
+    internal static string DecodeMapped(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> table)
+    {
+        int nul = bytes.IndexOf((byte)0);
+        if (nul >= 0) bytes = bytes[..nul];
+        if (bytes.IsEmpty) return string.Empty;
+
+        byte[] output = new byte[bytes.Length + 2];
+        int length = 0;
+        for (int i = 0; i < bytes.Length; i++)
+        {
+            byte value = bytes[i];
+            if (value < 0x80)
+            {
+                output[length++] = value;
+                continue;
+            }
+            if (i + 1 >= bytes.Length)
+            {
+                output[length++] = value;
+                continue;
+            }
+            byte low = bytes[++i];
+            int index = (value << 8) | low;
+            if (index * 2 + 2 > table.Length)
+            {
+                output[length++] = value;
+                output[length++] = low;
+                continue;
+            }
+            ushort mapped = BinaryPrimitives.ReadUInt16LittleEndian(table.Slice(index * 2, 2));
+            if (mapped == 0)
+            {
+                output[length++] = value;
+                output[length++] = low;
+                continue;
+            }
+            byte highByte = (byte)(mapped >> 8);
+            byte lowByte = (byte)mapped;
+            if (highByte != 0) output[length++] = highByte;
+            if (lowByte != 0) output[length++] = lowByte;
+        }
+        try
+        {
+            string candidate = Binary.Gbk.GetString(output.AsSpan(0, length));
+            if (!HasControl(candidate)) return candidate;
+        }
+        catch (DecoderFallbackException)
+        {
+            // Fall through to the generic detector.
+        }
+        return Decode(output.AsSpan(0, length));
+    }
+
+    internal static int Score(string value)
     {
         int score = 0;
         foreach (char c in value)
@@ -97,7 +156,7 @@ internal static class ScenarioText
         return score;
     }
 
-    private static bool HasControl(string value)
+    internal static bool HasControl(string value)
     {
         foreach (char c in value)
             if (c < 0x20 && c is not ('\r' or '\n' or '\t')) return true;

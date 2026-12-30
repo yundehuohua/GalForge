@@ -5,11 +5,13 @@ namespace GalForge.Engines.Classic;
 /// <summary>
 /// Recognizes plaintext scenario scripts used by NScripter ("nscript.dat" /
 /// "nscript.zat" obfuscated with a single-byte XOR) and by engines that ship
-/// readable CP932/GBK/UTF-8 scripts under ".scr" / ".nss" / ".tjs" names.
-/// Binary files using those extensions are rejected by a text-shape probe.
+/// readable CP932/GBK/UTF-8 scripts under ".scr" / ".nss" / ".tjs" / ".ks" /
+/// ".ast" / ".lua" names, as well as text-shaped ".bin" scripts (for example
+/// NekoPack scenario entries). Binary files using those extensions are rejected
+/// by a text-shape probe.
 /// </summary>
 public sealed class NScripterTextDecoder()
-    : ClassicFormat("text.nscripter", "NScripter / plain scenario script", "NScripter / ONScripter", ".scr", ".nss", ".tjs", ".dat", ".zat"), ITextDecoder
+    : ClassicFormat("text.nscripter", "NScripter / plain scenario script", "NScripter / ONScripter / KiriKiri / Artemis", ".scr", ".nss", ".tjs", ".dat", ".zat", ".ks", ".ast", ".lua", ".bin"), ITextDecoder
 {
     private const int SampleLimit = 4096;
 
@@ -25,7 +27,11 @@ public sealed class NScripterTextDecoder()
         string ext = Path.GetExtension(name);
         if (!ext.Equals(".scr", StringComparison.OrdinalIgnoreCase) &&
             !ext.Equals(".nss", StringComparison.OrdinalIgnoreCase) &&
-            !ext.Equals(".tjs", StringComparison.OrdinalIgnoreCase))
+            !ext.Equals(".tjs", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".ks", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".ast", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".lua", StringComparison.OrdinalIgnoreCase) &&
+            !ext.Equals(".bin", StringComparison.OrdinalIgnoreCase))
             return false;
 
         int probe = (int)Math.Min(s.Length, Math.Min(limits.MaxProbeBytes, SampleLimit));

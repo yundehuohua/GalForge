@@ -107,6 +107,83 @@ public sealed class ScriptTextDecoderTests
         using var binarySource = new MemoryBinarySource(binary);
         Assert.False(decoder.Probe("encrypted.tjs", binarySource, ResourceLimits.Default).IsMatch);
         Assert.False(decoder.Probe("compiled.scr", binarySource, ResourceLimits.Default).IsMatch);
+        Assert.False(decoder.Probe("binary.bin", binarySource, ResourceLimits.Default).IsMatch);
+
+        byte[] ks = Cp932.GetBytes("*p0|\r\n; 次の選択肢へジャンプ\r\n@set_gonextselect storage=\"07_b.ks\"\r\n");
+        using var ksSource = new MemoryBinarySource(ks);
+        Assert.True(decoder.Probe("00_プロローグ.ks", ksSource, ResourceLimits.Default).IsMatch);
+        var ksResult = await decoder.DecodeAsync("00_プロローグ.ks", ksSource, OperationContext.Default);
+        Assert.True(ksResult.IsSuccess, ksResult.Error?.Message);
+        Assert.Contains("次の選択肢へジャンプ", ksResult.Value.Text);
+
+        byte[] ast = Encoding.UTF8.GetBytes("astver = 2.0\r\nast = {\r\n    block_00000 = {\r\n        {\"savetitle\", text = \"共通パート\"},\r\n");
+        using var astSource = new MemoryBinarySource(ast);
+        Assert.True(decoder.Probe("01_c01.ast", astSource, ResourceLimits.Default).IsMatch);
+        var astResult = await decoder.DecodeAsync("01_c01.ast", astSource, OperationContext.Default);
+        Assert.True(astResult.IsSuccess, astResult.Error?.Message);
+        Assert.Contains("共通パート", astResult.Value.Text);
+
+        byte[] lua = Cp932.GetBytes("-- 作品ごとに使用するluaマクロ\r\nfunction tags.clearflag(e, param)\r\nend\r\n");
+        using var luaSource = new MemoryBinarySource(lua);
+        Assert.True(decoder.Probe("macro.lua", luaSource, ResourceLimits.Default).IsMatch);
+        var luaResult = await decoder.DecodeAsync("macro.lua", luaSource, OperationContext.Default);
+        Assert.True(luaResult.IsSuccess, luaResult.Error?.Message);
+        Assert.Contains("作品ごとに使用するluaマクロ", luaResult.Value.Text);
+
+        byte[] plainBin = Cp932.GetBytes(";.goto #hoge\r\n@ 主人公部屋朝\r\n「出来た……っ」\r\n");
+        using var binSource = new MemoryBinarySource(plainBin);
+        Assert.True(decoder.Probe("03F553CE.bin", binSource, ResourceLimits.Default).IsMatch);
+        var binResult = await decoder.DecodeAsync("03F553CE.bin", binSource, OperationContext.Default);
+        Assert.True(binResult.IsSuccess, binResult.Error?.Message);
+        Assert.Contains("「出来た……っ」", binResult.Value.Text);
+    }
+
+    [Fact]
+    public void ScenarioTextDecodesMappedChinesePool()
+    {
+        byte[] table = new byte[0x20000];
+        BinaryPrimitives.WriteUInt16LittleEndian(table.AsSpan(0x81A0 * 2), 0xC4E3); // GBK 你
+        BinaryPrimitives.WriteUInt16LittleEndian(table.AsSpan(0x8F40 * 2), 0xBAC3); // GBK 好
+        byte[] raw = [0x41, 0x81, 0xA0, 0x8F, 0x40, 0x42];
+        Assert.Equal("A你好B", ScenarioText.DecodeMapped(raw, table));
+        Assert.Equal(string.Empty, ScenarioText.DecodeMapped([], table));
+    }
+
+    [Fact]
+    public async Task SoftPalTextListDecodesEntries()
+    {
+        byte[] table = BuildSoftpalTextList(
+            Cp932.GetBytes("システムメニュー"),
+            Gbk.GetBytes("中文对话"),
+            Cp932.GetBytes("「君のツレなら、いけそうだよね」"));
+        var decoder = new SoftpalTextListDecoder();
+        using var source = new MemoryBinarySource(table);
+        Assert.True(decoder.Probe("TEXT.DAT", source, ResourceLimits.Default).IsMatch);
+
+        var decoded = await decoder.DecodeAsync("TEXT.DAT", source, OperationContext.Default);
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        Assert.Contains("# SoftPal TEXT.DAT — 3 entries, 3 text entries", decoded.Value.Text);
+        Assert.Contains("TEXT\tシステムメニュー", decoded.Value.Text);
+        Assert.Contains("TEXT\t中文对话", decoded.Value.Text);
+        Assert.Contains("TEXT\t「君のツレなら、いけそうだよね」", decoded.Value.Text);
+        Assert.Equal("3", decoded.Value.Metadata!["softpal.entries"]);
+        Assert.Equal("3", decoded.Value.Metadata!["softpal.texts"]);
+
+        using var broken = new MemoryBinarySource(table[..^1]);
+        var result = await decoder.DecodeAsync("TEXT.DAT", broken, OperationContext.Default);
+        Assert.False(result.IsSuccess);
+    }
+
+    private static byte[] BuildSoftpalTextList(params byte[][] entries)
+    {
+        var body = new List<byte>();
+        for (int i = 0; i < entries.Length; i++)
+        {
+            body.AddRange(B(0x1000 + i));
+            body.AddRange(entries[i]);
+            body.Add(0);
+        }
+        return [.. "$TEXT_LIST__"u8, .. B(entries.Length), .. body];
     }
 
     private static byte[] BuildCatScene(params (int Type, byte[] Content)[] entries)

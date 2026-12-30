@@ -23,7 +23,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **365 个归档/资源组读取器、235 个图像解码器、51 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、7 个脚本/文本解码器、20 个归档回封写入器与 6 个图像回转编码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **广泛引擎覆盖**：内置 **365 个归档/资源组读取器、235 个图像解码器、51 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、12 个脚本/文本解码器、20 个归档回封写入器与 6 个图像回转编码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
 - **归档回封与图像回转**：支持 20 种归档格式回封（含 XP3 / CatSystem2 INT / ZIP / Siglus PCK / Escu:de / YU-RIS 加密回封与已保存方案带入）及 6 种经典图像格式回转编码（`TLG` / `HG-3` / `BGI CBG` / `AdvHD PNA` / `AdvHD WIP` / `Siglus G00`），提供 CLI `pack` / `convert-image` 与桌面端“打包封包…”/“图像回转…”弹窗，均支持原子写入与取消清理。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。

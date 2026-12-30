@@ -448,6 +448,13 @@ public sealed class ClassicWave6_Batch5Tests
         byte[] unalignedData = [.. Enumerable.Range(0, 63).Select(i => (byte)(i * 37 + 11))];
         using var unaligned = new MemoryBinarySource(unalignedData);
         Assert.False(format.Probe("pack.bin", unaligned, DefaultCtx.Limits).IsMatch);
+
+        // NeXAS scenario scripts can be block-aligned; their zero-padded plaintext must not
+        // be mistaken for an AES-CBC Unity BIN archive.
+        byte[] script = new byte[4096];
+        Encoding.ASCII.GetBytes("NEXAS scenario payload").CopyTo(script, 64);
+        using var scriptSource = new MemoryBinarySource(script);
+        Assert.False(format.Probe("reiai03.bin", scriptSource, DefaultCtx.Limits).IsMatch);
     }
 
     [Fact]
