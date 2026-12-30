@@ -2,7 +2,7 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**336 个归档和资源组读取器、212 个图像解码器、47 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、7 个文本解码器与 9 个归档回封写入器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**365 个归档和资源组读取器、235 个图像解码器、51 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、7 个文本解码器、20 个归档回封写入器与 6 个图像回转编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ---
 
@@ -10,7 +10,9 @@
 
 扩展支持 Leaf、KaGuYa、KID、LiLiM、MAGES、QLIE、SAS5、Xuse 等经典引擎的多种子格式，以及 KTX、GXT、XTX、AIFF、VOC 等通用与主机格式。
 
-同时覆盖 Abogado、Ads、AnimeGameSystem、BellDa、BlueGale、Cromwell、CsWare、DenSDK、elf、Ffa、Ism、Maika、NipponIchi、Seraphim、Slg、Sviu、Tanaka、Triangle、UMeSoft、Youkai、Artdink、DigitalWorks、Winters、VnSystem、Scoop、FrontierWorks、Foster、TechnoBrain、Musica、Hypatia、MicroVision 等 80 个经典引擎目录下的归档、图像、多帧容器与音频格式（含扩展后的 PAC VER-1.00；Patisserie RAW 包与其独立帧分别注册）。
+同时覆盖 Abogado、Ads、Aims、AnimeGameSystem、Banana、BeF、BellDa、BlackCyc、BlueGale、Carriere、Cherry、Cromwell、CsWare、DAC、DenSDK、elf、Ffa、GScripter、HSP、Ism、Kaas、KScript、LiveMaker、Macintosh、Maika、Mebius、NekoSDK、NipponIchi、Otemoto、Primel、PS1、Seraphim、Slg、Stack、Strikes、Studio e.go!、Sviu、Tanaka、TechGian、Triangle、uGOS、UMeSoft、VnEngine、Youkai、Artdink、DigitalWorks、Winters、VnSystem、Scoop、FrontierWorks、Foster、TechnoBrain、Musica、Hypatia、MicroVision 等经典引擎目录下的归档、图像、多帧容器与音频格式（含扩展后的 PAC VER-1.00；Patisserie RAW 包与其独立帧分别注册）。
+
+新增扩展包括：AdvDX `PKD`、BeF `ALO`/`VZY`、KScript `KPC`/`KGP`/`KSL`、Carriere Scenario ARC、Cherry `PACK v1/v2/v3` 与 `GRP`/`GRP3`/`GRP Enc`、HSP `DPMX`、Strikes `PCK`、Studio e.go! `PAK0`；elf `AI5WIN DAT/ARC`、`HED+BIN/DAT`、`GCC`/`GPH`；BlackCyc `GPK+GTB`、`VPK+VTB`、`VAW`、`DWQ`；uGOS `DET+NME+ATM/AT2`、专用 `BMP`/`TXT` 图块；Banana `PK`、`GEC`、`MAG`；Abogado `DSK+PFT`、`ADP`、`KG`；Macintosh QuickDraw `PICT`；Otemoto `MAKI02 MAG`；Kaas `PD`/`PIC`；Mebius `KOE`/`MCG`；Stack `GPK`；VnEngine `AXR`；Aims `PACK`；DAC `DPK`/`DGC`；GScripter `DATA+.info`；Maika `BK`/`MK2`；Primel `PCF`/`GBC`；TechGian `RFIL`；Triangle `CGF`/`IAF`；PS1 `TIM`；NekoSDK `NEKOPACK4A/4S`；以及 LiveMaker `VF` 与 `GAL`。
 
 | 使用场景 | 已接入的格式与注意事项 |
 | --- | --- |
@@ -194,22 +196,49 @@
 
 ### 归档回封（Repack）
 
-支持将本地目录重新打包为以下 9 种主流归档格式（写入均采用临时文件原子替换，支持取消并自动清理未完成临时文件）：
+支持将本地目录重新打包为以下 20 种归档格式（写入均采用临时文件原子替换，支持取消并自动清理未完成临时文件）。带密钥参数或已保存方案的格式支持按原密钥方案加密回封：
 
 | 格式 ID | 扩展名 | 支持特性 |
 | :--- | :--- | :--- |
-| `archive.xp3` | `.xp3` | XP3 v2、原始/zlib 压缩、Adler-32 |
-| `archive.zip` | `.zip` | Store / Deflate、UTF-8 文件名、CRC-32 |
+| `archive.xp3` | `.xp3` | XP3 v2、原始/zlib 压缩、Adler-32；支持 `xp3_xor_key` / `xp3_cxdec_scheme` 加密回封（不支持 HXV4 索引加密回封） |
+| `archive.zip` | `.zip` | Store / Deflate、UTF-8 文件名、CRC-32；支持 `zip_password` PKZIP ZipCrypto 加密 |
 | `archive.artemis.pfs` | `.pfs` | v8（默认）/ v6（`--variant`） |
 | `archive.bgi.arc` | `.arc` | PackFile v1（默认）/ ARC20（`--variant`） |
-| `archive.advhd.arc` | `.arc` | UTF-16LE 分组（含脚本与 PSP） |
-| `archive.catsystem2.int` | `.int` | 明文 KIF |
+| `archive.advhd.arc` | `.arc`, `.ar2` | UTF-16LE 分组（含脚本与 PSP） |
+| `archive.catsystem2.int` | `.int` | 明文 KIF；支持 `v_code2` / `kif_seed` Blowfish 加密回封 |
 | `archive.nscripter.nsa` | `.nsa` | 原始 NSA |
 | `archive.renpy.rpa` | `.rpa` | RPA-3.0（pickle v2） |
 | `archive.godot.pck` | `.pck` | GDPC v2 + MD5 |
+| `archive.escude.bin` | `.bin` | `ESC-ARC2`（默认 `v2`）/ `ESC-ARC1`（`v1`），支持 `escude_seed` 索引加密 |
+| `archive.majiro.arc` | `.arc` | `v2`（默认）/ `v3` / `v1`，Shift-JIS CRC-32 / CRC-64 |
+| `archive.softpal.pac` | `.pac` | `PAC ` + `EOF ` 尾标，自动加密 `$` 开头脚本 |
+| `archive.yuris.ypf` | `.ypf` | `v500`（默认，64 位偏移）/ `v290`（32 位偏移），可选 zlib 压缩与 `ypf_name_key` 文件名 XOR |
+| `archive.yuka.ykc` | `.ykc` | `YKC001` 归档 |
+| `archive.liar.xfl` | `.xfl` | `LB\x01\0` 归档（子目录递归封装为嵌套 `.xfl`） |
+| `archive.silkys.arc` | `.arc`, `.chs` | 混淆 Shift-JIS 名称、可选 Ai6Win LZSS 压缩 |
+| `archive.gamedat.pac2` | `.pak`, `.dat` | `pac2`（默认，32 字节名）/ `pack`（16 字节名） |
+| `archive.hunex.hfa` | `.hfa` | `HUNEXGGEFA10` |
+| `archive.mages.mpk` | `.mpk` | MPK v2 64 位记录，原始 / zlib（模式 1） |
+| `archive.siglus.pck` | `.pck`, `.ovk` | `pck`（默认）/ `ovk`，支持 `siglus_key`（32 位十六进制）LZSS + 双层 XOR 加密回封 |
 
-- **命令行**：`galforge pack --list-formats` 查看可写格式；`galforge pack <input-dir> --output <archive-path> [--format <id>] [--compress|--no-compress] [--variant <name>] [--overwrite]` 执行回封。两种 `.arc` 格式存在歧义时必须显式指定 `--format`。
-- **桌面端**：点击顶部工具栏 **“打包封包…”** 打开 `RepackDialog`，选择源目录、目标文件、格式与可选变体/压缩开关即可打包。
+- **命令行**：`galforge pack --list-formats` 查看可写格式、压缩/加密与变体选项；`galforge pack <input-dir> --output <archive-path> [--format <id>] [--compress|--no-compress] [--variant <name>] [--key k=v] [--scheme-dir <dir>] [--overwrite]` 执行回封。`--scheme-dir` 可指定用于匹配已保存密钥方案的游戏目录名。存在歧义的扩展名（如 `.arc`、`.pck`）必须显式指定 `--format`。
+- **桌面端**：点击顶部工具栏 **“打包封包…”** 打开 `RepackDialog`，选择源目录、目标文件、格式、可选变体与压缩开关；支持加密的格式会显示 **加密与密钥方案** 区，可直接选用已保存方案自动带入参数或手动输入密钥。
+
+### 图像回转（Image Conversion）
+
+支持将受支持解码的任意图像（PNG / WebP / BMP / JPEG / TGA 及已有专有图像）重新编码为以下 6 种经典引擎专有图像格式（均使用临时文件原子替换，支持取消并自动清理）：
+
+| 格式 ID | 扩展名 | 多帧 | 支持特性与变体 |
+| :--- | :--- | :---: | :--- |
+| `image.tlg` | `.tlg` | 否 | `tlg5`（默认）/ `tlg0`（含 `tags` 块保留 `left`/`top` 偏移），可选压缩与 `tlg_xor_key` 单字节 XOR |
+| `image.catsystem2.hg3` | `.hg3` | 是 | `std`（默认切片压缩）/ `png`（内嵌 `img_png`），保留画布与偏移 |
+| `image.bgi` | `.cbg`, `.bgi` | 否 | `cbg1`（默认，CompressedBG v1）/ `raw` / `raw-delta` |
+| `image.advhd.pna` | `.pna` | 是 | `PNAP` 多图层容器，预乘 Alpha PNG 载荷 |
+| `image.advhd.wip` | `.wip` | 是 | `WIPF` 24 位多帧平面 BGR + LZSS 压缩 |
+| `image.g00` | `.g00` | 是 | `type0`（单帧不透明 24 位 BGR）/ `type2`（多切图 32 位 BGRA） |
+
+- **命令行**：`galforge convert-image --list-formats` 查看编码器列表；`galforge convert-image <input-file|input-dir> --output <output-file|output-dir> [--format <id>] [--variant <name>] [--compress|--no-compress] [--multi-frame] [--offset-x <n>] [--offset-y <n>] [--canvas-width <n>] [--canvas-height <n>] [--key k=v] [--overwrite]` 执行转换或目录批处理/多帧合并。
+- **桌面端**：点击顶部工具栏 **“图像回转…”** 打开 `ConvertImageDialog`，支持单文件、目录批处理与多帧合并导出。
 
 ### 运行时密钥提取（Windows，`GalForge.Application.RuntimeKeyExtractor`）
 
@@ -230,5 +259,6 @@
 
 - 加密或受保护但未提供密钥的归档/媒体（如加密 Godot PCK、魔改加密 Unity/Unreal 归档、缺少 `adx_key` 的加密 ADX 等）会明确返回 `KeyRequired`、`ProtectedResource` 或 `UnsupportedVariant`。
 - 已识别但暂未支持解码或播放的子变体：Entis `.mio` `Nemesis`（`-16`）、Entis `.mei` 外部播放（保留识别与原样解包）、Leaf PX 稀疏块 4/8、KID LNK 压缩条目、Aoi 压缩条目（保留原始数据）、HCSystem PACK 加密目录等。
-- 归档回封当前仅支持上表 9 种标准/明文归档格式，暂不支持加密回封或专用图像格式逆向重编码。
+- 归档回封支持上表 20 种归档格式（含部分格式的加密回封与已保存方案带入），暂不支持 XP3 HXV4 索引加密回封及未列出的冷门归档写入器。
+- 图像回转支持上表 6 种经典图像格式（`TLG`、`HG-3`、`BGI CBG`、`AdvHD PNA`、`AdvHD WIP`、`Siglus G00`），暂不支持其他专有图像格式重编码。
 - 部分极冷门老引擎或单作魔改变体尚未覆盖；如遇无法打开或解码的样本，可按 [SECURITY.md](../SECURITY.md) 说明反馈。

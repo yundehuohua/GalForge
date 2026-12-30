@@ -16,6 +16,8 @@ public sealed class AdditionalClassicExplorerTests
         Assert.Equal(365, registry.ArchiveFormats.Count);
         Assert.Equal(235, registry.ImageDecoders.Count);
         Assert.Equal(51, registry.AudioDecoders.Count);
+        Assert.Equal(20, registry.ArchiveWriters.Count);
+        Assert.Equal(6, registry.ImageEncoders.Count);
         IEnumerable<IFormatProbe> all = registry.ArchiveFormats.Cast<IFormatProbe>()
             .Concat(registry.ImageDecoders).Concat(registry.AudioDecoders);
         Assert.DoesNotContain(all.GroupBy(p => p.FormatId, StringComparer.OrdinalIgnoreCase), g => g.Count() > 1);

@@ -80,7 +80,7 @@ jobs:
           $check = Start-Process -FilePath $launcher -ArgumentList '--check-install' -WorkingDirectory $env:TEMP -WindowStyle Hidden -Wait -PassThru
           if ($check.ExitCode -ne 0) { throw "Desktop startup check failed ($($check.ExitCode))" }
           $cli = (Resolve-Path "$dir/galforge-cli.exe").Path
-          foreach ($cliArgs in @(@('schemes','--json'), @('pack','--list-formats','--json'))) {
+          foreach ($cliArgs in @(@('schemes','--json'), @('pack','--list-formats','--json'), @('convert-image','--list-formats','--json'))) {
             $cliCheck = Start-Process -FilePath $cli -ArgumentList $cliArgs -WorkingDirectory $env:TEMP -NoNewWindow -Wait -PassThru
             if ($cliCheck.ExitCode -ne 0) { throw "CLI smoke check failed ($($cliArgs -join ' ')): $($cliCheck.ExitCode)" }
           }
