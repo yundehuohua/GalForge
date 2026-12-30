@@ -7,6 +7,7 @@ public sealed class CherryPakArchiveFormat()
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
+        if (Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
         if (s.Length < 8 + 0x18 || l.MaxProbeBytes < 8 + 0x18) return false;
         int count = s.ReadInt32LE(0);
         if (count <= 0 || count > l.MaxEntryCount) return false;
@@ -106,7 +107,9 @@ public sealed class CherryPak2ArchiveFormat()
         count = s.ReadInt32LE(0x14);
         baseOffset = s.ReadUInt32LE(0x18);
         isEncrypted = false;
-        while (count <= 0 || count > l.MaxEntryCount || baseOffset < 0x1C || baseOffset >= s.Length ||
+        while (count <= 0 || count > l.MaxEntryCount || (long)count * 0x18L > l.MaxIndexBytes ||
+               baseOffset < 0x1C || baseOffset >= s.Length ||
+               (!isCompressed ? 0x1CL + (long)count * 0x18L > baseOffset : baseOffset <= 0x1C) ||
                (version == 2 && !isCompressed && baseOffset != 0x1CL + (long)count * 0x18L))
         {
             if (isEncrypted) return false;
@@ -182,6 +185,7 @@ public sealed class CherryGrpImageDecoder()
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
+        if (Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
         if (s.Length < 0x19 || l.MaxProbeBytes < 0x18) return false;
         byte[] hdr = s.ReadBytesAt(0, 0x18);
         if (!Wave7Batch4Helper.TryParseGrpHeader(hdr, l, out int w, out int h, out int bpp, out int packed, out int unpacked, out int off))
@@ -208,6 +212,7 @@ public sealed class CherryGrp3ImageDecoder()
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
+        if (Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
         if (s.Length < 0x29 || l.MaxProbeBytes < 0x28) return false;
         byte[] hdr = s.ReadBytesAt(0, 0x28);
         if (I32(hdr, 8) != 0xFFFF) return false;
@@ -246,9 +251,13 @@ public sealed class CherryGrpEncImageDecoder()
 {
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
+        if (Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
         if (s.Length < 0x19 || l.MaxProbeBytes < 0x18) return false;
         byte[]? hdr = DecryptHeader(s.ReadBytesAt(0, 0x18));
-        return hdr is not null && Wave7Batch4Helper.TryParseGrpHeader(hdr, l, out _, out _, out _, out _, out _, out _);
+        return hdr is not null &&
+               Wave7Batch4Helper.TryParseGrpHeader(hdr, l, out _, out _, out _, out int packed, out int unpacked, out _) &&
+               (packed == 0 || 0x18L + packed <= s.Length) &&
+               unpacked <= l.MaxMemoryCacheBytes;
     }
 
     private static byte[]? DecryptHeader(byte[] hdr)

@@ -170,22 +170,38 @@ public sealed class AdvDxPkdArchiveFormat()
         int count = s.ReadInt32LE(4);
         if (count <= 0 || count > l.MaxEntryCount) return false;
         long indexEnd = 8L + (long)count * EntrySize;
-        if (indexEnd > s.Length) return false;
+        if (indexEnd - 8 > l.MaxIndexBytes || indexEnd > s.Length) return false;
 
         byte key = s.ReadUInt8(0x87);
         byte[] first = s.ReadBytesAt(8, EntrySize);
         for (int i = 0; i < first.Length; i++) first[i] ^= key;
         string firstName = Wave7Batch1Helper.DecodeSjisOrLenient(first.AsSpan(0, 0x80));
-        if (!Wave7Batch1Helper.IsCleanName(firstName)) return false;
+        if (!Wave7Batch1Helper.IsStrictFileName(firstName)) return false;
         uint size = U32(first, 0x80);
         uint offset = U32(first, 0x84);
-        return (long)offset + size <= s.Length;
+        if (offset < indexEnd || (long)offset + size > s.Length) return false;
+
+        int checkCount = Math.Min(count, 4);
+        for (int i = 1; i < checkCount; i++)
+        {
+            long recOff = 8L + (long)i * EntrySize;
+            if (recOff + EntrySize > l.MaxProbeBytes) break;
+            byte[] rec = s.ReadBytesAt(recOff, EntrySize);
+            for (int j = 0; j < rec.Length; j++) rec[j] ^= key;
+            string entryName = Wave7Batch1Helper.DecodeSjisOrLenient(rec.AsSpan(0, 0x80));
+            if (!Wave7Batch1Helper.IsStrictFileName(entryName)) return false;
+            uint sz = U32(rec, 0x80);
+            uint off = U32(rec, 0x84);
+            if (off < indexEnd || (long)off + sz > s.Length) return false;
+        }
+        return true;
     }
 
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
     {
         int count = Size(s.ReadInt32LE(4), c.Limits.MaxEntryCount);
         long indexSize = checked((long)count * EntrySize);
+        long indexEnd = checked(8L + indexSize);
         Bounds(8, indexSize, s.Length);
         byte key = s.ReadUInt8(0x87);
         byte[] table = Bytes(s, 8, indexSize, c.Limits.MaxIndexBytes, c.CancellationToken);
@@ -198,9 +214,10 @@ public sealed class AdvDxPkdArchiveFormat()
             c.CancellationToken.ThrowIfCancellationRequested();
             int pos = i * EntrySize;
             string entryName = Wave7Batch1Helper.DecodeSjisOrLenient(table.AsSpan(pos, 0x80));
-            Require(Wave7Batch1Helper.IsCleanName(entryName), "Invalid PKD entry name.");
+            Require(Wave7Batch1Helper.IsStrictFileName(entryName), "Invalid PKD entry name.");
             uint size = U32(table, pos + 0x80);
             uint offset = U32(table, pos + 0x84);
+            Require(offset >= indexEnd, "Invalid PKD entry offset.");
             Bounds(offset, size, s.Length);
             items.Add(key == 0
                 ? new Item(entryName, offset, size)

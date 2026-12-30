@@ -37,9 +37,9 @@ public sealed class BeFVzyAudioDecoder : IAudioDecoder
     {
         try
         {
-            if (source.Length < 0x2C || limits.MaxProbeBytes < 0x12)
+            if (source.Length < 0x2C || limits.MaxProbeBytes < 0x14)
                 return FormatProbeResult.NoMatch(FormatId);
-            byte[] h = source.ReadBytesAt(0, 0x12);
+            byte[] h = source.ReadBytesAt(0, 0x14);
             if (h[0] != 0 || h[1] != 0 || h[2] != 0 || h[3] != 0)
                 return FormatProbeResult.NoMatch(FormatId);
             int riffLen = I32(h, 4);
@@ -47,7 +47,7 @@ public sealed class BeFVzyAudioDecoder : IAudioDecoder
                 return FormatProbeResult.NoMatch(FormatId);
             for (int i = 8; i < 16; i++)
                 if (h[i] != 0) return FormatProbeResult.NoMatch(FormatId);
-            int fmtLen = U16(h, 0x10);
+            int fmtLen = I32(h, 0x10);
             if (fmtLen < 0x10 || fmtLen > riffLen)
                 return FormatProbeResult.NoMatch(FormatId);
             long dataTagPos = 0x14L + fmtLen;

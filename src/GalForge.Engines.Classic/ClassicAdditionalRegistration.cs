@@ -22,8 +22,13 @@ internal static class ClassicAdditionalRegistration
         add(new KitsunemimiPakArchiveFormat());
         add(new TechnoBrainIpqArchiveFormat());
         add(new CarriereArcArchiveFormat());
+        add(new CarriereScenarioArcArchiveFormat());
+        add(new CherryPak2ArchiveFormat());
         add(new CherryDatMykArchiveFormat());
         add(new ClickTeamMfArchiveFormat());
+        add(new HspDpmArchiveFormat());
+        add(new KScriptKpcArchiveFormat());
+        add(new StudioEgoPak0ArchiveFormat());
         add(new FosterC24ArchiveFormat());
         add(new FosterC25ArchiveFormat());
         add(new FosterFa2ArchiveFormat());
@@ -39,6 +44,7 @@ internal static class ClassicAdditionalRegistration
         add(new ElfVsdArchive());
         add(new SequentialArchive("Seraphim", "MC", ".mc"));
         ClassicTableFormat.Register(add);
+        add(new AdvDxPkdArchiveFormat());
     }
 
     internal static void Structural(Action<IArchiveFormat> add)
@@ -64,6 +70,8 @@ internal static class ClassicAdditionalRegistration
         add(new SequentialArchive("Triangle", "IAF", ".iaf"));
         add(new SequentialArchive("Irrlicht", "PACK", ".pack"));
         ClassicTableFormat.RegisterStructural(add);
+        add(new CherryPakArchiveFormat());
+        add(new StrikesPckArchiveFormat());
     }
 
     internal static void Images(Action<IImageDecoder> add)
@@ -94,6 +102,12 @@ internal static class ClassicAdditionalRegistration
         add(new ElfRaster("MSK16", ".msk"));
         add(new ElfRaster("MSK", ".msk"));
         add(new VnEngineZawImage());
+        add(new KScriptKgpImageDecoder());
+        add(new KScriptKslImageDecoder());
+        add(new CherryGrp3ImageDecoder());
+        add(new CherryGrpEncImageDecoder());
+        add(new CherryGrpImageDecoder());
+        add(new BeFAloImageDecoder());
     }
 
     internal static void Audio(Action<IAudioDecoder> add)
@@ -110,5 +124,6 @@ internal static class ClassicAdditionalRegistration
         add(new ClassicWrappedAudio("TmrHiro", "TMR", ".tmr", ""));
         add(new ClassicWrappedAudio("TamaSoft", "ESD", ".esd"));
         add(new ClassicWrappedAudio("BellDa", "PW", ".pw"));
+        add(new BeFVzyAudioDecoder());
     }
 }

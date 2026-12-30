@@ -23,6 +23,9 @@ internal static class Wave7Batch1Helper
         if (buf.Length >= 3 && buf[0] == 0xFF && buf[1] == 0xD8 && buf[2] == 0xFF) return true;
         if (buf.Length >= 3 && buf.AsSpan(0, 3).SequenceEqual("ID3"u8)) return true;
         if (buf.Length >= 2 && buf[0] == (byte)'B' && buf[1] == (byte)'M') return true;
+        if (buf.Length >= 2 && buf[0] == (byte)'M' && buf[1] == (byte)'Z') return true;
+        if (buf.Length >= 4 && buf.AsSpan(0, 4).SequenceEqual("\x7fELF"u8)) return true;
+        if (buf.Length >= 2 && buf[0] == 0xFF && (buf[1] & 0xE0) == 0xE0 && (buf[1] & 0x06) != 0) return true;
         if (buf.Length >= 8 && buf.AsSpan(4, 4).SequenceEqual("ftyp"u8)) return true;
         return false;
     }
