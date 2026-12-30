@@ -311,6 +311,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         ISpriteCompositor compositor,
         IRuntimeKeyExtractor runtimeKeyExtractor,
         ArchiveRepackService repackService,
+        ImageConversionService imageConversionService,
         RecentPathsStore? recentStore = null,
         AppSettingsStore? settingsStore = null,
         AudioPreviewService? audioPlayer = null,
@@ -325,7 +326,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         if (settingsStore is not null) ApplySettings(settingsStore.Load());
         _registry = registry;
         _repackService = repackService;
+        _imageConversionService = imageConversionService;
         SelectedRepackWriter = registry.ArchiveWriters.FirstOrDefault();
+        SelectedImageEncoder = registry.ImageEncoders.FirstOrDefault();
         _previewLoader = new ResourcePreviewLoader(registry);
         _detector = detector;
         _extractor = extractor;
@@ -490,6 +493,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     {
         OnPropertyChanged(nameof(CanOpenRoot));
         RepackCommand.NotifyCanExecuteChanged();
+        ConvertImageCommand.NotifyCanExecuteChanged();
         CloseRootCommand.NotifyCanExecuteChanged();
         RefreshCurrentFolderCommand.NotifyCanExecuteChanged();
         OpenRecentPathCommand.NotifyCanExecuteChanged();

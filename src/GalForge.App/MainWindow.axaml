@@ -18,7 +18,7 @@
 
     <!-- ===== Top Command Bar (38px, flat chrome) ===== -->
     <Border Grid.Row="0" Classes="command-bar">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <PathIcon Classes="i16 secondary" Data="{StaticResource GF.LogoMark}" VerticalAlignment="Center" Margin="0,0,8,0"
                   ToolTip.Tip="GalForge" />
         <Border Grid.Column="1" Classes="vsep" Margin="0,0,8,0" IsVisible="{Binding HasOpenedRoot}" />
@@ -40,15 +40,23 @@
         </Button>
 
         <Button Grid.Column="4" Classes="ghost small" Click="OnRepackClick" IsEnabled="{Binding CanOpenRoot}"
-                Margin="0,0,8,0" ToolTip.Tip="将目录中的文件打包为资源封包">
+                Margin="0,0,4,0" ToolTip.Tip="将目录中的文件打包为资源封包">
           <StackPanel Orientation="Horizontal" Spacing="4">
             <PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" VerticalAlignment="Center" />
             <TextBlock Text="打包封包…" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
 
+        <Button Grid.Column="5" Classes="ghost small" Click="OnConvertImageClick" IsEnabled="{Binding CanOpenRoot}"
+                Margin="0,0,8,0" ToolTip.Tip="将图像转换为游戏引擎私有图像格式">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <PathIcon Classes="i14 image" Data="{StaticResource Icon.Image}" VerticalAlignment="Center" />
+            <TextBlock Text="图像回转…" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+
         <!-- Current Root Path Dropdown (switches recent paths / returns to Start view) -->
-        <Button Grid.Column="5" Classes="ghost small" HorizontalAlignment="Left" VerticalAlignment="Center"
+        <Button Grid.Column="6" Classes="ghost small" HorizontalAlignment="Left" VerticalAlignment="Center"
                 IsVisible="{Binding HasOpenedRoot}" ToolTip.Tip="{Binding OpenedRootPath}">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Classes="mono muted" Text="{Binding RootLabel}" MaxWidth="380" TextTrimming="CharacterEllipsis" />
@@ -96,7 +104,7 @@
           </Button.Flyout>
         </Button>
 
-        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
           <Button x:Name="UpdateBadgeButton" Classes="ghost small" Click="OnOpenUpdateDialogClick"
                   IsVisible="{Binding ShowTopBarUpdateBadge}"
                   ToolTip.Tip="发现新版本，点击查看更新说明并下载">
