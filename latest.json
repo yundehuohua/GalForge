@@ -1,19 +1,19 @@
 {
   "schemaVersion": 1,
-  "version": "1.2.1",
-  "tag": "v1.2.1",
-  "publishedAt": "2026-12-29T21:37:30Z",
-  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.2.1",
+  "version": "1.2.2",
+  "tag": "v1.2.2",
+  "publishedAt": "2026-12-30T05:53:07Z",
+  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.2.2",
   "notes": [
-    "新增 Escu:de、CatSystem2、Majiro、NScripter、Circus MES 与 YU-RIS YSTB 六类脚本解码，并改进中文/日文编码自动判别。",
-    "补齐 CMVS CPZ5 封包读取支持（现支持 CPZ5 / CPZ6 / CPZ7）。",
-    "发布包根目录新增 README.txt 与共用 runtime/ 的命令行入口 galforge-cli.exe，支持 v1.2.0 自动更新平滑升级。",
-    "收紧 Unity BIN/IDX 探测规则以避免误判可执行文件与明文数据库容器。"
+    "新增图像回转编码器与界面/CLI（支持转回 TLG / HG-3 / BGI CBG / AdvHD PNA / WIP / Siglus G00，含批处理与多帧合并）。",
+    "归档回封扩充至 20 种格式（新增 Escu:de / Majiro / SoftPal / YU-RIS / Yuka / Liar-soft / Silky's / GAMEDAT / HuneX / MAGES / Siglus），并为 XP3 / CatSystem2 INT / ZIP / Siglus PCK 等补齐按密钥或已保存方案加密回封。",
+    "新增 56 项经典引擎归档与媒体读取器（覆盖 elf、BlackCyc、uGOS、Banana、Abogado、Macintosh PICT、PS1 TIM、NekoSDK、LiveMaker、Cherry 等），注册总数达 365 归档 / 235 图像 / 51 音频。",
+    "新增 NeXAS / SoftPal TEXT.DAT / Propeller MSC / Yuka YKS / Favorite HCB 五类脚本解码器并收紧 Unity BIN/IDX 探测；优化大列表筛选排序、流式图像转换与批量进度体验。"
   ],
   "winX64": {
-    "fileName": "GalForge-v1.2.1-win-x64.zip",
-    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.2.1/GalForge-v1.2.1-win-x64.zip",
-    "sha256": "7779533139AFD5C9220BC0EDF028AFCCFBED769BCCE35D784947DA675863BBD8",
-    "sizeBytes": 62289590
+    "fileName": "GalForge-v1.2.2-win-x64.zip",
+    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.2.2/GalForge-v1.2.2-win-x64.zip",
+    "sha256": "ED129734937DEA595E5A972C20BE2605C104874A7DD7C7342199F44B4E03FEA9",
+    "sizeBytes": 62432992
   }
 }
