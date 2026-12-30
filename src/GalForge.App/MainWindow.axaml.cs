@@ -396,6 +396,15 @@ public sealed partial class MainWindow : Window
             await new RepackDialog { DataContext = vm }.ShowDialog(this);
         }, "打包封包");
 
+    private async void OnConvertImageClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanOpenRoot: true } vm) return;
+            vm.ConvertImageOverwrite = false;
+            vm.ConvertImageMessage = string.Empty;
+            await new ConvertImageDialog { DataContext = vm }.ShowDialog(this);
+        }, "图像回转");
+
     private async void OnOpenUpdateDialogClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {

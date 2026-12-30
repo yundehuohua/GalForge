@@ -11,6 +11,7 @@ public sealed class FormatRegistry
     private readonly List<IArchiveFormat> _archives = new();
     private readonly List<IArchiveWriter> _writers = new();
     private readonly List<IImageDecoder> _images = new();
+    private readonly List<IImageEncoder> _imageEncoders = new();
     private readonly List<IAudioDecoder> _audio = new();
     private readonly List<ISpriteMetadataReader> _spriteMetadata = new();
     private readonly List<ITextDecoder> _texts = new();
@@ -19,6 +20,7 @@ public sealed class FormatRegistry
     public IReadOnlyList<IArchiveFormat> ArchiveFormats => _archives;
     public IReadOnlyList<IArchiveWriter> ArchiveWriters => _writers;
     public IReadOnlyList<IImageDecoder> ImageDecoders => _images;
+    public IReadOnlyList<IImageEncoder> ImageEncoders => _imageEncoders;
     public IReadOnlyList<IAudioDecoder> AudioDecoders => _audio;
     public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => _spriteMetadata;
     public IReadOnlyList<ITextDecoder> TextDecoders => _texts;
@@ -57,6 +59,29 @@ public sealed class FormatRegistry
         ArgumentNullException.ThrowIfNull(decoder);
         _images.Add(decoder);
         return this;
+    }
+
+    public FormatRegistry AddImageEncoder(IImageEncoder encoder)
+    {
+        ArgumentNullException.ThrowIfNull(encoder);
+        _imageEncoders.Add(encoder);
+        return this;
+    }
+
+    public IImageEncoder? FindImageEncoder(string formatIdOrExtension)
+    {
+        if (string.IsNullOrWhiteSpace(formatIdOrExtension)) return null;
+        var byId = _imageEncoders.FirstOrDefault(e => e.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
+        if (byId is not null) return byId;
+        var matches = EncodersForExtension(formatIdOrExtension).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    public IEnumerable<IImageEncoder> EncodersForExtension(string extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension)) return [];
+        string key = "." + extension.Trim().TrimStart('.');
+        return _imageEncoders.Where(e => e.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
     }
 
     public FormatRegistry AddAudioDecoder(IAudioDecoder decoder)

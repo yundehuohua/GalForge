@@ -31,7 +31,7 @@ string command = args[0].ToLowerInvariant();
 var parsed = CliArgs.Parse(args[1..]);
 if (parsed.Errors.Count > 0)
 {
-    if (command == "pack" && parsed.Json)
+    if (command is "pack" or "convert-image" && parsed.Json)
     {
         OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData, string.Join(" ", parsed.Errors)), true, jsonOptions);
         return 2;
@@ -78,6 +78,7 @@ try
         "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
         "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
         "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), catalog, extraKeys, jsonOptions),
+        "convert-image" => await RunConvertImageAsync(parsed, registry, sp.GetRequiredService<ImageConversionService>(), ctx, jsonOptions),
         "runtime-key" => await RunRuntimeKeyAsync(parsed, runtimeKeyExtractor, catalog, ctx, jsonOptions),
         "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
         "render-anim" => await RunRenderAnimAsync(parsed, registry, compositor, extractionService, ctx, jsonOptions),
@@ -319,6 +320,118 @@ static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, Archiv
     catch (OperationCanceledException)
     {
         OutputError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Packing cancelled."), cli.Json, jsonOptions);
+        return 130;
+    }
+    finally { Console.CancelKeyPress -= Cancel; }
+}
+
+static async Task<int> RunConvertImageAsync(
+    CliArgs cli,
+    FormatRegistry registry,
+    ImageConversionService service,
+    OperationContext baseContext,
+    JsonSerializerOptions jsonOptions)
+{
+    if (cli.ListFormats && cli.Positionals.Count == 0 && cli.Output is null)
+    {
+        if (cli.Json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(registry.ImageEncoders, jsonOptions));
+        }
+        else
+        {
+            foreach (var encoder in registry.ImageEncoders)
+            {
+                var caps = new List<string>();
+                if (encoder.SupportsCompression) caps.Add("compression");
+                if (encoder.SupportsMultiFrame) caps.Add("multi-frame");
+                if (encoder.SupportedVariants.Count > 0)
+                    caps.Add($"variants={string.Join('|', encoder.SupportedVariants)}");
+                string capText = caps.Count > 0 ? $" ({string.Join(", ", caps)})" : string.Empty;
+                Console.WriteLine($"{encoder.FormatId,-26} {string.Join(", ", encoder.SupportedExtensions),-12} {encoder.DisplayName}{capText}");
+            }
+        }
+        return 0;
+    }
+
+    if (cli.ListFormats || cli.Positionals.Count != 1 || string.IsNullOrWhiteSpace(cli.Output))
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
+            "Usage: galforge convert-image --list-formats | galforge convert-image <input-file|input-dir> --output <output-file|output-dir> [--format <id>] [--variant <name>] [--compress|--no-compress] [--multi-frame] [--offset-x <n>] [--offset-y <n>] [--canvas-width <n>] [--canvas-height <n>] [--overwrite] [--json]"),
+            cli.Json, jsonOptions);
+        return 2;
+    }
+
+    using var cancellation = new CancellationTokenSource();
+    void Cancel(object? sender, ConsoleCancelEventArgs e)
+    {
+        e.Cancel = true;
+        cancellation.Cancel();
+    }
+    Console.CancelKeyPress += Cancel;
+    try
+    {
+        var options = new ImageEncodeOptions(
+            Compress: cli.Compress ?? true,
+            Variant: cli.Variant,
+            OffsetX: cli.OffsetX,
+            OffsetY: cli.OffsetY,
+            CanvasWidth: cli.CanvasWidth,
+            CanvasHeight: cli.CanvasHeight,
+            ExtraOptions: cli.Keys.Count > 0 ? cli.Keys : null);
+        var context = new OperationContext
+        {
+            CancellationToken = cancellation.Token,
+            Diagnostics = baseContext.Diagnostics,
+            Keys = baseContext.Keys
+        };
+
+        string inputPath = cli.Positionals[0];
+        if (Directory.Exists(inputPath))
+        {
+            var result = await service.ConvertDirectoryAsync(
+                inputPath, cli.Output, cli.Format, options, cli.MultiFrame, cli.Overwrite, context);
+            if (!result.IsSuccess)
+            {
+                OutputError(result.Error!, cli.Json, jsonOptions);
+                return 1;
+            }
+            var summaries = result.Value;
+            if (cli.Json)
+            {
+                Console.WriteLine(JsonSerializer.Serialize(summaries.Count == 1 && cli.MultiFrame ? (object)summaries[0] : summaries, jsonOptions));
+            }
+            else if (cli.MultiFrame && summaries.Count == 1)
+            {
+                var s = summaries[0];
+                Console.WriteLine($"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
+            }
+            else
+            {
+                long totalBytes = summaries.Sum(static s => s.OutputBytes);
+                Console.WriteLine($"Converted {summaries.Count} image(s) -> {cli.Output} ({totalBytes:N0} bytes total).");
+            }
+            return 0;
+        }
+        else
+        {
+            var result = await service.ConvertFileAsync(
+                inputPath, cli.Output, cli.Format, options, cli.Overwrite, context);
+            if (!result.IsSuccess)
+            {
+                OutputError(result.Error!, cli.Json, jsonOptions);
+                return 1;
+            }
+            var s = result.Value;
+            Console.WriteLine(cli.Json
+                ? JsonSerializer.Serialize(s, jsonOptions)
+                : $"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
+            return 0;
+        }
+    }
+    catch (OperationCanceledException)
+    {
+        OutputError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Image conversion cancelled."), cli.Json, jsonOptions);
         return 130;
     }
     finally { Console.CancelKeyPress -= Cancel; }
@@ -958,6 +1071,8 @@ static void PrintHelp()
           pack --list-formats [--json]                      List writable archive formats
           pack <input-dir> --output <archive-path> [options]
                                                             Pack a directory into an archive
+          convert-image --list-formats [--json]             List writable proprietary image formats
+          convert-image <input> --output <out> [options]    Convert image(s) to a proprietary engine format
           runtime-key <game-folder> --exe <path> --format <id> --key-name <name>
                                                             Launch/attach, instrument archive reads, and scan memory for keys
           compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants
@@ -969,12 +1084,17 @@ static void PrintHelp()
           --decode-images        Auto-decode supported images to PNG during extract
           --decode-scripts       Decode BGI/Ethornell DSC scripts and script tables to readable TXT
           --flat                 Do not preserve archive subdirectories
-          --overwrite            Allow pack, extract or render-anim to replace existing output files
-          --format, -f <id>      Archive format for pack (inferred from extension when unique)
+          --overwrite            Allow pack, convert-image, extract or render-anim to replace existing output files
+          --format, -f <id>      Archive format for pack or image format for convert-image (inferred from extension when unique)
           --compress | --no-compress
-                                 Enable (default) or disable archive compression
-          --variant <name>       Format variant (e.g. PFS v8/v6, BGI v1/arc20, Escu:de v2/v1, Majiro v2/v3/v1, YPF v500/v290, GAMEDAT pac2/pack, Siglus pck/ovk)
+                                 Enable (default) or disable compression for pack / convert-image
+          --variant <name>       Format variant (pack: PFS v8/v6, BGI v1/arc20, Escu:de v2/v1, Majiro v2/v3/v1, YPF v500/v290, GAMEDAT pac2/pack, Siglus pck/ovk; convert-image: tlg5/tlg0, std/png, cbg1/raw/raw-delta, type0/type2)
           --scheme-dir <dir>     Game folder name source for matching saved key schemes during pack
+          --multi-frame          Merge all images in input directory into one multi-frame output for convert-image
+          --offset-x <n>         Override sprite X offset for convert-image
+          --offset-y <n>         Override sprite Y offset for convert-image
+          --canvas-width <n>     Override canvas width for convert-image
+          --canvas-height <n>    Override canvas height for convert-image
           --format, -f png|webp|psd  Output format for compose
           --trim                 Trim transparent margins on compose
           --rle                  Use PackBits RLE compression for PSD output
@@ -1043,9 +1163,14 @@ internal sealed class CliArgs
     public bool ShowSecret { get; private set; }
     public bool Overwrite { get; private set; }
     public bool ListFormats { get; private set; }
+    public bool MultiFrame { get; private set; }
     public bool? Compress { get; private set; }
     public string? Variant { get; private set; }
     public string? SchemeDir { get; private set; }
+    public int? OffsetX { get; private set; }
+    public int? OffsetY { get; private set; }
+    public int? CanvasWidth { get; private set; }
+    public int? CanvasHeight { get; private set; }
 
     public static CliArgs Parse(string[] args)
     {
@@ -1070,6 +1195,7 @@ internal sealed class CliArgs
             {
                 case "--json": r.Json = true; break;
                 case "--list-formats": r.ListFormats = true; break;
+                case "--multi-frame": r.MultiFrame = true; break;
                 case "--compress" or "--no-compress":
                     bool compress = a == "--compress";
                     if (r.Compress.HasValue && r.Compress != compress)
@@ -1081,6 +1207,34 @@ internal sealed class CliArgs
                     break;
                 case "--scheme-dir":
                     if (TryTakeValue(a, ref i, out string schemeDir)) r.SchemeDir = schemeDir;
+                    break;
+                case "--offset-x":
+                    if (TryTakeValue(a, ref i, out string oxRaw))
+                    {
+                        if (int.TryParse(oxRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int ox)) r.OffsetX = ox;
+                        else r.Errors.Add($"{a} requires an integer, got '{oxRaw}'.");
+                    }
+                    break;
+                case "--offset-y":
+                    if (TryTakeValue(a, ref i, out string oyRaw))
+                    {
+                        if (int.TryParse(oyRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int oy)) r.OffsetY = oy;
+                        else r.Errors.Add($"{a} requires an integer, got '{oyRaw}'.");
+                    }
+                    break;
+                case "--canvas-width":
+                    if (TryTakeValue(a, ref i, out string cwRaw))
+                    {
+                        if (int.TryParse(cwRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int cw) && cw > 0) r.CanvasWidth = cw;
+                        else r.Errors.Add($"{a} requires a positive integer, got '{cwRaw}'.");
+                    }
+                    break;
+                case "--canvas-height":
+                    if (TryTakeValue(a, ref i, out string chRaw))
+                    {
+                        if (int.TryParse(chRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int ch) && ch > 0) r.CanvasHeight = ch;
+                        else r.Errors.Add($"{a} requires a positive integer, got '{chRaw}'.");
+                    }
                     break;
                 case "--decode-images": r.DecodeImages = true; break;
                 case "--decode-scripts": r.DecodeScripts = true; break;
