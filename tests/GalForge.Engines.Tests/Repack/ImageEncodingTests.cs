@@ -573,7 +573,9 @@ public sealed class ImageEncodingTests : IDisposable
         {
             using var process = Process.Start(new ProcessStartInfo("cmd.exe", @"/d /c mklink /J in\linked outside")
             {
-                WorkingDirectory = _root.FullName, UseShellExecute = false, CreateNoWindow = true
+                WorkingDirectory = _root.FullName,
+                UseShellExecute = false,
+                CreateNoWindow = true
             })!;
             await process.WaitForExitAsync();
             createdLink = process.ExitCode == 0;
@@ -616,6 +618,55 @@ public sealed class ImageEncodingTests : IDisposable
             if (createdLink && Directory.Exists(link))
                 Directory.Delete(link, recursive: false);
         }
+    }
+
+    [Fact]
+    public async Task BatchProgressCountsFilesWithoutResettingForEveryWrite()
+    {
+        string input = _root.CreateSubdirectory("batch").FullName;
+        string output = Path.Combine(input, "generated");
+        Directory.CreateDirectory(output);
+        using var image = MakeImage(8, 6);
+        var png = EncodeStandard(image, SKEncodedImageFormat.Png);
+        foreach (string name in new[] { "a.png", "b.png", "generated/previous.png" })
+            await File.WriteAllBytesAsync(Path.Combine(input, name), png);
+
+        var steps = new List<OperationProgress>();
+        var context = new OperationContext { Progress = new InlineProgress(steps.Add) };
+        var result = await Service.ConvertDirectoryAsync(input, output, "image.tlg", context: context);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, result.Value.Count);
+        var batch = steps.Where(p => p.Stage != "convert.scan").ToList();
+        Assert.All(batch, p => Assert.Equal("convert.batch", p.Stage));
+        Assert.Equal(new long[] { 0, 1, 2 }, batch.Select(p => p.Completed));
+        Assert.All(batch, p => Assert.Equal(2, p.Total));
+        Assert.False(File.Exists(Path.Combine(output, "generated", "previous.tlg")));
+    }
+
+    [Fact]
+    public async Task MergedInputLimitAppliesToAllFramesBeforeEncoding()
+    {
+        string input = _root.CreateSubdirectory("multi").FullName;
+        using var frame = MakeImage(5, 4);
+        var png = EncodeStandard(frame, SKEncodedImageFormat.Png);
+        await File.WriteAllBytesAsync(PathInRoot("a.png"), png);
+        await File.WriteAllBytesAsync(PathInRoot("b.png"), png);
+        string source = Path.Combine(input, "pair.pna");
+        var seed = await Service.ConvertDirectoryAsync(_root.FullName, source, multiFrame: true);
+        Assert.True(seed.IsSuccess, seed.Error?.Message);
+        Assert.Equal(2, Assert.Single(seed.Value).FrameCount);
+
+        var stages = new List<string>();
+        var context = new OperationContext
+        {
+            Limits = new ResourceLimits { MaxEntryCount = 1 },
+            Progress = new InlineProgress(p => stages.Add(p.Stage))
+        };
+        string destination = PathInRoot("result.hg3");
+        var result = await Service.ConvertDirectoryAsync(input, destination, multiFrame: true, context: context);
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, result.Error?.Code);
+        Assert.DoesNotContain("convert.encode", stages);
+        Assert.False(File.Exists(destination));
     }
 
     private sealed class InlineProgress(Action<OperationProgress> report) : IProgress<OperationProgress>

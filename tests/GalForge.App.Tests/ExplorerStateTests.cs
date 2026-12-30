@@ -8,6 +8,33 @@ namespace GalForge.App.Tests;
 public sealed class ExplorerStateTests(ViewModelHost host)
 {
     [Fact]
+    public Task ClearingFiltersPreservesTheChosenOrderAndNavigationIndex() => host.Run(async (vm, dir) =>
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(dir, "items")).FullName;
+        foreach (string name in new[] { "a", "ccc", "bb" })
+            await File.WriteAllTextAsync(Path.Combine(folder, name + ".txt"), name);
+
+        Assert.True(await vm.OpenPathAsync(folder));
+        vm.SelectedFileNode = vm.VisibleEntries[1];
+        vm.SearchQuery = "b";
+        Assert.Equal("1 / 1", vm.PreviewEntryPositionText);
+        vm.SortByCommand.Execute(EntrySortColumn.Size);
+        vm.ResetEntryFiltersCommand.Execute(null);
+        Assert.Equal(new[] { "ccc.txt", "bb.txt", "a.txt" }, vm.VisibleEntries.Select(n => n.Name));
+        Assert.Equal("2 / 3", vm.PreviewEntryPositionText);
+        vm.NextEntryCommand.Execute(null);
+        Assert.Equal("a.txt", vm.SelectedFileNode?.Name);
+        Assert.False(vm.CanNextEntry);
+
+        vm.SortByCommand.Execute(EntrySortColumn.Size);
+        Assert.Equal("1 / 3", vm.PreviewEntryPositionText);
+        Assert.False(vm.CanPreviousEntry);
+        await File.WriteAllTextAsync(Path.Combine(folder, "a.txt"), "now the largest");
+        await vm.RefreshCurrentFolderCommand.ExecuteAsync(null);
+        Assert.Equal("a.txt", vm.VisibleEntries[^1].Name);
+    });
+
+    [Fact]
     public Task SelectionExpandsFoldersOnceWhileCurrentListStaysFlat() => host.Run(async (vm, dir) =>
     {
         var input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;

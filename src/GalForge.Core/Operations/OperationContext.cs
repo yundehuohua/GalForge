@@ -14,10 +14,14 @@ public sealed class OperationContext
     public IKeyMaterialProvider Keys { get; init; } = EmptyKeyMaterialProvider.Instance;
     public string? TempDirectory { get; init; }
 
-    public OperationContext WithCompanionResolver(ICompanionResolver? resolver) => new()
+    public OperationContext WithCompanionResolver(ICompanionResolver? resolver) => Copy(resolver, Progress);
+
+    public OperationContext WithProgress(IProgress<OperationProgress>? progress) => Copy(CompanionResolver, progress);
+
+    private OperationContext Copy(ICompanionResolver? resolver, IProgress<OperationProgress>? progress) => new()
     {
         CancellationToken = CancellationToken,
-        Progress = Progress,
+        Progress = progress,
         Limits = Limits,
         CompanionResolver = resolver,
         Diagnostics = Diagnostics,

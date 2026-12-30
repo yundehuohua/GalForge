@@ -18,7 +18,19 @@ public sealed partial class MainWindowViewModel
     public int SelectedEntryCount => _selectedFileNodes.Count > 0 ? _selectedFileNodes.Count : SelectedFileNode is null ? 0 : 1;
     public string SelectionSummaryText => SelectedEntryCount > 0 ? $"已选 {SelectedEntryCount:N0} 项" : "";
     public string PrimaryEngineBadgeText => DetectedEngines.FirstOrDefault()?.EngineFamily ?? "";
-    private int EntryIndex => SelectedFileNode is { } file ? VisibleEntries.IndexOf(file) : -1;
+    private int _lastEntryIndex = -1;
+    private int EntryIndex
+    {
+        get
+        {
+            if (SelectedFileNode is not { } file) return -1;
+            // Position labels and command availability query the same selection repeatedly.
+            if ((uint)_lastEntryIndex < (uint)VisibleEntries.Count && ReferenceEquals(VisibleEntries[_lastEntryIndex], file))
+                return _lastEntryIndex;
+            return _lastEntryIndex = VisibleEntries.IndexOf(file);
+        }
+    }
+
     public string PreviewEntryPositionText => EntryIndex is >= 0 and var i ? $"{i + 1} / {VisibleEntries.Count}" : "";
     public bool CanPreviousEntry => EntryIndex > 0;
     public bool CanNextEntry => EntryIndex is >= 0 and var i && i + 1 < VisibleEntries.Count;
@@ -49,10 +61,18 @@ public sealed partial class MainWindowViewModel
     }
 
     [RelayCommand(CanExecute = nameof(CanPreviousEntry))]
-    private void PreviousEntry() { if (CanPreviousEntry) SelectRow(VisibleEntries[EntryIndex - 1]); }
+    private void PreviousEntry() => StepEntry(-1);
 
     [RelayCommand(CanExecute = nameof(CanNextEntry))]
-    private void NextEntry() { if (CanNextEntry) SelectRow(VisibleEntries[EntryIndex + 1]); }
+    private void NextEntry() => StepEntry(1);
+
+    private void StepEntry(int delta)
+    {
+        int index = EntryIndex;
+        if (index < 0 || (uint)(index + delta) >= (uint)VisibleEntries.Count) return;
+        _lastEntryIndex = index + delta;
+        SelectRow(VisibleEntries[_lastEntryIndex]);
+    }
 
     private void SelectRow(VfsNode row)
     {
@@ -379,6 +399,7 @@ public sealed partial class MainWindowViewModel
 
         _allCurrentEntries.Clear();
         _allCurrentEntries.AddRange(items);
+        _sortedBy = null;
         _selectedFileNodes.Clear();
         CancelSearchDebounce();
         if (SearchQuery.Length > 0)
@@ -722,6 +743,9 @@ public sealed partial class MainWindowViewModel
     private void ResetVisibleEntriesState(string emptyText = "此目录为空")
     {
         _allCurrentEntries.Clear();
+        _allCurrentEntries.TrimExcess();
+        _filterBuffer.TrimExcess();
+        _sortedBy = null;
         VisibleEntries.Clear();
         _selectedFileNodes.Clear();
         _suppressFileSelectionPreview = true;
@@ -751,7 +775,10 @@ public sealed partial class MainWindowViewModel
         };
         for (int i = 0; i < _allCurrentEntries.Count; i++)
         {
-            if (_allCurrentEntries[i].Id == node.Id) _allCurrentEntries[i] = promoted;
+            if (_allCurrentEntries[i].Id != node.Id) continue;
+            _allCurrentEntries[i] = promoted;
+            _sortedBy = null;
+            break;
         }
         ApplyEntryFilter();
         if (_committedTreeNode is { } current)
@@ -975,11 +1002,23 @@ public sealed partial class MainWindowViewModel
         catch (OperationCanceledException) { }
     }
 
+    private readonly List<VfsNode> _filterBuffer = [];
+    private (EntrySortColumn Column, bool Descending)? _sortedBy;
+
     private void ApplyEntryFilter()
     {
+        // Filtering is order-preserving. Sort this view's private copy only on an order or data change.
+        var order = (SortColumn, SortDescending);
+        if (_sortedBy != order)
+        {
+            SortEntries(_allCurrentEntries);
+            _sortedBy = order;
+        }
+
         string q = SearchQuery.Trim();
         int filter = MediaFilterIndex;
-        var filtered = new List<VfsNode>(_allCurrentEntries.Count);
+        bool showAll = q.Length == 0 && filter == 0;
+        var filtered = showAll ? _allCurrentEntries : _filterBuffer;
 
         int cAll = 0, cImg = 0, cAud = 0, cVid = 0, cTxt = 0, cSpr = 0, cArch = 0;
         int extractable = 0;
@@ -1020,14 +1059,12 @@ public sealed partial class MainWindowViewModel
             };
             if (!match) continue;
 
-            filtered.Add(n);
+            if (!showAll) filtered.Add(n);
             if (UiFormat.IsListExportable(n))
             {
                 extractable++;
             }
         }
-
-        SortEntries(filtered);
 
         FilterAllLabel = $"全部 ({cAll:N0})";
         FilterImageLabel = $"图像 ({cImg:N0})";
@@ -1037,10 +1074,39 @@ public sealed partial class MainWindowViewModel
         FilterSpriteLabel = $"立绘元数据 ({cSpr:N0})";
         FilterArchiveLabel = $"封包 ({cArch:N0})";
 
+        int visibleCount = filtered.Count;
+        try { ReplaceVisibleEntries(filtered); }
+        finally { _filterBuffer.Clear(); }
+
+        bool inArchive = IsInsideArchive(_committedTreeNode);
+        HasVisibleEntries = visibleCount > 0;
+        HasExtractableEntries = extractable > 0;
+        ExtractListButtonText = UiFormat.ExtractListLabel(extractable, inArchive);
+        string countSuffix = UiFormat.ExtractCountLabel(extractable, inArchive);
+        EntryCountText = visibleCount == _allCurrentEntries.Count
+            ? $"{_allCurrentEntries.Count:N0} 项 · {countSuffix}"
+            : $"显示 {visibleCount:N0} / {_allCurrentEntries.Count:N0} 项 · {countSuffix}";
+        EntryEmptyText = _allCurrentEntries.Count == 0 ? "此目录为空"
+            : q.Length > 0 ? $"没有匹配「{q}」的文件" : "当前筛选条件下没有文件";
+    }
+
+    private void ReplaceVisibleEntries(List<VfsNode> filtered)
+    {
         // A collection reset can synchronously clear the bound ListBox selection.
         var previous = SelectedFileNode;
-        var selectedIds = GetEffectiveSelectedNodes().Select(n => n.Id).ToHashSet();
-        var retained = filtered.Where(n => selectedIds.Contains(n.Id)).ToList();
+        var selection = GetEffectiveSelectedNodes();
+        List<VfsNode> retained = [];
+        if (selection.Count == 1)
+        {
+            var id = selection[0].Id;
+            if (filtered.Find(n => n.Id == id) is { } match) retained.Add(match);
+        }
+        else if (selection.Count > 1)
+        {
+            var ids = selection.Select(n => n.Id).ToHashSet();
+            foreach (var node in filtered)
+                if (ids.Contains(node.Id)) retained.Add(node);
+        }
         var primary = retained.FirstOrDefault(n => n.Id == previous?.Id) ?? retained.FirstOrDefault();
         _suppressFileSelectionPreview = true;
         try
@@ -1053,17 +1119,6 @@ public sealed partial class MainWindowViewModel
         finally { _suppressFileSelectionPreview = false; }
         if (previous?.Id != primary?.Id) OnSelectedFileNodeChanged(primary);
         else NotifySelectionChanged();
-
-        bool inArchive = IsInsideArchive(_committedTreeNode);
-        HasVisibleEntries = filtered.Count > 0;
-        HasExtractableEntries = extractable > 0;
-        ExtractListButtonText = UiFormat.ExtractListLabel(extractable, inArchive);
-        string countSuffix = UiFormat.ExtractCountLabel(extractable, inArchive);
-        EntryCountText = filtered.Count == _allCurrentEntries.Count
-            ? $"{_allCurrentEntries.Count:N0} 项 · {countSuffix}"
-            : $"显示 {filtered.Count:N0} / {_allCurrentEntries.Count:N0} 项 · {countSuffix}";
-        EntryEmptyText = _allCurrentEntries.Count == 0 ? "此目录为空"
-            : q.Length > 0 ? $"没有匹配「{q}」的文件" : "当前筛选条件下没有文件";
     }
 
     private void SortEntries(List<VfsNode> items)

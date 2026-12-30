@@ -51,9 +51,33 @@ public sealed partial class MainWindowViewModel
 
     partial void OnConvertImageInputPathChanged(string value)
     {
+        ConvertImageOverwrite = false;
         if (string.IsNullOrWhiteSpace(value)) return;
         if (Directory.Exists(value)) ConvertImageIsDirectoryMode = true;
         else if (File.Exists(value)) ConvertImageIsDirectoryMode = false;
+    }
+
+    private string _imageFileOutput = string.Empty;
+    private string _imageDirectoryOutput = string.Empty;
+
+    public string ConvertImageOutputHint => ConvertImageOutputIsFile ? "选择输出文件" : "选择批量输出目录";
+
+    partial void OnConvertImageIsDirectoryModeChanged(bool value)
+    {
+        if (!ConvertImageMultiFrame) RestoreOutputPath();
+        else ConvertImageOverwrite = false;
+    }
+
+    partial void OnConvertImageMultiFrameChanged(bool value)
+    {
+        if (ConvertImageIsDirectoryMode) RestoreOutputPath();
+    }
+
+    private void RestoreOutputPath()
+    {
+        ConvertImageOverwrite = false;
+        ConvertImageOutputPath = ConvertImageOutputIsFile ? _imageFileOutput : _imageDirectoryOutput;
+        OnPropertyChanged(nameof(ConvertImageOutputHint));
     }
 
     partial void OnSelectedImageEncoderChanged(IImageEncoder? value)
@@ -63,41 +87,44 @@ public sealed partial class MainWindowViewModel
         ConvertImageOverwrite = false;
         if (value?.SupportsMultiFrame != true)
             ConvertImageMultiFrame = false;
-        if (value is not null && ConvertImageOutputIsFile && !string.IsNullOrWhiteSpace(ConvertImageOutputPath))
-            ConvertImageOutputPath = Path.ChangeExtension(ConvertImageOutputPath, value.DefaultExtension);
+        if (value is not null && !string.IsNullOrWhiteSpace(_imageFileOutput))
+        {
+            _imageFileOutput = Path.ChangeExtension(_imageFileOutput, value.DefaultExtension);
+            if (ConvertImageOutputIsFile) ConvertImageOutputPath = _imageFileOutput;
+        }
     }
 
-    partial void OnConvertImageOutputPathChanged(string value) => ConvertImageOverwrite = false;
+    partial void OnConvertImageOutputPathChanged(string value)
+    {
+        ConvertImageOverwrite = false;
+        if (ConvertImageOutputIsFile) _imageFileOutput = value;
+        else _imageDirectoryOutput = value;
+    }
 
     private bool CanConvertImage() => CanOpenRoot && SelectedImageEncoder is not null &&
         !string.IsNullOrWhiteSpace(ConvertImageInputPath) && !string.IsNullOrWhiteSpace(ConvertImageOutputPath);
+
+    private bool TryReadOffset(string input, string axis, out int? offset)
+    {
+        offset = null;
+        if (string.IsNullOrWhiteSpace(input)) return true;
+        if (int.TryParse(input, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+        {
+            offset = value;
+            return true;
+        }
+
+        ConvertImageMessage = $"偏移 {axis} 必须是整数。";
+        return false;
+    }
 
     [RelayCommand(CanExecute = nameof(CanConvertImage))]
     private async Task ConvertImageAsync()
     {
         if (!CanConvertImage() || SelectedImageEncoder is not { } encoder) return;
 
-        int? offsetX = null;
-        if (!string.IsNullOrWhiteSpace(ConvertImageOffsetX))
-        {
-            if (!int.TryParse(ConvertImageOffsetX.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int ox))
-            {
-                ConvertImageMessage = "偏移 X 必须是整数。";
-                return;
-            }
-            offsetX = ox;
-        }
-
-        int? offsetY = null;
-        if (!string.IsNullOrWhiteSpace(ConvertImageOffsetY))
-        {
-            if (!int.TryParse(ConvertImageOffsetY.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int oy))
-            {
-                ConvertImageMessage = "偏移 Y 必须是整数。";
-                return;
-            }
-            offsetY = oy;
-        }
+        if (!TryReadOffset(ConvertImageOffsetX, "X", out var offsetX) ||
+            !TryReadOffset(ConvertImageOffsetY, "Y", out var offsetY)) return;
 
         string source = ConvertImageInputPath;
         string output = ConvertImageOutputPath;
@@ -119,6 +146,8 @@ public sealed partial class MainWindowViewModel
             ConvertImageMessage = p.Stage switch
             {
                 "convert.scan" => $"正在扫描目录，已找到 {p.Completed:N0} 张图像",
+                "convert.batch" when p.Completed < p.Total =>
+                    $"正在转换第 {p.Completed + 1:N0}/{p.Total:N0} 张 · {p.CurrentItem}",
                 "convert.decode" => $"正在解码 · {p.CurrentItem}",
                 "convert.encode" => $"正在编码为 {encoder.DisplayName}…",
                 "convert.write" => $"正在写入 {FormatSize(p.Completed)} / {FormatSize(p.Total)}",
@@ -131,46 +160,39 @@ public sealed partial class MainWindowViewModel
             StatusText = ConvertImageMessage = "正在准备图像转换…";
             var context = new OperationContext { CancellationToken = cts.Token, Progress = progress, Diagnostics = _diagSink };
 
-            if (isDir)
+            var result = await Task.Run(async () =>
             {
-                var result = await Task.Run(() => _imageConversionService.ConvertDirectoryAsync(
-                    source, output, encoder.FormatId, options, multiFrame, overwrite, context), cts.Token);
-                if (seq != Volatile.Read(ref _busyOpSeq)) return;
-                if (!result.IsSuccess)
-                {
-                    AddDiagnostic(result.Error!);
-                    StatusText = ConvertImageMessage = $"转换失败 · {result.Error!.Message}";
-                    return;
-                }
+                if (isDir)
+                    return await _imageConversionService.ConvertDirectoryAsync(
+                        source, output, encoder.FormatId, options, multiFrame, overwrite, context);
 
-                ProgressValue = 100;
-                var summaries = result.Value;
-                if (multiFrame && summaries.Count == 1)
-                {
-                    var s = summaries[0];
-                    StatusText = ConvertImageMessage = $"转换完成 · {s.FrameCount:N0} 帧 · {s.Width}×{s.Height} · {FormatSize(s.OutputBytes)}\n{s.OutputPath}";
-                }
-                else
-                {
-                    long totalBytes = summaries.Sum(static s => s.OutputBytes);
-                    StatusText = ConvertImageMessage = $"批量转换完成 · {summaries.Count:N0} 张图像 · {FormatSize(totalBytes)}\n{output}";
-                }
+                var file = await _imageConversionService.ConvertFileAsync(
+                    source, output, encoder.FormatId, options, overwrite, context);
+                return file.IsSuccess
+                    ? Result<IReadOnlyList<ImageConvertSummary>>.Ok([file.Value])
+                    : file.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+            }, cts.Token);
+
+            if (seq != Volatile.Read(ref _busyOpSeq)) return;
+            if (!result.IsSuccess)
+            {
+                AddDiagnostic(result.Error!);
+                StatusText = ConvertImageMessage = $"转换失败 · {result.Error!.Message}";
+                return;
+            }
+
+            ProgressValue = 100;
+            var summaries = result.Value;
+            if (isDir && !multiFrame)
+            {
+                long totalBytes = summaries.Sum(static item => item.OutputBytes);
+                StatusText = ConvertImageMessage = $"批量转换完成 · {summaries.Count:N0} 张图像 · {FormatSize(totalBytes)}\n{output}";
             }
             else
             {
-                var result = await Task.Run(() => _imageConversionService.ConvertFileAsync(
-                    source, output, encoder.FormatId, options, overwrite, context), cts.Token);
-                if (seq != Volatile.Read(ref _busyOpSeq)) return;
-                if (!result.IsSuccess)
-                {
-                    AddDiagnostic(result.Error!);
-                    StatusText = ConvertImageMessage = $"转换失败 · {result.Error!.Message}";
-                    return;
-                }
-
-                ProgressValue = 100;
-                var s = result.Value;
-                StatusText = ConvertImageMessage = $"转换完成 · {s.FrameCount:N0} 帧 · {s.Width}×{s.Height} · {FormatSize(s.OutputBytes)}\n{s.OutputPath}";
+                var item = summaries[0];
+                StatusText = ConvertImageMessage =
+                    $"转换完成 · {item.FrameCount:N0} 帧 · {item.Width}×{item.Height} · {FormatSize(item.OutputBytes)}\n{item.OutputPath}";
             }
         }
         catch (OperationCanceledException)

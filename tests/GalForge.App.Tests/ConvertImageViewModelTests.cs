@@ -19,6 +19,30 @@ public sealed class ConvertImageViewModelTests(ViewModelHost host)
     }
 
     [Fact]
+    public Task ChangingOutputKindDoesNotReuseTheWrongPathOrOverwriteConsent() => host.Run((vm, dir) =>
+    {
+        vm.SelectedImageEncoder = vm.ImageEncoders.Single(e => e.FormatId == "image.advhd.pna");
+        vm.ConvertImageInputPath = dir;
+        vm.ConvertImageOutputPath = Path.Combine(dir, "batch");
+        vm.ConvertImageOverwrite = true;
+
+        vm.ConvertImageMultiFrame = true;
+        Assert.True(vm.ConvertImageOutputIsFile);
+        Assert.Empty(vm.ConvertImageOutputPath);
+        Assert.False(vm.ConvertImageOverwrite);
+        vm.ConvertImageOutputPath = Path.Combine(dir, "combined.pna");
+        vm.ConvertImageOverwrite = true;
+
+        vm.ConvertImageMultiFrame = false;
+        Assert.Equal(Path.Combine(dir, "batch"), vm.ConvertImageOutputPath);
+        Assert.False(vm.ConvertImageOverwrite);
+        vm.ConvertImageIsDirectoryMode = false;
+        Assert.Equal(Path.Combine(dir, "combined.pna"), vm.ConvertImageOutputPath);
+        Assert.False(vm.ConvertImageOverwrite);
+        return Task.CompletedTask;
+    });
+
+    [Fact]
     public Task CommandConvertsPngAndProtectsExistingOutput() => host.Run(async (vm, dir) =>
     {
         Assert.Equal(6, vm.ImageEncoders.Count);

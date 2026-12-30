@@ -1,3 +1,4 @@
+using System.IO.Enumeration;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
@@ -50,7 +51,7 @@ public sealed class ImageConversionService(FormatRegistry registry)
             if (!decodedRes.IsSuccess) return decodedRes.MapFailure<ImageConvertSummary>();
 
             using var decodedSet = decodedRes.Value;
-            var frames = WrapFramesWithOverrides(decodedSet.Images, decodedSet.CanvasWidth, decodedSet.CanvasHeight, options);
+            var frames = WrapFramesWithOverrides(decodedSet, options);
 
             context.Progress?.Report(new("convert.encode", 0, 1, encoder.FormatId));
             var encodedRes = await encoder.EncodeAsync(frames, options, context).ConfigureAwait(false);
@@ -64,10 +65,6 @@ public sealed class ImageConversionService(FormatRegistry registry)
             int maxH = frames.Max(static f => f.Height);
             return Result<ImageConvertSummary>.Ok(new ImageConvertSummary(
                 encoder.FormatId, destination, maxW, maxH, frames.Count, payload.LongLength));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException)
         {
@@ -100,139 +97,150 @@ public sealed class ImageConversionService(FormatRegistry registry)
         var canvasCheck = ValidateCanvasOptions(options, context.Limits);
         if (!canvasCheck.IsSuccess) return canvasCheck.MapFailure<IReadOnlyList<ImageConvertSummary>>();
 
-        if (multiFrame)
+        try
         {
-            var destCheck = ValidateOutputFilePath(outputTarget);
-            if (!destCheck.IsSuccess) return destCheck.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-            string destination = destCheck.Value;
-
-            var encoderRes = ResolveEncoder(formatId ?? Path.GetExtension(destination));
-            if (!encoderRes.IsSuccess) return encoderRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-            var encoder = encoderRes.Value;
-            if (!encoder.SupportsMultiFrame)
-                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.UnsupportedVariant,
-                    $"{encoder.DisplayName} does not support multi-frame encoding.");
-
-            if (!overwrite && File.Exists(destination))
-                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
-                    "Output already exists. Enable overwrite to replace it.", destination);
-
-            var scanRes = CollectDecodableImages(fullRoot, skipFile: destination, skipDirectory: null, context);
-            if (!scanRes.IsSuccess) return scanRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-            var items = scanRes.Value;
-
-            var ownedSets = new List<DecodedImageSet>(items.Count);
-            try
-            {
-                var mergedFrames = new List<DecodedImage>();
-                long totalDecodedBytes = 0;
-
-                for (int i = 0; i < items.Count; i++)
-                {
-                    context.CancellationToken.ThrowIfCancellationRequested();
-                    var (relPath, fullPath) = items[i];
-                    context.Progress?.Report(new("convert.decode", i, items.Count, relPath));
-
-                    var decodedRes = await DecodeFileAsync(fullPath, context).ConfigureAwait(false);
-                    if (!decodedRes.IsSuccess) return decodedRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-                    var set = decodedRes.Value;
-                    ownedSets.Add(set);
-
-                    foreach (var frame in set.Images)
-                    {
-                        if (mergedFrames.Count >= context.Limits.MaxEntryCount)
-                            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.ResourceLimitExceeded,
-                                $"Merged frame count exceeds the configured limit ({context.Limits.MaxEntryCount}).", fullPath);
-
-                        long frameBytes = checked((long)frame.Width * frame.Height * 4);
-                        if (frameBytes > context.Limits.MaxDecodedImageBytes - totalDecodedBytes)
-                            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.ResourceLimitExceeded,
-                                "Merged decoded image bytes exceed the configured limit.", fullPath);
-                        totalDecodedBytes += frameBytes;
-                    }
-
-                    mergedFrames.AddRange(WrapFramesWithOverrides(set.Images, set.CanvasWidth, set.CanvasHeight, options));
-                }
-
-                context.Progress?.Report(new("convert.encode", 0, 1, encoder.FormatId));
-                var encodedRes = await encoder.EncodeAsync(mergedFrames, options, context).ConfigureAwait(false);
-                if (!encodedRes.IsSuccess) return encodedRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-
-                byte[] payload = encodedRes.Value;
-                var writeRes = await WriteAtomicAsync(destination, payload, overwrite, context).ConfigureAwait(false);
-                if (!writeRes.IsSuccess) return writeRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-
-                var summary = new ImageConvertSummary(
-                    encoder.FormatId,
-                    destination,
-                    mergedFrames.Max(static f => f.Width),
-                    mergedFrames.Max(static f => f.Height),
-                    mergedFrames.Count,
-                    payload.LongLength);
-                return Result<IReadOnlyList<ImageConvertSummary>>.Ok([summary]);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException)
-            {
-                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.IoError, ex.Message, outputTarget);
-            }
-            finally
-            {
-                foreach (var set in ownedSets)
-                    set.Dispose();
-            }
+            return multiFrame
+                ? await MergeFramesAsync(fullRoot, outputTarget, formatId, options, overwrite, context).ConfigureAwait(false)
+                : await ConvertBatchAsync(fullRoot, targetCheck.Value, formatId, options, overwrite, context).ConfigureAwait(false);
         }
-        else
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or InvalidDataException)
         {
-            string outRoot = targetCheck.Value;
-            if (File.Exists(outRoot))
-                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.PathValidationFailed,
-                    "Expected an output directory path for batch conversion.", outputTarget);
+            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.IoError, ex.Message, outputTarget);
+        }
+    }
 
-            var encoderRes = ResolveEncoder(formatId ?? string.Empty);
-            if (!encoderRes.IsSuccess) return encoderRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-            var encoder = encoderRes.Value;
+    private async Task<Result<IReadOnlyList<ImageConvertSummary>>> MergeFramesAsync(
+        string fullRoot, string outputTarget, string? formatId, ImageEncodeOptions options,
+        bool overwrite, OperationContext context)
+    {
+        var destCheck = ValidateOutputFilePath(outputTarget);
+        if (!destCheck.IsSuccess) return destCheck.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+        string destination = destCheck.Value;
 
-            var scanRes = CollectDecodableImages(fullRoot, skipFile: null, skipDirectory: outRoot, context);
-            if (!scanRes.IsSuccess) return scanRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-            var items = scanRes.Value;
+        var encoderRes = ResolveEncoder(formatId ?? Path.GetExtension(destination));
+        if (!encoderRes.IsSuccess) return encoderRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+        var encoder = encoderRes.Value;
+        if (!encoder.SupportsMultiFrame)
+            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.UnsupportedVariant,
+                $"{encoder.DisplayName} does not support multi-frame encoding.");
 
-            var plan = new List<(string RelativePath, string InputPath, string OutputPath)>(items.Count);
-            var seenDestinations = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-            foreach (var (relPath, fullPath) in items)
-            {
-                string destRel = Path.ChangeExtension(relPath, encoder.DefaultExtension);
-                var safeDest = SafePathValidator.ResolveSafeFullPath(outRoot, destRel);
-                if (!safeDest.IsSuccess) return safeDest.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-                string destFull = safeDest.Value;
-                if (!seenDestinations.Add(destFull))
-                    return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
-                        $"Duplicate output path '{destRel}'.", destFull);
-                if (!overwrite && File.Exists(destFull))
-                    return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
-                        $"Output already exists. Enable overwrite to replace it.", destFull);
-                plan.Add((relPath, fullPath, destFull));
-            }
+        if (!overwrite && File.Exists(destination))
+            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
+                "Output already exists. Enable overwrite to replace it.", destination);
 
-            var summaries = new List<ImageConvertSummary>(plan.Count);
-            for (int i = 0; i < plan.Count; i++)
+        var scanRes = CollectDecodableImages(fullRoot, skipFile: destination, skipDirectory: null, context);
+        if (!scanRes.IsSuccess) return scanRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+        var items = scanRes.Value;
+
+        var ownedSets = new List<DecodedImageSet>(items.Count);
+        try
+        {
+            var mergedFrames = new List<DecodedImage>();
+            long totalDecodedBytes = 0;
+
+            for (int i = 0; i < items.Count; i++)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                var (relPath, inputPath, destPath) = plan[i];
-                context.Progress?.Report(new("convert.batch", i, plan.Count, relPath));
+                var (relPath, fullPath) = items[i];
+                context.Progress?.Report(new("convert.decode", i, items.Count, relPath));
 
-                var singleRes = await ConvertFileAsync(inputPath, destPath, encoder.FormatId, options, overwrite, context)
-                    .ConfigureAwait(false);
-                if (!singleRes.IsSuccess) return singleRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
-                summaries.Add(singleRes.Value);
+                var decodedRes = await DecodeFileAsync(fullPath, context).ConfigureAwait(false);
+                if (!decodedRes.IsSuccess) return decodedRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+                var set = decodedRes.Value;
+                ownedSets.Add(set);
+
+                if (set.Images.Count > context.Limits.MaxEntryCount - mergedFrames.Count)
+                    return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.ResourceLimitExceeded,
+                        $"Merged frame count exceeds the configured limit ({context.Limits.MaxEntryCount}).", fullPath);
+
+                foreach (var frame in set.Images)
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    long frameBytes = frame.Pixels.LongLength;
+                    if (frameBytes > context.Limits.MaxDecodedImageBytes - totalDecodedBytes)
+                        return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.ResourceLimitExceeded,
+                            "Merged decoded image bytes exceed the configured limit.", fullPath);
+                    totalDecodedBytes += frameBytes;
+                }
+
+                mergedFrames.AddRange(WrapFramesWithOverrides(set, options));
             }
 
-            context.Progress?.Report(new("convert.batch", plan.Count, plan.Count));
-            return Result<IReadOnlyList<ImageConvertSummary>>.Ok(summaries);
+            context.Progress?.Report(new("convert.encode", 0, 1, encoder.FormatId));
+            var encodedRes = await encoder.EncodeAsync(mergedFrames, options, context).ConfigureAwait(false);
+            if (!encodedRes.IsSuccess) return encodedRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+
+            byte[] payload = encodedRes.Value;
+            var writeRes = await WriteAtomicAsync(destination, payload, overwrite, context).ConfigureAwait(false);
+            if (!writeRes.IsSuccess) return writeRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+
+            var summary = new ImageConvertSummary(
+                encoder.FormatId,
+                destination,
+                mergedFrames.Max(static f => f.Width),
+                mergedFrames.Max(static f => f.Height),
+                mergedFrames.Count,
+                payload.LongLength);
+            return Result<IReadOnlyList<ImageConvertSummary>>.Ok([summary]);
         }
+        finally
+        {
+            foreach (var set in ownedSets)
+                set.Dispose();
+        }
+    }
+
+    private async Task<Result<IReadOnlyList<ImageConvertSummary>>> ConvertBatchAsync(
+        string fullRoot, string outRoot, string? formatId, ImageEncodeOptions options,
+        bool overwrite, OperationContext context)
+    {
+        if (File.Exists(outRoot))
+            return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.PathValidationFailed,
+                "Expected an output directory path for batch conversion.", outRoot);
+
+        var encoderRes = ResolveEncoder(formatId ?? string.Empty);
+        if (!encoderRes.IsSuccess) return encoderRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+        var encoder = encoderRes.Value;
+
+        var scanRes = CollectDecodableImages(fullRoot, skipFile: null, skipDirectory: outRoot, context);
+        if (!scanRes.IsSuccess) return scanRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+        var items = scanRes.Value;
+
+        var plan = new List<(string RelativePath, string InputPath, string OutputPath)>(items.Count);
+        var seenDestinations = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        foreach (var (relPath, fullPath) in items)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            string destRel = Path.ChangeExtension(relPath, encoder.DefaultExtension);
+            var safeDest = SafePathValidator.ResolveSafeFullPath(outRoot, destRel);
+            if (!safeDest.IsSuccess) return safeDest.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+            string destFull = safeDest.Value;
+            if (!seenDestinations.Add(destFull))
+                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
+                    $"Duplicate output path '{destRel}'.", destFull);
+            if (!overwrite && File.Exists(destFull))
+                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
+                    $"Output already exists. Enable overwrite to replace it.", destFull);
+            plan.Add((relPath, fullPath, destFull));
+        }
+
+        // A batch has one progress scale. Per-file byte counts would reset it on each image.
+        var fileContext = context.WithProgress(null);
+        var summaries = new List<ImageConvertSummary>(plan.Count);
+        for (int i = 0; i < plan.Count; i++)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var (relPath, inputPath, destPath) = plan[i];
+            context.Progress?.Report(new("convert.batch", i, plan.Count, relPath));
+
+            var singleRes = await ConvertFileAsync(inputPath, destPath, encoder.FormatId, options, overwrite, fileContext)
+                .ConfigureAwait(false);
+            if (!singleRes.IsSuccess) return singleRes.MapFailure<IReadOnlyList<ImageConvertSummary>>();
+            summaries.Add(singleRes.Value);
+        }
+
+        context.Progress?.Report(new("convert.batch", plan.Count, plan.Count));
+        return Result<IReadOnlyList<ImageConvertSummary>>.Ok(summaries);
     }
 
     private Result<IImageEncoder> ResolveEncoder(string formatIdOrExtension)
@@ -288,9 +296,11 @@ public sealed class ImageConversionService(FormatRegistry registry)
     {
         var items = new List<(string RelativePath, string FullPath)>();
         var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        string? skipDirPrefix = skipDirectory is null
-            ? null
-            : skipDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string? excluded = skipDirectory is null ? null : Path.TrimEndingDirectorySeparator(skipDirectory);
+        if (excluded is not null && Path.TrimEndingDirectorySeparator(root).Equals(excluded, comparison))
+            return Result<List<(string, string)>>.Fail(DiagnosticCode.PathValidationFailed,
+                "Choose an output directory different from the input directory.", root);
+
         var enumeration = new EnumerationOptions
         {
             RecurseSubdirectories = true,
@@ -299,15 +309,20 @@ public sealed class ImageConversionService(FormatRegistry registry)
         };
 
         context.Progress?.Report(new("convert.scan", 0));
-        foreach (var entry in new DirectoryInfo(root).EnumerateFileSystemInfos("*", enumeration))
+        var files = new FileSystemEnumerable<FileInfo>(root,
+            static (ref FileSystemEntry entry) => (FileInfo)entry.ToFileSystemInfo(), enumeration)
+        {
+            ShouldIncludePredicate = static (ref FileSystemEntry entry) => !entry.IsDirectory,
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                return excluded is null || !entry.ToFullPath().Equals(excluded, comparison);
+            }
+        };
+        foreach (var file in files)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (entry is not FileInfo file) continue;
-
-            if (skipFile is not null && file.FullName.Equals(skipFile, comparison))
-                continue;
-            if (skipDirPrefix is not null && file.FullName.StartsWith(skipDirPrefix, comparison))
-                continue;
+            if (skipFile is not null && file.FullName.Equals(skipFile, comparison)) continue;
 
             var relRes = SafePathValidator.NormalizeRelativePath(Path.GetRelativePath(root, file.FullName));
             if (!relRes.IsSuccess) return relRes.MapFailure<List<(string, string)>>();
@@ -329,7 +344,7 @@ public sealed class ImageConversionService(FormatRegistry registry)
                     "Input exceeds the configured file count limit.", file.FullName);
 
             items.Add((relRes.Value, file.FullName));
-            context.Progress?.Report(new("convert.scan", items.Count, CurrentItem: relPathSafe(relRes.Value)));
+            context.Progress?.Report(new("convert.scan", items.Count, CurrentItem: relRes.Value));
         }
 
         context.CancellationToken.ThrowIfCancellationRequested();
@@ -338,15 +353,13 @@ public sealed class ImageConversionService(FormatRegistry registry)
 
         items.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
         return Result<List<(string, string)>>.Ok(items);
-
-        static string relPathSafe(string value) => value;
     }
 
     private bool IsDecodableImage(string fileName, IBinarySource source, ResourceLimits limits)
     {
         if (source.Length <= 0) return false;
-        if (registry.MatchImage(fileName, source, limits) is not null) return true;
-        return SniffStandardImage(source) is not null;
+        // The scan only needs a yes/no answer. Avoid probing every engine for ordinary images.
+        return SniffStandardImage(source) is not null || registry.MatchImage(fileName, source, limits) is not null;
     }
 
     private static string? SniffStandardImage(IBinarySource source)
@@ -387,17 +400,8 @@ public sealed class ImageConversionService(FormatRegistry registry)
             return Result<DecodedImageSet>.Fail(DiagnosticCode.ResourceLimitExceeded,
                 $"Image file exceeds the configured memory limit ({source.Length} bytes).", fileName);
 
-        byte[] payload = new byte[(int)source.Length];
-        for (int offset = 0; offset < payload.Length;)
-        {
-            ct.ThrowIfCancellationRequested();
-            int read = source.ReadAt(offset, payload.AsSpan(offset, Math.Min(65536, payload.Length - offset)));
-            if (read == 0)
-                return Result<DecodedImageSet>.Fail(DiagnosticCode.MalformedData, "Unexpected end of image file.", fileName);
-            offset += read;
-        }
-
-        using var stream = new MemoryStream(payload, writable: false);
+        // Keep the validated file handle open and let the codec read it incrementally.
+        using var stream = source.OpenRead();
         using var codec = SKCodec.Create(stream);
         if (codec is null)
             return Result<DecodedImageSet>.Fail(DiagnosticCode.MalformedData, "Failed to decode image header.", fileName);
@@ -460,21 +464,22 @@ public sealed class ImageConversionService(FormatRegistry registry)
         }
     }
 
-    private static List<DecodedImage> WrapFramesWithOverrides(
-        IReadOnlyList<DecodedImage> sourceFrames,
-        int? setCanvasWidth,
-        int? setCanvasHeight,
-        ImageEncodeOptions options)
+    private static IReadOnlyList<DecodedImage> WrapFramesWithOverrides(DecodedImageSet set, ImageEncodeOptions options)
     {
-        var result = new List<DecodedImage>(sourceFrames.Count);
-        foreach (var f in sourceFrames)
+        if (options.OffsetX is null && options.OffsetY is null &&
+            options.CanvasWidth is null && options.CanvasHeight is null &&
+            set.CanvasWidth is null && set.CanvasHeight is null)
+            return set.Images;
+
+        var result = new List<DecodedImage>(set.Images.Count);
+        foreach (var f in set.Images)
         {
             result.Add(new DecodedImage(f.Width, f.Height, f.Pixels, f.Stride, f.Format, f.Metadata)
             {
                 OffsetX = options.OffsetX ?? f.OffsetX,
                 OffsetY = options.OffsetY ?? f.OffsetY,
-                CanvasWidth = options.CanvasWidth ?? f.CanvasWidth ?? setCanvasWidth,
-                CanvasHeight = options.CanvasHeight ?? f.CanvasHeight ?? setCanvasHeight,
+                CanvasWidth = options.CanvasWidth ?? f.CanvasWidth ?? set.CanvasWidth,
+                CanvasHeight = options.CanvasHeight ?? f.CanvasHeight ?? set.CanvasHeight,
                 Name = f.Name
             });
         }
@@ -500,6 +505,7 @@ public sealed class ImageConversionService(FormatRegistry registry)
                              FileShare.None, 65536, FileOptions.Asynchronous))
             {
                 temporary = candidate;
+                string fileName = Path.GetFileName(destination);
                 int written = 0;
                 while (written < payload.Length)
                 {
@@ -507,10 +513,10 @@ public sealed class ImageConversionService(FormatRegistry registry)
                     int chunk = Math.Min(65536, payload.Length - written);
                     await output.WriteAsync(payload.AsMemory(written, chunk), context.CancellationToken).ConfigureAwait(false);
                     written += chunk;
-                    context.Progress?.Report(new("convert.write", written, payload.Length, Path.GetFileName(destination)));
+                    context.Progress?.Report(new("convert.write", written, payload.Length, fileName));
                 }
                 if (payload.Length == 0)
-                    context.Progress?.Report(new("convert.write", 0, 0, Path.GetFileName(destination)));
+                    context.Progress?.Report(new("convert.write", 0, 0, fileName));
                 await output.FlushAsync(context.CancellationToken).ConfigureAwait(false);
             }
 

@@ -10,24 +10,36 @@ namespace GalForge.App.Collections;
 /// </summary>
 public sealed class BulkObservableCollection<T> : ObservableCollection<T>
 {
+    private static readonly PropertyChangedEventArgs CountChanged = new(nameof(Count));
+    private static readonly PropertyChangedEventArgs IndexerChanged = new("Item[]");
+    private static readonly NotifyCollectionChangedEventArgs Reset = new(NotifyCollectionChangedAction.Reset);
+
     public void ReplaceAll(IEnumerable<T> items)
     {
         ArgumentNullException.ThrowIfNull(items);
+        if (ReferenceEquals(items, this)) return;
         CheckReentrancy();
 
-        Items.Clear();
-        if (items is IList<T> list)
-        {
-            for (int i = 0; i < list.Count; i++) Items.Add(list[i]);
-        }
-        else
-        {
-            foreach (var item in items) Items.Add(item);
-        }
+        // Snapshot lazy queries before clearing: they may depend on the current contents.
+        var source = items is T[] or List<T> ? items : items.ToArray();
+        var target = (List<T>)Items;
+        target.Clear();
+        target.AddRange(source);
+        NotifyReset();
+    }
 
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    protected override void ClearItems()
+    {
+        base.ClearItems();
+        if (Items.Count == 0 && Items is List<T> { Capacity: >= 8192 } list)
+            list.TrimExcess();
+    }
+
+    private void NotifyReset()
+    {
+        OnPropertyChanged(CountChanged);
+        OnPropertyChanged(IndexerChanged);
+        OnCollectionChanged(Reset);
     }
 
     public void PrependRangeCapped(IReadOnlyList<T> newestItems, int maxCount)
@@ -41,21 +53,13 @@ public sealed class BulkObservableCollection<T> : ObservableCollection<T>
         int takeNew = Math.Min(newestItems.Count, maxCount);
         int keepOld = Math.Min(Items.Count, maxCount - takeNew);
 
-        var combined = new List<T>(takeNew + keepOld);
-        for (int i = newestItems.Count - 1; i >= newestItems.Count - takeNew; i--)
-        {
-            combined.Add(newestItems[i]);
-        }
-        for (int i = 0; i < keepOld; i++)
-        {
-            combined.Add(Items[i]);
-        }
+        var target = (List<T>)Items;
+        var incoming = new T[takeNew];
+        for (int i = 0; i < takeNew; i++)
+            incoming[i] = newestItems[newestItems.Count - 1 - i];
 
-        Items.Clear();
-        for (int i = 0; i < combined.Count; i++) Items.Add(combined[i]);
-
-        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
-        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
-        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        target.RemoveRange(keepOld, target.Count - keepOld);
+        target.InsertRange(0, incoming);
+        NotifyReset();
     }
 }
