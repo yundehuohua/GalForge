@@ -286,8 +286,8 @@ internal sealed class AnimeGameSystemDatArchive()
 {
     private readonly record struct AgsKey(byte Initial, byte Increment);
 
-    private static readonly Lazy<(HashSet<string> EncryptedArchives, Dictionary<string, List<AgsKey>> FileKeys)> Schemes =
-        new(LoadSchemes);
+    private static readonly Wave6Schemes.SchemeCache<(HashSet<string> EncryptedArchives, Dictionary<string, List<AgsKey>> FileKeys)> Schemes =
+        Wave6Schemes.CreateCache(LoadSchemes);
 
     private static (HashSet<string>, Dictionary<string, List<AgsKey>>) LoadSchemes()
     {

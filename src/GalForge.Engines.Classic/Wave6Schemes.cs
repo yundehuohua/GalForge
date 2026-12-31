@@ -4,6 +4,38 @@ internal static class Wave6Schemes
 {
     private static readonly Lazy<JsonDocument?> Document = new(LoadDocument);
 
+    internal static SchemeCache<T> CreateCache<T>(Func<T> factory) => new(factory);
+
+    internal sealed class SchemeCache<T>(Func<T> factory)
+    {
+        private sealed record Entry(long Generation, T Value);
+        private readonly object _gate = new();
+        private volatile Entry? _entry;
+
+        public T Value
+        {
+            get
+            {
+                Entry? entry = _entry;
+                if (entry?.Generation == ExternalSchemeOverlay.Generation)
+                    return entry.Value;
+
+                lock (_gate)
+                {
+                    while (true)
+                    {
+                        long generation = ExternalSchemeOverlay.Generation;
+                        if (_entry?.Generation == generation) return _entry.Value;
+                        T value = factory();
+                        if (generation != ExternalSchemeOverlay.Generation) continue;
+                        _entry = new Entry(generation, value);
+                        return value;
+                    }
+                }
+            }
+        }
+    }
+
     private static JsonDocument? LoadDocument()
     {
         using var stream = typeof(Wave6Schemes).Assembly.GetManifestResourceStream("GalForge.Wave6Schemes.json");

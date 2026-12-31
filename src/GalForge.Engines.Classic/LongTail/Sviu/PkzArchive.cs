@@ -7,7 +7,7 @@ internal sealed class SviuPkzArchive()
     private const string KeyParamName = "pkz_key";
     private const int RecordSize = 0x2C;
 
-    private static readonly Lazy<List<byte[]>> KnownKeys = new(LoadKnownKeys);
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeys = Wave6Schemes.CreateCache(LoadKnownKeys);
 
     private static List<byte[]> LoadKnownKeys()
     {

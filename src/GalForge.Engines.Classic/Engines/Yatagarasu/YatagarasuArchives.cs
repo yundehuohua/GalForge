@@ -63,7 +63,7 @@ public sealed class YatagarasuPkgArchiveFormat() : ClassicArchive("archive.yatag
 public sealed class YatagarasuPkg2ArchiveFormat()
     : ClassicArchive("archive.yatagarasu.pkg2", "Yatagarasu PKG v2", "Yatagarasu", ".pkg")
 {
-    private static readonly Lazy<List<uint[]>> SchemeKeys = new(LoadSchemeKeys);
+    private static readonly Wave6Schemes.SchemeCache<List<uint[]>> SchemeKeys = Wave6Schemes.CreateCache(LoadSchemeKeys);
 
     private static List<uint[]> LoadSchemeKeys()
     {

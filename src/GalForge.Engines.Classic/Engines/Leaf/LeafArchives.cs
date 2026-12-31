@@ -88,7 +88,7 @@ public sealed class LeafAArchiveFormat()
 public sealed class LeafAmArchiveFormat()
     : ClassicArchive("archive.leaf.am", "Leaf AM", "Leaf", ".am")
 {
-    private static readonly Lazy<byte[]?> DecryptTable = new(() =>
+    private static readonly Wave6Schemes.SchemeCache<byte[]?> DecryptTable = Wave6Schemes.CreateCache(() =>
         Wave6Schemes.GetBytesProperty("AM/Leaf", "DecryptTable"));
 
     public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("am00"u8);
@@ -237,7 +237,7 @@ public sealed class LeafPackArchiveFormat()
     private static readonly byte[] DefaultKey =
         [0x71, 0x48, 0x6A, 0x55, 0x9F, 0x13, 0x58, 0xF7, 0xD1, 0x7C, 0x3E];
 
-    private static readonly Lazy<List<byte[]>> BuiltInKeys = new(LoadKeys);
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> BuiltInKeys = Wave6Schemes.CreateCache(LoadKeys);
 
     private static List<byte[]> LoadKeys()
     {

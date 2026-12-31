@@ -35,30 +35,30 @@ public sealed class CrossPlatformPathsTests
     public void Windows_EmptyLocalAppData_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: true, isMacOS: false,
-                localAppData: "", xdgDataHome: "/xdg", home: "/users/alice", tempPath: Temp));
+                localAppData: "", xdgDataHome: "/xdg", home: "/users/alice", tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void Windows_NullLocalAppData_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: true, isMacOS: false,
-                localAppData: null, xdgDataHome: null, home: null, tempPath: Temp));
+                localAppData: null, xdgDataHome: null, home: null, tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void Windows_WhitespaceLocalAppData_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: true, isMacOS: false,
-                localAppData: "   ", xdgDataHome: null, home: null, tempPath: Temp));
+                localAppData: "   ", xdgDataHome: null, home: null, tempPath: Temp, userName: "test"));
     }
 
     // ---- Linux / other ----
@@ -138,40 +138,40 @@ public sealed class CrossPlatformPathsTests
     public void Linux_AllEmpty_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: false,
-                localAppData: "", xdgDataHome: "", home: "", tempPath: Temp));
+                localAppData: "", xdgDataHome: "", home: "", tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void Linux_AllNull_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: false,
-                localAppData: null, xdgDataHome: null, home: null, tempPath: Temp));
+                localAppData: null, xdgDataHome: null, home: null, tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void Linux_WhitespaceHome_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: false,
-                localAppData: null, xdgDataHome: null, home: "   ", tempPath: Temp));
+                localAppData: null, xdgDataHome: null, home: "   ", tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void Linux_RelativeXdgAndNoHome_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: false,
-                localAppData: null, xdgDataHome: RelativeXdg, home: null, tempPath: Temp));
+                localAppData: null, xdgDataHome: RelativeXdg, home: null, tempPath: Temp, userName: "test"));
     }
 
     // ---- macOS ----
@@ -224,20 +224,33 @@ public sealed class CrossPlatformPathsTests
     public void MacOs_NoLocalAppDataNoHome_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: true,
-                localAppData: null, xdgDataHome: "/xdg/data", home: null, tempPath: Temp));
+                localAppData: null, xdgDataHome: "/xdg/data", home: null, tempPath: Temp, userName: "test"));
     }
 
     [Fact]
     public void MacOs_AllEmpty_FallsBackToTemp()
     {
         Assert.Equal(
-            Expected(Temp, "GalForge"),
+            Expected(Temp, "galforge-74657374", "GalForge"),
             GalForgePaths.ResolveUserDataDirectory(
                 isWindows: false, isMacOS: true,
-                localAppData: "", xdgDataHome: "", home: "  ", tempPath: Temp));
+                localAppData: "", xdgDataHome: "", home: "  ", tempPath: Temp, userName: "test"));
+    }
+
+    [Fact]
+    public void TempFallback_IsStablePerUserAndCannotEscapeTemp()
+    {
+        static string Resolve(string user) =>
+            GalForgePaths.ResolveUserDataDirectory(false, false, null, null, null, Temp, user);
+
+        Assert.Equal(Resolve("one"), Resolve("one"));
+        Assert.NotEqual(Resolve("one"), Resolve("two"));
+        string path = Resolve("../other");
+        Assert.Equal(Path.GetFullPath(Temp), Path.GetDirectoryName(Path.GetDirectoryName(Path.GetFullPath(path))));
+        Assert.DoesNotContain("..", path);
     }
 
     // ---- Live environment sanity ----

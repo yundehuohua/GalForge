@@ -239,7 +239,7 @@ public sealed class Fc01Mrg0ArchiveFormat()
 public sealed class Fc01AgsiPakArchiveFormat()
     : ClassicArchive("archive.fc01.agsipak", "FC01 AGSI PAK", "F&C Co. / AGSI", ".pak")
 {
-    private static readonly Lazy<Dictionary<string, List<byte[]>>> KnownKeysByArchive = new(LoadKnownKeys);
+    private static readonly Wave6Schemes.SchemeCache<Dictionary<string, List<byte[]>>> KnownKeysByArchive = Wave6Schemes.CreateCache(LoadKnownKeys);
 
     private static Dictionary<string, List<byte[]>> LoadKnownKeys()
     {

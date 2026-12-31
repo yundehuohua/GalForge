@@ -504,7 +504,7 @@ public sealed class DxLibDxa8ArchiveFormat()
 public sealed class DxLibMedArchiveFormat()
     : ClassicArchive("archive.dxlib.med", "DxLib MED", "DxLib", ".med", ".dat")
 {
-    private static readonly Lazy<int> BundledScriptKeyCount = new(() => Wave6Schemes.GetObjectValues("MED", "KnownSchemes").Count);
+    private static readonly Wave6Schemes.SchemeCache<int> BundledScriptKeyCount = Wave6Schemes.CreateCache(() => Wave6Schemes.GetObjectValues("MED", "KnownSchemes").Count);
 
     public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MD"u8);
 

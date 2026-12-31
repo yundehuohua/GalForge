@@ -4,7 +4,7 @@ namespace GalForge.Engines.Classic;
 internal sealed class MoonhirFpkArchive()
     : ClassicArchive("archive.moonhir.fpk", "MoonhirGames FPK 0100", "Moonhir", ".fpk")
 {
-    private static readonly Lazy<uint[]> KnownKeys = new(LoadKnownKeys);
+    private static readonly Wave6Schemes.SchemeCache<uint[]> KnownKeys = Wave6Schemes.CreateCache(LoadKnownKeys);
 
     private static uint[] LoadKnownKeys()
     {

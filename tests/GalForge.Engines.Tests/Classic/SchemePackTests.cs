@@ -90,7 +90,7 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         var res = catalog.ImportPack(file);
 
         Assert.False(res.IsSuccess);
@@ -108,7 +108,7 @@ public sealed class SchemePackTests
             fs.SetLength(JsonSchemePackStore.MaxPackBytes + 1);
         }
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         var res = catalog.ImportPack(file);
 
         Assert.False(res.IsSuccess);
@@ -144,7 +144,7 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         var importRes = catalog.ImportPack(file);
         Assert.False(importRes.IsSuccess);
         Assert.Equal(DiagnosticCode.PathValidationFailed, importRes.Error?.Code);
@@ -168,7 +168,7 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         var res = catalog.ImportPack(file);
         Assert.False(res.IsSuccess);
         Assert.Equal(DiagnosticCode.PathValidationFailed, res.Error?.Code);
@@ -185,7 +185,7 @@ public sealed class SchemePackTests
         using var ws = new TempWorkspace();
         string file = ws.WriteFile("malformed.json", json);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         var res = catalog.ImportPack(file);
 
         Assert.False(res.IsSuccess);
@@ -226,7 +226,7 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         catalog.ReloadPacks();
         var initial = catalog.GetInstalledPacks();
         Assert.Single(initial);
@@ -307,7 +307,7 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
+        using var catalog = ws.CreateCatalog();
         await catalog.ReloadAsync();
         var imp = catalog.ImportPack(packFile);
         Assert.True(imp.IsSuccess, imp.Error?.Message);
@@ -321,6 +321,8 @@ public sealed class SchemePackTests
 
         var allOverrides = catalog.GetUserOverrides();
         Assert.Equal(3, allOverrides.Count);
+        Assert.Equal("personal-conflict", Assert.Single(catalog.PersonalUserOverrides).Id);
+        Assert.Equal(2, catalog.PackProvidedOverrides.Count);
         Assert.Equal("personal-conflict", allOverrides[0].Id);
         Assert.Equal("personal-conflict", catalog.UserOverrides[0].Id);
 
@@ -394,12 +396,8 @@ public sealed class SchemePackTests
             }
             """);
 
-        var catalog = ws.CreateCatalog();
-        catalog.EngineSchemesChanged += schemes =>
-        {
-            if (schemes.Count == 0) ExternalSchemeOverlay.Clear();
-            else ExternalSchemeOverlay.ApplyPacks(schemes);
-        };
+        using var catalog = ws.CreateCatalog();
+        catalog.EngineSchemesChanged += ExternalSchemeOverlay.ApplyPacks;
 
         var imp = catalog.ImportPack(packFile);
         Assert.True(imp.IsSuccess, imp.Error?.Message);
@@ -512,6 +510,279 @@ public sealed class SchemePackTests
         {
             ExternalSchemeOverlay.Clear();
         }
+    }
+
+    private static string Pack(string id, string version = "1") =>
+        JsonSerializer.Serialize(new { schemaVersion = 1, packId = id, name = id, version });
+
+    [Fact]
+    public void CaseOnlyOverwriteCleansEveryPhysicalDuplicateAndReportsBothVersions()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        var original = ws.WriteFile("old.json", Pack("ALPHA"));
+        var update = ws.WriteFile("new.json", Pack("alpha", "2"));
+        var first = catalog.ImportPack(original);
+        Assert.True(first.IsSuccess);
+        Assert.Equal(DiagnosticCode.CollisionDetected, catalog.ImportPack(update, false, out var collision).Error?.Code);
+        Assert.Equal("1", collision!.Installed.Version);
+        Assert.Equal("2", collision.Incoming.Version);
+        Assert.True(catalog.ImportPack(update, true).IsSuccess);
+        Assert.Equal(first.Value.Summary.FilePath, Assert.Single(catalog.GetInstalledPacks()).FilePath);
+
+        ws.WriteFile("scheme-packs/alpha.json", Pack("ALPHA"));
+        ws.WriteFile("scheme-packs/renamed.JSON", Pack("Alpha"));
+        Assert.True(catalog.ImportPack(update, true).IsSuccess);
+        catalog.ReloadPacks();
+        Assert.Equal("2", Assert.Single(catalog.GetInstalledPacks()).Version);
+        Assert.Single(Directory.GetFiles(ws.PacksDirectory), p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+        ws.WriteFile("scheme-packs/other.json", Pack("AlPhA"));
+        Assert.True(catalog.RemovePack("ALPHA").Value);
+        catalog.ReloadPacks();
+        Assert.Empty(catalog.GetInstalledPacks());
+        Assert.DoesNotContain(Directory.GetFiles(ws.PacksDirectory), p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ValidForeignPackAtCanonicalPathIsNeverOverwrittenOrDeleted()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        var foreign = ws.WriteFile("scheme-packs/taken.json", Pack("other"));
+        var update = ws.WriteFile("incoming.json", Pack("taken"));
+        Assert.Equal(DiagnosticCode.CollisionDetected, catalog.ImportPack(update, true).Error?.Code);
+        Assert.False(catalog.RemovePack("taken").Value);
+        Assert.Equal(Pack("other"), File.ReadAllText(foreign));
+        Assert.True(catalog.RemovePack("other").Value);
+    }
+
+    [Fact]
+    public void WaitingWriterCanCancelWithoutTouchingExistingPack()
+    {
+        using var ws = new TempWorkspace();
+        var store = new JsonSchemePackStore(ws.Root);
+        var source = ws.WriteFile("incoming.json", Pack("test"));
+        Assert.True(store.ImportPack(source).IsSuccess);
+        using var lease = File.Open(Path.Combine(ws.PacksDirectory, ".store.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        Assert.Throws<OperationCanceledException>(() => store.RemovePack("test", cancellation.Token));
+        Assert.Equal("test", Assert.Single(store.GetInstalledPacks()).PackId);
+    }
+
+    [Theory]
+    [InlineData("\"PackID\":\"second\"")]
+    [InlineData("\"overrides\":[{\"engineId\":\"id\",\"parameters\":{\" Key \":\"a\",\"key\":\"b\"}}]")]
+    [InlineData("\"engineSchemes\":{\"ABC\":{},\" abc \":{}}")]
+    [InlineData("\"engineSchemes\":{\"Schemes\":{\"Foo\":{}},\" foo \":{}}")]
+    [InlineData("\"engineSchemes\":{\"Schemes\":{\"Foo\":{},\" foo \":{}}}")]
+    [InlineData("\"engineSchemes\":{\"Tag\":{\"Keys\":{},\"KEYS\":{}}}")]
+    public async Task AmbiguousPropertiesAreRejectedAndIsolatedOnStartup(string property)
+    {
+        using var ws = new TempWorkspace();
+        string bad = ws.WriteFile("scheme-packs/a.json", Pack("bad")[..^1] + "," + property + "}");
+        ws.WriteFile("scheme-packs/b.json", Pack("good"));
+        using var catalog = ws.CreateCatalog();
+        Assert.Equal(DiagnosticCode.MalformedData, catalog.ImportPack(bad).Error?.Code);
+        await catalog.ReloadAsync();
+        Assert.Equal("good", Assert.Single(catalog.GetInstalledPacks()).PackId);
+    }
+
+    [Fact]
+    public async Task ConcurrentNonOverwriteImportsHaveOneWinner()
+    {
+        using var ws = new TempWorkspace();
+        var paths = Enumerable.Range(0, 8).Select(i =>
+            ws.WriteFile($"{i}.json", Pack(i % 2 == 0 ? "a" : "A", i.ToString()))).ToArray();
+        var results = await Task.WhenAll(paths.Select(path =>
+            Task.Run(() => new JsonSchemePackStore(ws.Root).ImportPack(path))));
+        var winner = Assert.Single(results, x => x.IsSuccess);
+        Assert.All(results.Where(x => !x.IsSuccess), x => Assert.Equal(DiagnosticCode.CollisionDetected, x.Error?.Code));
+        Assert.Equal(winner.Value.Summary, Assert.Single(new JsonSchemePackStore(ws.Root).GetInstalledPacks()));
+        Assert.Empty(Directory.GetFiles(ws.PacksDirectory, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task LinkedRootAndAncestorAreRejectedForLoadCommitAndRemoval()
+    {
+        using var ws = new TempWorkspace();
+        var source = ws.WriteFile("source.json", Pack("outside"));
+        string outside = Directory.CreateDirectory(Path.Combine(ws.Root, "outside")).FullName;
+        var original = ws.WriteFile("outside/outside.json", Pack("outside"));
+        if (OperatingSystem.IsWindows()) await CreateJunctionAsync(ws.PacksDirectory, outside);
+        else Directory.CreateSymbolicLink(ws.PacksDirectory, outside);
+
+        try
+        {
+            using var catalog = ws.CreateCatalog();
+            await catalog.ReloadAsync();
+            Assert.Empty(catalog.GetInstalledPacks());
+            Assert.Equal(DiagnosticCode.PathValidationFailed, catalog.ImportPack(source, true).Error?.Code);
+            Assert.Equal(DiagnosticCode.PathValidationFailed, catalog.RemovePack("outside").Error?.Code);
+            var nested = new JsonSchemePackStore(Path.Combine(ws.PacksDirectory, "child"));
+            Assert.Equal(DiagnosticCode.PathValidationFailed, nested.ImportPack(source).Error?.Code);
+            Assert.False(Directory.Exists(Path.Combine(outside, "child")));
+            Assert.True(File.Exists(original));
+        }
+        finally { Directory.Delete(ws.PacksDirectory); }
+    }
+
+    private static async Task CreateJunctionAsync(string link, string target)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
+        {
+            Arguments = $"/c mklink /J \"{link}\" \"{target}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        })!;
+        await process.WaitForExitAsync();
+        Assert.Equal(0, process.ExitCode);
+    }
+
+    [Fact]
+    public async Task LinkedPackCannotBeReadReplacedOrDeleted()
+    {
+        using var ws = new TempWorkspace();
+        Directory.CreateDirectory(ws.PacksDirectory);
+        string target = ws.WriteFile("outside.json", Pack("linked"));
+        string link = Path.Combine(ws.PacksDirectory, "linked.json");
+        try { File.CreateSymbolicLink(link, target); }
+        catch (Exception ex) when (OperatingSystem.IsWindows() &&
+            (ex is UnauthorizedAccessException || (ex is IOException && (ex.HResult & 0xffff) == 1314)))
+        {
+            // Windows without symlink privileges still supports a reparse point at the pack path.
+            await CreateJunctionAsync(link, Directory.CreateDirectory(Path.Combine(ws.Root, "outside")).FullName);
+        }
+        using var catalog = ws.CreateCatalog();
+        catalog.ReloadPacks();
+        Assert.Empty(catalog.GetInstalledPacks());
+        Assert.Equal(DiagnosticCode.PathValidationFailed, catalog.ImportPack(link).Error?.Code);
+        Assert.Equal(DiagnosticCode.PathValidationFailed, catalog.ImportPack(target, true).Error?.Code);
+        Assert.Equal(DiagnosticCode.PathValidationFailed, catalog.RemovePack("linked").Error?.Code);
+        Assert.True(File.GetAttributes(link).HasFlag(FileAttributes.ReparsePoint));
+        Assert.True(File.Exists(target));
+    }
+
+    [Fact]
+    public void InstalledBudgetAllowsReplacementButRejectsAdditionalPack()
+    {
+        using var ws = new TempWorkspace();
+        for (int i = 0; i < JsonSchemePackStore.MaxInstalledBytes / JsonSchemePackStore.MaxPackBytes; i++)
+        {
+            string id = $"p{i}";
+            Directory.CreateDirectory(ws.PacksDirectory);
+            File.WriteAllText(Path.Combine(ws.PacksDirectory, id + ".json"), Pack(id).PadRight((int)JsonSchemePackStore.MaxPackBytes));
+        }
+        var store = new JsonSchemePackStore(ws.Root);
+        string extra = ws.WriteFile("extra.json", Pack("extra"));
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, store.ImportPack(extra).Error?.Code);
+        Assert.True(store.ImportPack(ws.WriteFile("update.json", Pack("p0", "2")), true).IsSuccess);
+        Assert.True(store.ImportPack(extra).IsSuccess);
+    }
+
+    [Fact]
+    public void CatalogMergeSkipsDualMatchesAndRemovesStaleIndexEntries()
+    {
+        using var ws = new TempWorkspace();
+        var entries = new[] { ("a", "x"), ("b", "y"), ("A", "Y"), ("a", "z"), ("c", "x") };
+        string path = ws.WriteFile("catalog.json", JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, packId = "test", name = "test", version = "1",
+            catalogSchemes = entries.Select(x => new { schemeId = x.Item1, formatId = x.Item2, displayName = x.Item1 })
+        }));
+        using var catalog = ws.CreateCatalog();
+        Assert.True(catalog.ImportPack(path).IsSuccess);
+        Assert.Equal(new[] { ("a", "z"), ("b", "y"), ("c", "x") },
+            catalog.GetBuiltInSchemes().Select(s => (s.SchemeId, s.FormatId)));
+    }
+
+    [Fact]
+    public void OwnerGenerationsRejectStaleCallbacksAndRestorePreviousProvider()
+    {
+        using var ws = new TempWorkspace();
+        using var first = ws.CreateCatalog();
+        using var second = ws.CreateCatalog();
+        var pack = new Dictionary<string, JsonElement> { ["FIRST"] = JsonSerializer.SerializeToElement(new { value = 1 }) };
+        ExternalSchemeOverlay.ApplyPacks(first, 2, [pack]);
+        long generation = ExternalSchemeOverlay.Generation;
+        ExternalSchemeOverlay.ApplyPacks(first, 1, null);
+        ExternalSchemeOverlay.ApplyPacks(first, 2, []);
+        ExternalSchemeOverlay.ApplyPacks(second.GetInstalledEngineSchemes());
+        Assert.Equal(generation, ExternalSchemeOverlay.Generation);
+        Assert.True(Wave6Schemes.TryGetScheme("FIRST", out _));
+
+        second.EngineSchemesChanged += ExternalSchemeOverlay.ApplyPacks;
+        string file = ws.WriteFile("second.json", """
+            {"schemaVersion":1,"packId":"second","name":"Second","version":"1","engineSchemes":{"SECOND":{}}}
+            """);
+        Assert.True(second.ImportPack(file).IsSuccess);
+        var delayed = second.GetInstalledEngineSchemes();
+        Assert.True(Wave6Schemes.TryGetScheme("SECOND", out _));
+        Assert.False(Wave6Schemes.TryGetScheme("FIRST", out _));
+        second.Dispose();
+        Assert.True(ExternalSchemeOverlay.Generation > generation);
+        ExternalSchemeOverlay.ApplyPacks(delayed);
+        Assert.True(Wave6Schemes.TryGetScheme("FIRST", out _));
+        Assert.False(Wave6Schemes.TryGetScheme("SECOND", out _));
+        first.Dispose();
+        Assert.Equal(0, ExternalSchemeOverlay.ActiveTagCount);
+    }
+
+    [Fact]
+    public void MultipleContributionsMergeInOrderAndKeepOnlyLatestNumericPayload()
+    {
+        using var ws = new TempWorkspace();
+        ExternalSchemeOverlay.ApplyPacks(Enumerable.Range(1, 4).Select(i =>
+            new Dictionary<string, JsonElement>
+            {
+                [i % 2 == 0 ? "custom" : "CUSTOM"] = JsonSerializer.SerializeToElement(new
+                {
+                    KnownKeys = new[] { i }, payload = new[] { i }, labels = new[] { i.ToString() }
+                })
+            }).ToArray());
+        Assert.True(Wave6Schemes.TryGetScheme("CUSTOM", out var merged));
+        Assert.Equal(new[] { 1, 2, 3, 4 }, Wave6Schemes.GetInt32Array(merged.GetProperty("KnownKeys")));
+        Assert.Equal(new[] { 4 }, Wave6Schemes.GetInt32Array(merged.GetProperty("payload")));
+        Assert.Equal(4, merged.GetProperty("labels").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task WarmPkzReaderObservesPackImportAndRemoval()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        catalog.EngineSchemesChanged += ExternalSchemeOverlay.ApplyPacks;
+        var format = new SviuPkzArchive();
+        byte[] payload = "fixture"u8.ToArray();
+        byte[] key = [89, 92, 79, 91];
+        const int dataOffset = 0x14 + 0x2C;
+        byte[] archive = new byte[dataOffset + payload.Length];
+        "PKZ0"u8.CopyTo(archive);
+        BinaryPrimitives.WriteInt32LittleEndian(archive.AsSpan(4), 1);
+        "sample.txt"u8.CopyTo(archive.AsSpan(0x14));
+        BinaryPrimitives.WriteInt32LittleEndian(archive.AsSpan(0x34), payload.Length);
+        payload.CopyTo(archive, dataOffset);
+        for (int i = 8; i < archive.Length; i++)
+            archive[i] = unchecked((byte)((archive[i] - 0x80) ^ key[i % key.Length]));
+
+        async Task AssertMissingAsync()
+        {
+            using var source = new MemoryBinarySource(archive);
+            var result = await format.OpenAsync("fixture.pkz", source, OperationContext.Default);
+            Assert.Equal(DiagnosticCode.KeyRequired, result.Error?.Code);
+        }
+
+        await AssertMissingAsync();
+        string path = ws.WriteFile("pkz.json", JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, packId = "fixture", name = "Fixture", version = "1",
+            engineSchemes = new { PKZ = new { KnownSchemes = new { Fixture = key } } }
+        }));
+        Assert.True(catalog.ImportPack(path).IsSuccess);
+        var extracted = await ExtractSingleAsync(format, "fixture.pkz", archive);
+        Assert.Equal("sample.txt", extracted.Name);
+        Assert.Equal(payload, extracted.Data);
+        Assert.True(catalog.RemovePack("fixture").Value);
+        await AssertMissingAsync();
     }
 
     private static async Task<(string Name, byte[] Data)> ExtractSingleAsync(

@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Core.Catalog;
@@ -6,7 +7,7 @@ using GalForge.Infrastructure.IO;
 
 namespace GalForge.Infrastructure.Catalog;
 
-public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
+public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISchemeOverrideSources, IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -15,14 +16,24 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
+    // Keep the original event signature while carrying the owner and its exact publication order.
+    public sealed class EngineSchemeSnapshot(JsonSchemeCatalog owner, long generation,
+        IReadOnlyDictionary<string, JsonElement>[] schemes)
+        : ReadOnlyCollection<IReadOnlyDictionary<string, JsonElement>>(schemes)
+    {
+        public JsonSchemeCatalog Owner { get; } = owner;
+        public long Generation { get; } = generation;
+    }
+
     private sealed record CatalogSnapshot(
         SchemeCatalogDocument BaseBuiltIn,
         UserKeyOverride[] PersonalOverrides,
         JsonSchemePackStore.LoadedSchemePack[] LoadedPacks,
         SchemeCatalogDocument EffectiveBuiltIn,
         UserKeyOverride[] EffectiveOverrides,
+        UserKeyOverride[] PackOverrides,
         SchemePackSummary[] InstalledPacks,
-        IReadOnlyDictionary<string, JsonElement>[] InstalledEngineSchemes);
+        EngineSchemeSnapshot InstalledEngineSchemes);
 
     private static readonly SchemeCatalogDocument EmptyCatalog = new(1, string.Empty, Array.Empty<SchemeCatalogEntry>());
 
@@ -30,9 +41,22 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
     private readonly string _userOverridesPath;
     private readonly JsonSchemePackStore _packStore;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private volatile CatalogSnapshot _snapshot = BuildSnapshot(EmptyCatalog, [], []);
+    private volatile CatalogSnapshot _snapshot;
+    private int _disposed;
+    public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
+    public event Action<object>? Disposed;
+
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        Disposed?.Invoke(this);
+        Disposed = null;
+        EngineSchemesChanged = null;
+    }
 
     public SchemeCatalogDocument BuiltIn => _snapshot.EffectiveBuiltIn;
+    public IReadOnlyList<UserKeyOverride> PersonalUserOverrides => _snapshot.PersonalOverrides;
+    public IReadOnlyList<UserKeyOverride> PackProvidedOverrides => _snapshot.PackOverrides;
     public IReadOnlyList<UserKeyOverride> UserOverrides => _snapshot.EffectiveOverrides;
 
     public event Action<IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>>? EngineSchemesChanged;
@@ -42,6 +66,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         string? userOverridesPath = null,
         string? schemePacksDirectory = null)
     {
+        _snapshot = BuildSnapshot(EmptyCatalog, [], [], 0);
         _builtInPath = builtInPath ?? GalForgePaths.BuiltInCatalog;
         _userOverridesPath = userOverridesPath ?? Path.Combine(GalForgePaths.UserDataDirectory, "schemes.user.json");
         if (!string.IsNullOrWhiteSpace(schemePacksDirectory))
@@ -67,12 +92,22 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
 
     public IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> GetInstalledEngineSchemes() => _snapshot.InstalledEngineSchemes;
 
+    private EngineSchemeSnapshot UpdatePacks(IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> packs)
+    {
+        var current = _snapshot;
+        var next = BuildSnapshot(current.BaseBuiltIn, current.PersonalOverrides, packs,
+            current.InstalledEngineSchemes.Generation + 1);
+        _snapshot = next;
+        return next.InstalledEngineSchemes;
+    }
+
     public async ValueTask ReloadAsync(CancellationToken cancellationToken = default)
     {
-        IReadOnlyDictionary<string, JsonElement>[] engineSchemes;
+        EngineSchemeSnapshot engineSchemes;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             SchemeCatalogDocument newBuiltIn = _snapshot.BaseBuiltIn;
             if (File.Exists(_builtInPath))
             {
@@ -99,8 +134,8 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
                 newOverrides = list.Where(static x => x is not null && !string.IsNullOrWhiteSpace(x.Id)).ToArray();
             }
 
-            var loadedPacks = _packStore.LoadAll();
-            var nextSnapshot = BuildSnapshot(newBuiltIn, newOverrides, loadedPacks);
+            var loadedPacks = _packStore.LoadAll(cancellationToken);
+            var nextSnapshot = BuildSnapshot(newBuiltIn, newOverrides, loadedPacks, _snapshot.InstalledEngineSchemes.Generation + 1);
             // Single atomic snapshot swap so readers never see mixed-generation state.
             _snapshot = nextSnapshot;
             engineSchemes = nextSnapshot.InstalledEngineSchemes;
@@ -114,21 +149,19 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
     }
 
     public Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite = false)
+        => ImportPack(filePath, overwrite, out _);
+
+    public Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite, out SchemePackCollision? collision)
     {
         Result<SchemePackImportResult> result;
-        IReadOnlyDictionary<string, JsonElement>[]? changedSchemes = null;
+        EngineSchemeSnapshot? changedSchemes = null;
         _gate.Wait();
         try
         {
-            result = _packStore.ImportPack(filePath, overwrite);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            result = _packStore.ImportPack(filePath, overwrite, out collision, out var loadedPacks);
             if (result.IsSuccess)
-            {
-                var current = _snapshot;
-                var loadedPacks = _packStore.LoadAll();
-                var nextSnapshot = BuildSnapshot(current.BaseBuiltIn, current.PersonalOverrides, loadedPacks);
-                _snapshot = nextSnapshot;
-                changedSchemes = nextSnapshot.InstalledEngineSchemes;
-            }
+                changedSchemes = UpdatePacks(loadedPacks);
         }
         finally
         {
@@ -146,19 +179,14 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
     public Result<bool> RemovePack(string packId)
     {
         Result<bool> result;
-        IReadOnlyDictionary<string, JsonElement>[]? changedSchemes = null;
+        EngineSchemeSnapshot? changedSchemes = null;
         _gate.Wait();
         try
         {
-            result = _packStore.RemovePack(packId);
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            result = _packStore.RemovePack(packId, out var loadedPacks);
             if (result.IsSuccess && result.Value)
-            {
-                var current = _snapshot;
-                var loadedPacks = _packStore.LoadAll();
-                var nextSnapshot = BuildSnapshot(current.BaseBuiltIn, current.PersonalOverrides, loadedPacks);
-                _snapshot = nextSnapshot;
-                changedSchemes = nextSnapshot.InstalledEngineSchemes;
-            }
+                changedSchemes = UpdatePacks(loadedPacks);
         }
         finally
         {
@@ -175,15 +203,12 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
 
     public void ReloadPacks()
     {
-        IReadOnlyDictionary<string, JsonElement>[] engineSchemes;
+        EngineSchemeSnapshot engineSchemes;
         _gate.Wait();
         try
         {
-            var current = _snapshot;
-            var loadedPacks = _packStore.LoadAll();
-            var nextSnapshot = BuildSnapshot(current.BaseBuiltIn, current.PersonalOverrides, loadedPacks);
-            _snapshot = nextSnapshot;
-            engineSchemes = nextSnapshot.InstalledEngineSchemes;
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
+            engineSchemes = UpdatePacks(_packStore.LoadAll());
         }
         finally
         {
@@ -199,6 +224,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             var current = _snapshot;
             var next = current.PersonalOverrides.ToList();
             int idx = next.FindIndex(x => string.Equals(x.Id, keyOverride.Id, StringComparison.OrdinalIgnoreCase));
@@ -206,7 +232,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
             else next.Add(keyOverride);
 
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = BuildSnapshot(current.BaseBuiltIn, next.ToArray(), current.LoadedPacks);
+            _snapshot = WithPersonalOverrides(current, next.ToArray());
         }
         finally
         {
@@ -219,12 +245,13 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             var current = _snapshot;
             var next = current.PersonalOverrides
                 .Where(x => !string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = BuildSnapshot(current.BaseBuiltIn, next.ToArray(), current.LoadedPacks);
+            _snapshot = WithPersonalOverrides(current, next.ToArray());
         }
         finally
         {
@@ -326,6 +353,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(IsDisposed, this);
             var current = _snapshot;
             var next = current.PersonalOverrides.ToList();
             foreach (var entry in valid)
@@ -339,7 +367,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
             }
 
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = BuildSnapshot(current.BaseBuiltIn, next.ToArray(), current.LoadedPacks);
+            _snapshot = WithPersonalOverrides(current, next.ToArray());
             return Result<int>.Ok(valid.Count);
         }
         finally
@@ -439,17 +467,25 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
         }
     }
 
-    private static CatalogSnapshot BuildSnapshot(
+    private static CatalogSnapshot WithPersonalOverrides(CatalogSnapshot current, UserKeyOverride[] personal)
+        => current with
+        {
+            PersonalOverrides = personal,
+            EffectiveOverrides = MergeOverrides(personal, current.PackOverrides)
+        };
+
+    private CatalogSnapshot BuildSnapshot(
         SchemeCatalogDocument baseBuiltIn,
         UserKeyOverride[] personalOverrides,
-        IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> loadedPacks)
+        IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> loadedPacks, long generation)
     {
         JsonSchemePackStore.LoadedSchemePack[] packsArray = loadedPacks is JsonSchemePackStore.LoadedSchemePack[] arr
             ? arr
             : loadedPacks.ToArray();
 
         SchemeCatalogDocument effectiveBuiltIn = MergeBuiltInSchemes(baseBuiltIn, packsArray);
-        UserKeyOverride[] effectiveOverrides = MergeOverrides(personalOverrides, packsArray);
+        UserKeyOverride[] packOverrides = packsArray.SelectMany(static p => p.Document.Overrides ?? []).ToArray();
+        UserKeyOverride[] effectiveOverrides = MergeOverrides(personalOverrides, packOverrides);
         SchemePackSummary[] summaries = packsArray.Select(static p => p.Summary).ToArray();
         IReadOnlyDictionary<string, JsonElement>[] engineSchemes = packsArray
             .Where(static p => p.Document.EngineSchemes is { Count: > 0 })
@@ -462,8 +498,9 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
             packsArray,
             effectiveBuiltIn,
             effectiveOverrides,
+            packOverrides,
             summaries,
-            engineSchemes);
+            new EngineSchemeSnapshot(this, generation, engineSchemes));
     }
 
     private static SchemeCatalogDocument MergeBuiltInSchemes(
@@ -484,69 +521,41 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog
             builtInFormatIds.Add(entry.FormatId);
         }
 
-        var packEntryIndices = new List<int>();
+        var byScheme = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var byFormat = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         foreach (var pack in packs)
         {
             if (pack.Document.CatalogSchemes is not { Count: > 0 } entries) continue;
             foreach (SchemeCatalogEntry entry in entries)
             {
                 if (builtInSchemeIds.Contains(entry.SchemeId) || builtInFormatIds.Contains(entry.FormatId))
-                {
                     continue;
-                }
 
-                int existingIdx = -1;
-                foreach (int idx in packEntryIndices)
-                {
-                    SchemeCatalogEntry existing = merged[idx];
-                    if (string.Equals(existing.SchemeId, entry.SchemeId, StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(existing.FormatId, entry.FormatId, StringComparison.OrdinalIgnoreCase))
-                    {
-                        existingIdx = idx;
-                        break;
-                    }
-                }
-
-                if (existingIdx >= 0)
-                {
-                    merged[existingIdx] = entry;
-                }
+                bool hasScheme = byScheme.TryGetValue(entry.SchemeId, out int schemeIndex);
+                bool hasFormat = byFormat.TryGetValue(entry.FormatId, out int formatIndex);
+                // An ambiguous entry cannot replace two distinct schemes. Preserve both.
+                if (hasScheme && hasFormat && schemeIndex != formatIndex) continue;
+                int index = hasScheme ? schemeIndex : hasFormat ? formatIndex : merged.Count;
+                if (index == merged.Count) merged.Add(entry);
                 else
                 {
-                    packEntryIndices.Add(merged.Count);
-                    merged.Add(entry);
+                    byScheme.Remove(merged[index].SchemeId);
+                    byFormat.Remove(merged[index].FormatId);
+                    merged[index] = entry;
                 }
+                byScheme[entry.SchemeId] = index;
+                byFormat[entry.FormatId] = index;
             }
         }
 
         return baseBuiltIn with { Schemes = merged };
     }
 
-    private static UserKeyOverride[] MergeOverrides(
-        UserKeyOverride[] personalOverrides,
-        IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> packs)
+    private static UserKeyOverride[] MergeOverrides(UserKeyOverride[] personal, UserKeyOverride[] fromPacks)
     {
-        if (packs.Count == 0)
-        {
-            return personalOverrides;
-        }
-
-        var merged = new List<UserKeyOverride>(personalOverrides);
-        var personalIds = new HashSet<string>(
-            personalOverrides.Select(static x => x.Id),
-            StringComparer.OrdinalIgnoreCase);
-
-        foreach (var pack in packs)
-        {
-            if (pack.Document.Overrides is not { Count: > 0 } packOverrides) continue;
-            foreach (UserKeyOverride ov in packOverrides)
-            {
-                if (personalIds.Contains(ov.Id)) continue;
-                merged.Add(ov);
-            }
-        }
-
-        return merged.ToArray();
+        if (fromPacks.Length == 0) return personal;
+        var personalIds = personal.Select(static x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. personal, .. fromPacks.Where(x => !personalIds.Contains(x.Id))];
     }
 
     private static void ApplyOverride(DictionaryKeyMaterialProvider target, UserKeyOverride item)

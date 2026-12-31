@@ -8,7 +8,7 @@ internal static class SjCrypto
     internal static readonly byte[] GiinOyakoKey =
         [15, 0, 1, 2, 8, 5, 10, 11, 5, 9, 14, 13, 1, 8, 0, 6];
 
-    private static readonly Lazy<List<byte[]>> KnownKeysCache = new(LoadKnownKeysCore);
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeysCache = Wave6Schemes.CreateCache(LoadKnownKeysCore);
 
     private static List<byte[]> LoadKnownKeysCore()
     {

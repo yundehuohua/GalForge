@@ -350,7 +350,7 @@ public sealed class CyberworksDataArchiveFormat()
     : ClassicFormat("archive.cyberworks.data", "Cyberworks DATA", "Cyberworks", ".dat"), IArchiveFormat, IFormatProbe
 {
     private static readonly Regex DataNameRe = new(@"^Data(?<idx>\d+)\.dat$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-    private static readonly Lazy<int[]> ExtraHeaderSizes = new(LoadExtraHeaderSizes);
+    private static readonly Wave6Schemes.SchemeCache<int[]> ExtraHeaderSizes = Wave6Schemes.CreateCache(LoadExtraHeaderSizes);
 
     private static int[] LoadExtraHeaderSizes()
     {
