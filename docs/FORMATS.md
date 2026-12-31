@@ -2,7 +2,54 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**498 个归档和资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、13 个文本解码器、20 个归档回封写入器与 6 个图像回转编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**498 个归档和资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、13 个文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+
+### 支持等级说明
+
+| 支持等级 | 含义 |
+| --- | --- |
+| 实样验证 | 已在真实游戏资源或完整端到端合成测试中验证核心读取/提取流程。 |
+| 标准实现 | 按公开格式规范实现并附带合成样本往返/单元测试，尚未覆盖全部商业变体。 |
+| 需密钥或方案 | 算法已实现，但具体作品需要游戏专属密钥、内置/社区方案包或运行时提取密钥。 |
+| 外部辅助或受限 | 部分专有子变体需要外部工具（如 `vgmstream-cli`）或存在已知边界限制（如仅解包不回封、需原始模板等）。 |
+
+### 主流与高频引擎能力矩阵
+
+矩阵中的「支持等级」按该引擎家族的核心读取与提取能力给出。多数经典引擎的读写路径以公开规范实现并通过合成样本测试验证，个别商业变体仍可能需要游戏专属参数；标为「需密钥或方案」的引擎在提供密钥后可进一步解锁加密内容，并支持通过内置或导入方案包扩展。
+
+| 引擎 / 家族 | 归档解包 | 图像解码 | 音频解码 | 立绘合成 | 脚本文本解码 | 归档回封 | 图像回转 | 脚本回写 | 支持等级 | 已知限制 / 备注 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| Kirikiri / XP3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | - | 需密钥或方案 | `.xp3` v1/v2、zlib/zstd/raw、多段、`hnfn`；自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案；HXV4 索引加密暂不支持回封；脚本 `.tjs`/`.ks` 按明文文本处理，无专有脚本回写 |
+| BGI / Ethornell | ✓ | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓（模板） | 标准实现 | `.arc`（PackFile / BURIKO ARC20）；v1 字节码、`._bp` BP 系统脚本反汇编与 `BitmapNameDB`/`ScenarioDB`/`._bsi` 导出；`bw  ` 音频容器导出 OGG；脚本回写基于原始脚本模板替换文本 |
+| CatSystem2 | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | ✓（模板） | 需密钥或方案 | `.int`（KIF 明文 / Blowfish，自动恢复 `V_CODE2`/`V_CODE`/`KEY_CODE` 或回退公开口令表）；`.hg3` 图像；`.cst` CatScene 脚本解码，回写基于原始 `.cst` 模板替换文本 |
+| SiglusEngine / RealLive | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（模板） | 需密钥或方案 | `.pck`/`.ovk` 双层 XOR + LZSS，离线可从 EXE/`暗号.dat`/`key.txt` 或资源约束恢复 `siglus_key`；`.g00` 多切图；`.ss` 场景脚本解码与基于原始场景模板的回写；RealLive `.nwk`/`.nwa` 音频 |
+| Artemis Engine | ✓ | - | - | ✓ | ✓（文本） | ✓ | - | - | 标准实现 | `.pfs`（v2/v6/v8 SHA-1 掩码）；`.ipt`/`.ast` 立绘/场景元数据；`.ast` 声明式脚本按明文文本读取 |
+| AdvHD / WillPlus | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | - | 标准实现 | `.arc`/`.ar2`/`.ws2`/`.psp`；`.wip`（+`.msk` 融合）/`.pna` 图像，支持 16 位、灰度、调色板 + tRNS |
+| Escu:de | ✓ | - | - | - | ✓ | ✓ | - | ✓ | 标准实现 | `ESC-ARC2`/`ESC-ARC1`、`acp\0` LZW；`@code:__` 场景脚本反汇编；`@mess:__` 消息表支持独立消息表回写（按偏移表/消息池格式），伴生 `.001` 文本解析 |
+| Majiro | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `ARC` v1/v2/v3；`.rct`/`.rc8` 图像与 33 条已知密钥；`.mjo` 明文/加密脚本全操作码反汇编 |
+| SoftPal | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `PAC`（含 v1/v2 与 `EOF ` 尾标/脚本解密）；`.pgd` 图像；`TEXT.DAT` 文本表解码 |
+| YU-RIS | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `YPF\0` 多版本索引解密与 zlib；`.ybn` YSTB V2/V5 脚本解码；`.ydg` 图像 |
+| Yuka | ✓ | - | - | - | ✓ | ✓ | - | - | 标准实现 | `YKC001` 归档；`.yks` 场景脚本解码 |
+| Liar-soft | ✓ | ✓ | - | - | - | ✓ | - | - | 标准实现 | `XFL`/`LWG`/`LIM` 归档与图像；`.wcg` 图像 |
+| Silky's | ✓ | ✓ | - | - | - | ✓ | - | - | 标准实现 | `.arc`/`.chs`/`.bin`；LZSS、Ai6Win LZSS；`.script` 条目旧长度自动恢复 |
+| NeXAS | ✓ | ✓ | - | - | ✓ | - | - | ✓（模板） | 标准实现 | `.pac`（`PAC\0`/`\x7f`/u/v/w/`=`/legacy）Huffman 目录、Raw/LZSS/Huffman/zlib/Zstd；`.bin` 场景脚本三种布局解码，回写基于原始 `.bin` 模板替换文本 |
+| Leaf / Aquaplus | ✓ | ✓ | - | - | - | - | - | - | 标准实现 | `KCAP`/`LAC`/`LAC-Pak` 归档；`LFB`/`LGF`/`LCF`/`LFF`/`PX`/`BJR`/`G`/`P16`/`W` 图像 |
+| Nitro+ | ✓ | - | - | - | - | - | - | - | 需密钥或方案 | `NPA`/`NPK`（26 NPA + 3 NPK 内置方案）与 `NPP` 归档解密 |
+| SystemC / AliceSoft | ✓ | ✓ | - | ✓ | - | - | - | - | 标准实现 | `ALD`/`AFA`/旧版 `DAT`/`ALK`/`AAR` 归档；`.qnt`/`.dcf`/`.pcf`/`.dzi`/`.dif` 图像与图块/差分 |
+| Qlie | ✓ | ✓ | - | - | - | - | - | - | 需密钥或方案 | `FilePack` v1.0–3.1、`1PC\xFF` 压缩、`key.fkey` 与 PE 密钥提取；`pack_keyfile` 自动读取；`.qoi` 图像 |
+| Entis GLS | ✓ | ✓ | ✓ | - | - | - | - | - | 需密钥或方案 | `NOA` 嵌套目录与 `SimpleCrypt32`/`BSHF`/`ERISA-Crypt` 加密、伴生 EXE/`*data.noa` 口令派生；`ERI`/`EMI` 图像、`.mio` 音频解码 |
+| Propeller | ✓ | ✓ | - | - | ✓ | - | - | - | 标准实现 | `MPK` 归档；`MGR` 多帧图像（1–256 帧）；`.msc` 脚本解码（含 XOR 0x88 变体） |
+| Favorite | ✓ | - | - | - | ✓ | - | - | - | 标准实现 | `ACPXPK` 归档；`.hcb`/`.bch` 场景脚本解码（CP932/GBK 自动判别） |
+| RPG Maker MV/MZ | ✓ | ✓ | ✓ | - | - | - | - | - | 需密钥或方案 | `.rgssad`/`.rgss2a`/`.rgss3a` 归档；`.rpgmvp`/`.png_`、`.rpgmvo`/`.ogg_`、`.rpgmvm`/`.m4a_` 自动读取伴随 `System.json` 或显式 `encryptionKey` |
+| Ren'Py | ✓ | - | - | - | - | ✓ | - | - | 标准实现 | `.rpa` v2.0/v3.0；clean-room 受限 VM `SafePickleReader`，拒绝全部可执行/全局操作码；`.rpy` 未纳入专有解码 |
+| Unity | ✓ | ✓ | ✓ | - | ✓（TextAsset） | - | - | - | 标准实现 | `.bundle`/`.unity3d`/`.assets`/`.resource`/`.resS`；`Texture2D`/`Sprite`/`TextAsset` 提取；FSB5 音频；旧版 v9–v15 对象读取 |
+| Unreal | ✓ | - | - | - | - | - | - | - | 标准实现 | PAK v1–v8/非冻结 v9/v10–v11、IoStore v1–v8 未加密归档；raw/zlib/gzip/LZ4/Zstd 与 MIT Oodle Kraken（其余子算法需 `GALFORGE_OODLE_DLL`） |
+| Godot | ✓ | - | - | - | - | ✓ | - | - | 需密钥或方案 | `.pck` v1–v3 `GDPC`；加密目录/条目显式标记 `ProtectedResource` |
+| NScripter / ONScripter | ✓ | - | - | - | ✓ | ✓ | - | - | 标准实现 | `NSA`（原始/LZSS/SPB/NBZ）、`SAR` 归档；`nscript.dat` XOR 0x84 / `.zat` XOR 0x6F 及 `.scr`/`.nss` 文本解码 |
+| LiveMaker | ✓ | ✓ | - | - | - | - | - | - | 标准实现 | `VF`/`GAL`/`GALX` 归档与图像 |
+| Selene / KCAP | ✓ | - | - | - | - | - | - | - | 需密钥或方案 | Leaf/Selene `KCAP` v0/v1/v2，支持已知方案与默认口令自动探测及填充偏移、`kcap_passphrase`/`kcap_scheme` 覆盖 |
+| Illusion PP | ✓ | ✓ | - | - | - | - | - | - | 标准实现 | Illusion `PP`/`EMA` 归档与图像 |
+| 通用标准容器与媒体（ZIP/PNG/WebP/OGG/WAV） | ✓ | ✓ | ✓ | - | - | ✓ | ✓ | - | 实样验证 | ZIP32/ZIP64（含分卷与 ZipCrypto 回封）；PNG/WebP/BMP/JPEG/GIF 魔数识别与解码、PNG 编码；OGG Vorbis / WAV（含 MS-ADPCM、IMA-ADPCM、A-law、μ-law）预览与导出 |
 
 ---
 
