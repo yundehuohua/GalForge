@@ -7,11 +7,31 @@ public static class SafePathValidator
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
         "CON", "PRN", "AUX", "NUL",
-        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
+        "COM0", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT0", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     };
 
     private static readonly char[] InvalidSegmentChars = ['<', '>', ':', '"', '|', '?', '*'];
+
+    public static class PathIdentity
+    {
+        private static bool CaseInsensitive => OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+
+        public static StringComparer Comparer => CaseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        public static StringComparison Comparison => CaseInsensitive ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        public static bool AreSamePath(string? a, string? b) => AreSamePath(a, b, Comparer);
+
+        public static bool AreSamePath(string? a, string? b, bool caseInsensitive) =>
+            AreSamePath(a, b, caseInsensitive ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+        private static bool AreSamePath(string? a, string? b, StringComparer comparer)
+        {
+            if (string.IsNullOrWhiteSpace(a) || string.IsNullOrWhiteSpace(b)) return false;
+            return comparer.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)));
+        }
+    }
 
     public static bool IsReservedDeviceName(ReadOnlySpan<char> segment)
     {
@@ -162,7 +182,7 @@ public static class SafePathValidator
         string fullRootWithSep = EnsureTrailingSeparator(fullRootRaw);
         string combined = Path.GetFullPath(Path.Combine(fullRootWithSep, relResult.Value.Replace('/', Path.DirectorySeparatorChar)));
 
-        if (!combined.StartsWith(fullRootWithSep, StringComparison.OrdinalIgnoreCase))
+        if (!combined.StartsWith(fullRootWithSep, PathIdentity.Comparison))
         {
             return Result<string>.Fail(
                 DiagnosticCode.PathValidationFailed,

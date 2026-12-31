@@ -296,6 +296,174 @@ public sealed class CliEndToEndWorkflowTests
         Assert.Contains("Unknown command", unknownCommand.StdErr, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("--json")]
+    [InlineData("--json-v2")]
+    public async Task UnknownCommandSkipsBrokenCatalogAndReturnsJsonUsageError(string flag)
+    {
+        using var ws = new TempWorkspace();
+        // Corrupt only a private installation copy, never the shared test assets or user profile.
+        ws.UseBrokenCatalog();
+        var result = await ws.RunCliAsync("not-a-real-command", flag);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Empty(result.StdErr);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Contains("Unknown command", root.GetProperty("error").GetProperty("message").GetString());
+        if (flag == "--json-v2")
+        {
+            Assert.Equal("not-a-real-command", root.GetProperty("command").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("data").ValueKind);
+        }
+    }
+
+    [Theory]
+    [InlineData("detect", "--json", "--bogus")]
+    [InlineData("detect", "--json")]
+    [InlineData("list", "--json-v2")]
+    [InlineData("extract", "--json")]
+    [InlineData("compose", "--json-v2")]
+    [InlineData("runtime-key", "--json")]
+    [InlineData("render-anim", "--json-v2")]
+    [InlineData("encode-script", "--json-v2")]
+    [InlineData("schemes", "--json-v2", "--import-pack")]
+    public async Task InvalidArgumentsReturnJsonUsageErrors(string command, string flag, params string[] args)
+    {
+        using var ws = new TempWorkspace();
+        var result = await ws.RunCliAsync([command, .. args, flag]);
+        Assert.Equal(2, result.ExitCode);
+        Assert.Empty(result.StdErr);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("malformedData", root.GetProperty("error").GetProperty("code").GetString());
+        if (flag == "--json-v2")
+        {
+            Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+            Assert.Equal(command, root.GetProperty("command").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("data").ValueKind);
+            Assert.Equal(JsonValueKind.Array, root.GetProperty("diagnostics").ValueKind);
+        }
+    }
+
+    [Theory]
+    [InlineData("schemes")]
+    [InlineData("pack", "--list-formats")]
+    [InlineData("convert-image", "--list-formats")]
+    [InlineData("encode-script", "--list-formats")]
+    public async Task JsonV2WrapsLegacyCommandData(string command, params string[] args)
+    {
+        using var ws = new TempWorkspace();
+        var legacy = await ws.RunCliAsync([command, .. args, "--json"]);
+        Assert.Equal(0, legacy.ExitCode);
+        var result = await ws.RunCliAsync([command, .. args, "--json-v2"]);
+        Assert.Equal(0, result.ExitCode);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        using var original = JsonDocument.Parse(legacy.StdOut);
+        var root = doc.RootElement;
+        Assert.Equal(1, root.GetProperty("schemaVersion").GetInt32());
+        Assert.True(root.GetProperty("ok").GetBoolean());
+        Assert.Equal(command, root.GetProperty("command").GetString());
+        Assert.True(JsonElement.DeepEquals(original.RootElement, root.GetProperty("data")));
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
+        Assert.Equal(JsonValueKind.Array, root.GetProperty("diagnostics").ValueKind);
+    }
+
+    [Theory]
+    [InlineData("--json")]
+    [InlineData("--json-v2")]
+    public async Task ScriptDirectoryReportsFailureAndWritesLaterFiles(string flag)
+    {
+        using var ws = new TempWorkspace();
+        string input = Directory.CreateDirectory(Path.Combine(ws.Root, "input")).FullName;
+        string output = Path.Combine(ws.Root, "output");
+        await File.WriteAllTextAsync(Path.Combine(input, "a.txt"), "0000\tFirst");
+        await File.WriteAllBytesAsync(Path.Combine(input, "b.txt"), [0xff]);
+        await File.WriteAllTextAsync(Path.Combine(input, "c.txt"), "0000\tLast");
+
+        var result = await ws.RunCliAsync("encode-script", input, output, "--format", "text.escude.mess", flag);
+        Assert.Equal(1, result.ExitCode);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        var root = doc.RootElement;
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("malformedData", root.GetProperty("error").GetProperty("code").GetString());
+        var batch = flag == "--json-v2" ? root.GetProperty("data") : root;
+        Assert.Equal(2, batch.GetProperty("succeededCount").GetInt32());
+        Assert.Equal(1, batch.GetProperty("failedCount").GetInt32());
+        Assert.Equal(0, batch.GetProperty("skippedCount").GetInt32());
+        Assert.Equal(["a.001", "c.001"], batch.GetProperty("succeeded").EnumerateArray()
+            .Select(item => Path.GetFileName(item.GetProperty("outputPath").GetString())));
+        var failure = Assert.Single(batch.GetProperty("failed").EnumerateArray());
+        Assert.Equal("b.txt", failure.GetProperty("relativePath").GetString());
+        Assert.Equal("malformedData", failure.GetProperty("error").GetProperty("code").GetString());
+        Assert.Empty(batch.GetProperty("skipped").EnumerateArray());
+        Assert.True(File.Exists(Path.Combine(output, "a.001")));
+        Assert.False(File.Exists(Path.Combine(output, "b.001")));
+        Assert.True(File.Exists(Path.Combine(output, "c.001")));
+    }
+
+    [Fact]
+    public async Task ScriptDirectoryPreservesLegacySuccessArrayAndDescribesTextFailures()
+    {
+        using var ws = new TempWorkspace();
+        string input = Directory.CreateDirectory(Path.Combine(ws.Root, "input")).FullName;
+        string output = Path.Combine(ws.Root, "output");
+        await File.WriteAllTextAsync(Path.Combine(input, "a.txt"), "0000\tFirst");
+        string[] args = ["encode-script", input, output, "--format", "text.escude.mess"];
+        var success = await ws.RunCliAsync([.. args, "--json"]);
+        Assert.Equal(0, success.ExitCode);
+        using var doc = JsonDocument.Parse(success.StdOut);
+        var item = Assert.Single(doc.RootElement.EnumerateArray());
+        Assert.Equal("a.001", Path.GetFileName(item.GetProperty("outputPath").GetString()));
+
+        await File.WriteAllBytesAsync(Path.Combine(input, "b.txt"), [0xff]);
+        var partial = await ws.RunCliAsync([.. args, "--overwrite"]);
+        Assert.Equal(1, partial.ExitCode);
+        Assert.Contains("1 succeeded, 1 failed, 0 skipped", partial.StdOut);
+        Assert.Contains("a.001", partial.StdOut);
+        Assert.Contains("b.txt", partial.StdErr);
+    }
+
+    [Fact]
+    public async Task ImageConversionRefusesToOverwriteItsOwnInput()
+    {
+        using var ws = new TempWorkspace();
+        string path = Path.Combine(ws.Root, "pixel.png");
+        await File.WriteAllBytesAsync(path, OnePixelPng);
+        var result = await ws.RunCliAsync("convert-image", path, "--output", Path.Combine(ws.Root, ".", "pixel.png"),
+            "--format", "image.tlg", "--overwrite", "--json-v2");
+        Assert.Equal(1, result.ExitCode);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        Assert.Equal("pathValidationFailed", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(OnePixelPng, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task ScriptDirectorySkipsRemainingFilesOnlyAfterCumulativeOutputLimit()
+    {
+        using var ws = new TempWorkspace();
+        string input = Directory.CreateDirectory(Path.Combine(ws.Root, "input")).FullName;
+        string output = Path.Combine(ws.Root, "output");
+        await File.WriteAllBytesAsync(Path.Combine(input, "a.txt"), new byte[44]);
+        foreach (string name in new[] { "b.txt", "c.txt", "d.txt" })
+            await File.WriteAllTextAsync(Path.Combine(input, name), "0000\tx");
+
+        GalForgeServices.EnsureCodePagesRegistered();
+        var encoders = new List<ITextEncoder>();
+        GalForge.Engines.Classic.ClassicScriptEncoderRegistration.Register(encoders.Add);
+        var service = new ScriptWritebackService(encoders);
+        // The first input is too large. Two 22-byte outputs would exceed the shared 43-byte budget.
+        var context = new OperationContext { Limits = new ResourceLimits { MaxExtractionBytes = 43 } };
+        var result = await service.EncodeDirectoryDetailedAsync(input, output, ".001", null, new(), false, context);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal("b.001", Path.GetFileName(Assert.Single(result.Value.Succeeded).OutputPath));
+        Assert.Equal(["a.txt", "c.txt"], result.Value.Failed.Select(f => f.RelativePath));
+        Assert.All(result.Value.Failed, f => Assert.Equal(DiagnosticCode.ResourceLimitExceeded, f.Error.Code));
+        Assert.Equal(["d.txt"], result.Value.Skipped);
+        Assert.Equal("b.001", Path.GetFileName(Assert.Single(Directory.GetFiles(output))));
+    }
+
     private static string PackJson(string version) => $$"""
         {
           "schemaVersion": 1,
@@ -343,10 +511,23 @@ public sealed class CliEndToEndWorkflowTests
             return (exitCode, stdout.ToString(), stderr.ToString());
         }
 
+        private string _cliDirectory = Path.GetDirectoryName(typeof(CliEndToEndWorkflowTests).Assembly.Location)!;
+
+        public void UseBrokenCatalog()
+        {
+            string install = Directory.CreateDirectory(Path.Combine(Root, "cli")).FullName;
+            foreach (string file in Directory.EnumerateFiles(_cliDirectory, "*.dll"))
+                File.Copy(file, Path.Combine(install, Path.GetFileName(file)));
+            foreach (string file in new[] { "galforge.deps.json", "galforge.runtimeconfig.json" })
+                File.Copy(Path.Combine(_cliDirectory, file), Path.Combine(install, file));
+            string data = Directory.CreateDirectory(Path.Combine(install, "data")).FullName;
+            File.WriteAllText(Path.Combine(data, "schemes.builtin.json"), "{");
+            _cliDirectory = install;
+        }
+
         public async Task<(int ExitCode, string StdOut, string StdErr)> RunCliAsync(params string[] args)
         {
-            string cliDll = Path.Combine(
-                Path.GetDirectoryName(typeof(CliEndToEndWorkflowTests).Assembly.Location)!, "galforge.dll");
+            string cliDll = Path.Combine(_cliDirectory, "galforge.dll");
             Assert.True(File.Exists(cliDll), $"CLI binary not found: {cliDll}");
 
             var psi = new ProcessStartInfo("dotnet")

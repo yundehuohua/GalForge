@@ -15,6 +15,10 @@ public sealed class SafePathValidatorTests
     [InlineData("stream.txt:hidden")]
     [InlineData("CON")]
     [InlineData("sub/nul.png")]
+    [InlineData("COM0")]
+    [InlineData("sub/com0.txt")]
+    [InlineData("LPT0")]
+    [InlineData("sub/Lpt0.bin")]
     [InlineData("COM1.txt")]
     [InlineData("LPT9")]
     [InlineData("trailing.")]
@@ -25,6 +29,28 @@ public sealed class SafePathValidatorTests
     {
         var result = SafePathValidator.NormalizeRelativePath(unsafePath);
         Assert.False(result.IsSuccess);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathIdentityNormalizesRelativePathsAndUsesRequestedCaseRules(bool caseInsensitive)
+    {
+        string path = Path.GetFullPath("images/Body");
+        Assert.True(SafePathValidator.PathIdentity.AreSamePath(path, "images/./other/../Body/", caseInsensitive));
+        Assert.Equal(caseInsensitive, SafePathValidator.PathIdentity.AreSamePath(path, "images/body/", caseInsensitive));
+        Assert.False(SafePathValidator.PathIdentity.AreSamePath(path, "images/Face", caseInsensitive));
+        Assert.False(SafePathValidator.PathIdentity.AreSamePath(null, path, caseInsensitive));
+        Assert.False(SafePathValidator.PathIdentity.AreSamePath(path, " ", caseInsensitive));
+    }
+
+    [Fact]
+    public void PathIdentityUsesHostCaseRules()
+    {
+        bool insensitive = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS();
+        Assert.Equal(insensitive, SafePathValidator.PathIdentity.AreSamePath("Body", "body/"));
+        Assert.Equal(insensitive, SafePathValidator.PathIdentity.Comparer.Equals("Body", "body"));
+        Assert.Equal(insensitive, "Body".Equals("body", SafePathValidator.PathIdentity.Comparison));
     }
 
     [Fact]

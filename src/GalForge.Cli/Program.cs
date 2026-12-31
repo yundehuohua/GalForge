@@ -14,15 +14,6 @@ using GalForge.Studio;
 using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
 
-GalForgeServices.EnsureCodePagesRegistered();
-
-var jsonOptions = new JsonSerializerOptions
-{
-    PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-    WriteIndented = true,
-    Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
-};
-
 if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 {
     PrintHelp();
@@ -30,103 +21,118 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 }
 
 string command = args[0].ToLowerInvariant();
-if (command == "encode-script")
-{
-    string[] subArgs = args[1..];
-    if (subArgs is ["-h" or "--help" or "help"])
-    {
-        EncodeScriptCommand.PrintHelp();
-        return 0;
-    }
-    var encoders = new List<ITextEncoder>();
-    ClassicScriptEncoderRegistration.Register(encoders.Add);
-    return await EncodeScriptCommand.RunAsync(subArgs, new ScriptWritebackService(encoders));
-}
-if (command == "schemes" && SchemePackCommand.CanHandle(args))
-{
-    return SchemePackCommand.RunStandalone(args);
-}
+string[] subArgs = args[1..];
+bool schemePack = command == "schemes" && SchemePackCommand.CanHandle(args);
+var parsed = CliArgs.Parse(subArgs, outputOnly: schemePack || command == "encode-script");
+var output = new CliOutput(command, parsed);
+if (command is not ("schemes" or "detect" or "list" or "extract" or "pack" or "convert-image" or
+    "runtime-key" or "compose" or "render-anim" or "encode-script"))
+    return output.Usage($"Unknown command '{command}'. Run 'galforge --help'.");
 
-var parsed = CliArgs.Parse(args[1..]);
 if (parsed.Errors.Count > 0)
 {
-    if (command is "pack" or "convert-image" && parsed.Json)
-    {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData, string.Join(" ", parsed.Errors)), true, jsonOptions);
-        return 2;
-    }
-    foreach (string error in parsed.Errors)
-    {
-        Console.Error.WriteLine($"Argument error: {error}");
-    }
+    if (parsed.Json) return output.Usage(string.Join(" ", parsed.Errors));
+    foreach (string error in parsed.Errors) Console.Error.WriteLine($"Argument error: {error}");
     Console.Error.WriteLine("Run 'galforge --help' for usage.");
     return 2;
 }
 
-using var sp = GalForgeServices.BuildServiceProvider();
-var catalog = sp.GetRequiredService<ISchemeCatalog>();
-await catalog.ReloadAsync();
-var registry = sp.GetRequiredService<FormatRegistry>();
-var detector = sp.GetRequiredService<EngineDetector>();
-var extractor = sp.GetRequiredService<ExtractionOrchestrator>();
-var extractionService = sp.GetRequiredService<IExtractionService>();
-var compositor = sp.GetRequiredService<ISpriteCompositor>();
-var runtimeKeyExtractor = sp.GetRequiredService<IRuntimeKeyExtractor>();
-
-var extraKeys = new DictionaryKeyMaterialProvider();
-foreach (var (k, v) in parsed.Keys)
+using var cts = new CancellationTokenSource();
+void Cancel(object? sender, ConsoleCancelEventArgs e)
 {
-    int colon = k.IndexOf(':');
-    if (colon > 0) extraKeys.SetForEngine(k[..colon], k[(colon + 1)..], v);
-    else extraKeys.Set(k, v);
+    e.Cancel = true;
+    cts.Cancel();
 }
-
-var diagSink = new ListDiagnosticSink();
-var ctx = new OperationContext
-{
-    Diagnostics = diagSink,
-    Keys = catalog.BuildKeyProvider(parsed.Positionals.FirstOrDefault(), extraKeys)
-};
 
 try
 {
+    // The standalone pack command owns its own console handler and never loads the catalog.
+    if (schemePack) return RunSchemePack(args, output);
+
+    Console.CancelKeyPress += Cancel;
+    if (command == "encode-script")
+    {
+        GalForgeServices.EnsureCodePagesRegistered();
+        var encoders = new List<ITextEncoder>();
+        ClassicScriptEncoderRegistration.Register(encoders.Add);
+        return await EncodeScriptCommand.RunAsync(subArgs, new ScriptWritebackService(encoders), output, cts.Token);
+    }
+
+    using var sp = GalForgeServices.BuildServiceProvider();
+    var catalog = sp.GetRequiredService<ISchemeCatalog>();
+    await catalog.ReloadAsync(cts.Token);
+    cts.Token.ThrowIfCancellationRequested();
+    var registry = sp.GetRequiredService<FormatRegistry>();
+    var extraKeys = new DictionaryKeyMaterialProvider();
+    foreach (var (k, v) in parsed.Keys)
+    {
+        int colon = k.IndexOf(':');
+        if (colon > 0) extraKeys.SetForEngine(k[..colon], k[(colon + 1)..], v);
+        else extraKeys.Set(k, v);
+    }
+
+    string? keySource = command == "pack" ? parsed.SchemeDir : null;
+    var ctx = new OperationContext
+    {
+        CancellationToken = cts.Token,
+        Diagnostics = output.Diagnostics,
+        Keys = catalog.BuildKeyProvider(keySource ?? parsed.Positionals.FirstOrDefault(), extraKeys)
+    };
+
     return command switch
     {
-        "schemes" => RunSchemes(catalog, parsed.Json, jsonOptions),
-        "detect" => await RunDetectAsync(parsed, detector, ctx, jsonOptions),
-        "list" => await RunListAsync(parsed, registry, ctx, diagSink, jsonOptions),
-        "extract" => await RunExtractAsync(parsed, registry, extractor, ctx, diagSink, jsonOptions),
-        "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), catalog, extraKeys, jsonOptions),
-        "convert-image" => await RunConvertImageAsync(parsed, registry, sp.GetRequiredService<ImageConversionService>(), ctx, jsonOptions),
-        "runtime-key" => await RunRuntimeKeyAsync(parsed, runtimeKeyExtractor, catalog, ctx, jsonOptions),
-        "compose" => await RunComposeAsync(parsed, compositor, extractionService, ctx, diagSink, jsonOptions),
-        "render-anim" => await RunRenderAnimAsync(parsed, registry, compositor, extractionService, ctx, jsonOptions),
-        _ => UnknownCommand(command)
+        "schemes" => RunSchemes(catalog, output),
+        "detect" => await RunDetectAsync(parsed, sp.GetRequiredService<EngineDetector>(), ctx, output),
+        "list" => await RunListAsync(parsed, registry, ctx, output),
+        "extract" => await RunExtractAsync(parsed, registry, sp.GetRequiredService<ExtractionOrchestrator>(), ctx, output),
+        "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), ctx, output),
+        "convert-image" => await RunConvertImageAsync(parsed, registry, sp.GetRequiredService<ImageConversionService>(), ctx, output),
+        "runtime-key" => await RunRuntimeKeyAsync(parsed, sp.GetRequiredService<IRuntimeKeyExtractor>(), catalog, ctx, output),
+        "compose" => await RunComposeAsync(parsed, sp.GetRequiredService<ISpriteCompositor>(),
+            sp.GetRequiredService<IExtractionService>(), ctx, output),
+        "render-anim" => await RunRenderAnimAsync(parsed, registry, sp.GetRequiredService<ISpriteCompositor>(),
+            sp.GetRequiredService<IExtractionService>(), ctx, output),
+        _ => throw new InvalidOperationException($"Unhandled command '{command}'.")
     };
 }
 catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("Operation cancelled.");
-    return 130;
+    string message = command switch
+    {
+        "pack" => "Packing cancelled.",
+        "convert-image" => "Image conversion cancelled.",
+        _ => "Operation cancelled."
+    };
+    return output.Error(DiagnosticMessage.Error(DiagnosticCode.Cancelled, message));
 }
 catch (Exception ex)
 {
-    if (parsed.Json)
-    {
-        Console.WriteLine(JsonSerializer.Serialize(new { ok = false, error = ex.Message }, jsonOptions));
-    }
-    else
-    {
-        Console.Error.WriteLine($"Error: {ex.Message}");
-    }
-    return 1;
+    return output.ExceptionError(ex);
+}
+finally
+{
+    if (!schemePack) Console.CancelKeyPress -= Cancel;
 }
 
-static int RunSchemes(ISchemeCatalog catalog, bool asJson, JsonSerializerOptions jsonOptions)
+static int RunSchemePack(string[] args, CliOutput output)
 {
-    if (asJson)
+    if (!output.JsonV2) return SchemePackCommand.RunStandalone(args);
+
+    // Reuse the standalone parser and bridge its single legacy JSON response.
+    using var stdout = new StringWriter();
+    var legacyArgs = args.Select(a => a == "--json-v2" ? "--json" : a).ToArray();
+    int exitCode = SchemePackCommand.RunStandalone(legacyArgs, null, stdout, Console.Error);
+    using var doc = JsonDocument.Parse(stdout.ToString());
+    if (exitCode == 0) output.WriteJson(doc.RootElement);
+    else output.WriteJson<object?>(null, doc.RootElement.GetProperty("error"));
+    return exitCode;
+}
+
+static int RunSchemes(ISchemeCatalog catalog, CliOutput output)
+{
+    if (output.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(catalog.BuiltIn, jsonOptions));
+        output.WriteJson(catalog.BuiltIn);
         return 0;
     }
 
@@ -138,24 +144,22 @@ static int RunSchemes(ISchemeCatalog catalog, bool asJson, JsonSerializerOptions
     return 0;
 }
 
-static async Task<int> RunDetectAsync(CliArgs cli, EngineDetector detector, OperationContext ctx, JsonSerializerOptions jsonOptions)
+static async Task<int> RunDetectAsync(CliArgs cli, EngineDetector detector, OperationContext ctx, CliOutput output)
 {
     if (cli.Positionals.Count < 1)
     {
-        Console.Error.WriteLine("Usage: galforge detect <game-folder-or-archive> [--json]");
-        return 2;
+        return output.Usage("Usage: galforge detect <game-folder-or-archive> [--json]");
     }
 
     var res = await detector.InspectDirectoryAsync(cli.Positionals[0], ctx);
     if (!res.IsSuccess)
     {
-        OutputError(res.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(res.Error!);
     }
 
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(res.Value, jsonOptions));
+        output.WriteJson(res.Value, diagnostics: res.Value.Diagnostics);
         return 0;
     }
 
@@ -175,19 +179,17 @@ static async Task<int> RunDetectAsync(CliArgs cli, EngineDetector detector, Oper
     return 0;
 }
 
-static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, OperationContext ctx, ListDiagnosticSink diagSink, JsonSerializerOptions jsonOptions)
+static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, OperationContext ctx, CliOutput output)
 {
     if (cli.Positionals.Count < 1)
     {
-        Console.Error.WriteLine("Usage: galforge list <archive-or-folder> [--json] [--key k=v]");
-        return 2;
+        return output.Usage("Usage: galforge list <archive-or-folder> [--json] [--key k=v]");
     }
 
     var open = await VirtualFileSystem.OpenPathAsync(cli.Positionals[0], registry, ctx);
     if (!open.IsSuccess)
     {
-        OutputError(open.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(open.Error!);
     }
 
     await using var vfs = open.Value;
@@ -195,15 +197,15 @@ static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, Operat
     var res = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes);
     if (!res.IsSuccess)
     {
-        OutputError(res.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(res.Error!);
     }
 
-    var errors = diagSink.Snapshot().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+    var diagnostics = output.Diagnostics.Snapshot();
+    var error = diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error);
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(errors.Length == 0 ? (object)nodes : new { ok = false, items = nodes, diagnostics = diagSink.Snapshot() }, jsonOptions));
-        return errors.Length == 0 ? 0 : 1;
+        output.WriteJson(error is null ? (object)nodes : new { ok = false, items = nodes, diagnostics }, error, diagnostics);
+        return error is null ? 0 : 1;
     }
 
     foreach (var n in nodes)
@@ -211,8 +213,8 @@ static async Task<int> RunListAsync(CliArgs cli, FormatRegistry registry, Operat
         string sz = n.Size.HasValue ? $"{n.Size.Value,12}" : "           -";
         Console.WriteLine($"{sz}  {n.Kind,-12}  {n.DisplayPath}");
     }
-    foreach (var d in diagSink.Snapshot()) Console.Error.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
-    return errors.Length == 0 ? 0 : 1;
+    foreach (var d in diagnostics) Console.Error.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+    return error is null ? 0 : 1;
 }
 
 static async Task<int> RunExtractAsync(
@@ -220,20 +222,17 @@ static async Task<int> RunExtractAsync(
     FormatRegistry registry,
     ExtractionOrchestrator orchestrator,
     OperationContext ctx,
-    ListDiagnosticSink diagSink,
-    JsonSerializerOptions jsonOptions)
+    CliOutput output)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        Console.Error.WriteLine("Usage: galforge extract <archive-or-folder> --output <dir> [--decode-images] [--decode-scripts] [--flat] [--overwrite] [--key k=v] [--json]");
-        return 2;
+        return output.Usage("Usage: galforge extract <archive-or-folder> --output <dir> [--decode-images] [--decode-scripts] [--flat] [--overwrite] [--key k=v] [--json]");
     }
 
     var open = await VirtualFileSystem.OpenPathAsync(cli.Positionals[0], registry, ctx);
     if (!open.IsSuccess)
     {
-        OutputError(open.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(open.Error!);
     }
 
     await using var vfs = open.Value;
@@ -242,11 +241,10 @@ static async Task<int> RunExtractAsync(
     if (vfs.Root.Kind == VfsNodeKind.Directory)
     {
         string relative = Path.GetRelativePath(cli.Positionals[0], cli.Output).Replace(Path.DirectorySeparatorChar, '/');
-        if (relative == ".")
+        if (SafePathValidator.PathIdentity.AreSamePath(cli.Positionals[0], cli.Output))
         {
-            OutputError(DiagnosticMessage.Error(DiagnosticCode.PathValidationFailed,
-                "Choose an output directory different from the input directory."), cli.Json, jsonOptions);
-            return 2;
+            return output.Error(DiagnosticMessage.Error(DiagnosticCode.PathValidationFailed,
+                "Choose an output directory different from the input directory."), 2);
         }
         // Re-running an export into a subfolder must not create out/out/... chains.
         if (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith("../", StringComparison.Ordinal))
@@ -255,8 +253,7 @@ static async Task<int> RunExtractAsync(
     var collected = await CollectNodesAsync(vfs, vfs.Root.Id, archiveDepth: 0, ctx, nodes, skipDirectory);
     if (!collected.IsSuccess)
     {
-        OutputError(collected.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(collected.Error!);
     }
 
     var files = nodes.Where(n => n.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry || n.IsCompanionGroup).ToArray();
@@ -267,7 +264,7 @@ static async Task<int> RunExtractAsync(
         DecodeScriptsToText: cli.DecodeScripts || cli.DecodeImages);
 
     var summary = await orchestrator.ExtractNodesAsync(vfs, files, cli.Output!, opts, ctx);
-    var traversalDiags = diagSink.Snapshot();
+    var traversalDiags = output.Diagnostics.Snapshot();
     var allDiags = traversalDiags.Concat(summary.Diagnostics).ToArray();
     int traversalFailures = traversalDiags.Count(d => d.Severity == DiagnosticSeverity.Error);
     int totalFailed = summary.Failed + traversalFailures;
@@ -275,7 +272,9 @@ static async Task<int> RunExtractAsync(
 
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(combinedSummary, jsonOptions));
+        output.WriteJson(combinedSummary, totalFailed == 0 ? null :
+            allDiags.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) ??
+            DiagnosticMessage.Error(DiagnosticCode.IoError, "Extraction failed."), allDiags);
     }
     else
     {
@@ -287,12 +286,12 @@ static async Task<int> RunExtractAsync(
 }
 
 static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, ArchiveRepackService service,
-    ISchemeCatalog catalog, IKeyMaterialProvider extraKeys, JsonSerializerOptions jsonOptions)
+    OperationContext context, CliOutput output)
 {
     if (cli.ListFormats && cli.Positionals.Count == 0 && cli.Output is null)
     {
         if (cli.Json)
-            Console.WriteLine(JsonSerializer.Serialize(registry.ArchiveWriters, jsonOptions));
+            output.WriteJson(registry.ArchiveWriters);
         else
             foreach (var writer in registry.ArchiveWriters)
             {
@@ -307,55 +306,32 @@ static async Task<int> RunPackAsync(CliArgs cli, FormatRegistry registry, Archiv
     }
     if (cli.ListFormats || cli.Positionals.Count != 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
-            "Usage: galforge pack --list-formats | galforge pack <input-dir> --output <archive-path> [--format <id>] [--variant <name>] [--key k=v] [--scheme-dir <dir>]"),
-            cli.Json, jsonOptions);
-        return 2;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
+            "Usage: galforge pack --list-formats | galforge pack <input-dir> --output <archive-path> [--format <id>] [--variant <name>] [--key k=v] [--scheme-dir <dir>]"), 2);
     }
 
-    using var cancellation = new CancellationTokenSource();
-    void Cancel(object? sender, ConsoleCancelEventArgs e)
-    {
-        e.Cancel = true;
-        cancellation.Cancel();
-    }
-    Console.CancelKeyPress += Cancel;
-    try
-    {
-        var keys = catalog.BuildKeyProvider(cli.SchemeDir ?? cli.Positionals[0], extraKeys);
-        var result = await service.RepackAsync(cli.Positionals[0], cli.Output, cli.Format,
-            new ArchiveWriteOptions(cli.Compress ?? true, cli.Variant), cli.Overwrite,
-            new OperationContext { CancellationToken = cancellation.Token, Keys = keys });
-        if (!result.IsSuccess)
-        {
-            OutputError(result.Error!, cli.Json, jsonOptions);
-            return 1;
-        }
-        var summary = result.Value;
-        Console.WriteLine(cli.Json ? JsonSerializer.Serialize(summary, jsonOptions)
-            : $"Packed {summary.EntryCount} files into {summary.OutputPath} ({summary.FormatId}, {summary.OutputBytes:N0} bytes).");
-        return 0;
-    }
-    catch (OperationCanceledException)
-    {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Packing cancelled."), cli.Json, jsonOptions);
-        return 130;
-    }
-    finally { Console.CancelKeyPress -= Cancel; }
+    var result = await service.RepackAsync(cli.Positionals[0], cli.Output, cli.Format,
+        new ArchiveWriteOptions(cli.Compress ?? true, cli.Variant), cli.Overwrite, context);
+    if (!result.IsSuccess) return output.Error(result.Error!);
+
+    var summary = result.Value;
+    if (cli.Json) output.WriteJson(summary);
+    else Console.WriteLine($"Packed {summary.EntryCount} files into {summary.OutputPath} ({summary.FormatId}, {summary.OutputBytes:N0} bytes).");
+    return 0;
 }
 
 static async Task<int> RunConvertImageAsync(
     CliArgs cli,
     FormatRegistry registry,
     ImageConversionService service,
-    OperationContext baseContext,
-    JsonSerializerOptions jsonOptions)
+    OperationContext context,
+    CliOutput output)
 {
     if (cli.ListFormats && cli.Positionals.Count == 0 && cli.Output is null)
     {
         if (cli.Json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(registry.ImageEncoders, jsonOptions));
+            output.WriteJson(registry.ImageEncoders);
         }
         else
         {
@@ -375,85 +351,58 @@ static async Task<int> RunConvertImageAsync(
 
     if (cli.ListFormats || cli.Positionals.Count != 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
-            "Usage: galforge convert-image --list-formats | galforge convert-image <input-file|input-dir> --output <output-file|output-dir> [--format <id>] [--variant <name>] [--compress|--no-compress] [--multi-frame] [--offset-x <n>] [--offset-y <n>] [--canvas-width <n>] [--canvas-height <n>] [--overwrite] [--json]"),
-            cli.Json, jsonOptions);
-        return 2;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.MalformedData,
+            "Usage: galforge convert-image --list-formats | galforge convert-image <input-file|input-dir> --output <output-file|output-dir> [--format <id>] [--variant <name>] [--compress|--no-compress] [--multi-frame] [--offset-x <n>] [--offset-y <n>] [--canvas-width <n>] [--canvas-height <n>] [--overwrite] [--json]"), 2);
     }
 
-    using var cancellation = new CancellationTokenSource();
-    void Cancel(object? sender, ConsoleCancelEventArgs e)
-    {
-        e.Cancel = true;
-        cancellation.Cancel();
-    }
-    Console.CancelKeyPress += Cancel;
-    try
-    {
-        var options = new ImageEncodeOptions(
-            Compress: cli.Compress ?? true,
-            Variant: cli.Variant,
-            OffsetX: cli.OffsetX,
-            OffsetY: cli.OffsetY,
-            CanvasWidth: cli.CanvasWidth,
-            CanvasHeight: cli.CanvasHeight,
-            ExtraOptions: cli.Keys.Count > 0 ? cli.Keys : null);
-        var context = new OperationContext
-        {
-            CancellationToken = cancellation.Token,
-            Diagnostics = baseContext.Diagnostics,
-            Keys = baseContext.Keys
-        };
+    var options = new ImageEncodeOptions(
+        Compress: cli.Compress ?? true,
+        Variant: cli.Variant,
+        OffsetX: cli.OffsetX,
+        OffsetY: cli.OffsetY,
+        CanvasWidth: cli.CanvasWidth,
+        CanvasHeight: cli.CanvasHeight,
+        ExtraOptions: cli.Keys.Count > 0 ? cli.Keys : null);
 
-        string inputPath = cli.Positionals[0];
-        if (Directory.Exists(inputPath))
+    string inputPath = cli.Positionals[0];
+    if (Directory.Exists(inputPath))
+    {
+        var result = await service.ConvertDirectoryAsync(
+            inputPath, cli.Output, cli.Format, options, cli.MultiFrame, cli.Overwrite, context);
+        if (!result.IsSuccess)
         {
-            var result = await service.ConvertDirectoryAsync(
-                inputPath, cli.Output, cli.Format, options, cli.MultiFrame, cli.Overwrite, context);
-            if (!result.IsSuccess)
-            {
-                OutputError(result.Error!, cli.Json, jsonOptions);
-                return 1;
-            }
-            var summaries = result.Value;
-            if (cli.Json)
-            {
-                Console.WriteLine(JsonSerializer.Serialize(summaries.Count == 1 && cli.MultiFrame ? (object)summaries[0] : summaries, jsonOptions));
-            }
-            else if (cli.MultiFrame && summaries.Count == 1)
-            {
-                var s = summaries[0];
-                Console.WriteLine($"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
-            }
-            else
-            {
-                long totalBytes = summaries.Sum(static s => s.OutputBytes);
-                Console.WriteLine($"Converted {summaries.Count} image(s) -> {cli.Output} ({totalBytes:N0} bytes total).");
-            }
-            return 0;
+            return output.Error(result.Error!);
+        }
+        var summaries = result.Value;
+        if (cli.Json)
+        {
+            output.WriteJson(summaries.Count == 1 && cli.MultiFrame ? (object)summaries[0] : summaries);
+        }
+        else if (cli.MultiFrame && summaries.Count == 1)
+        {
+            var s = summaries[0];
+            Console.WriteLine($"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
         }
         else
         {
-            var result = await service.ConvertFileAsync(
-                inputPath, cli.Output, cli.Format, options, cli.Overwrite, context);
-            if (!result.IsSuccess)
-            {
-                OutputError(result.Error!, cli.Json, jsonOptions);
-                return 1;
-            }
-            var s = result.Value;
-            Console.WriteLine(cli.Json
-                ? JsonSerializer.Serialize(s, jsonOptions)
-                : $"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
-            return 0;
+            long totalBytes = summaries.Sum(static s => s.OutputBytes);
+            Console.WriteLine($"Converted {summaries.Count} image(s) -> {cli.Output} ({totalBytes:N0} bytes total).");
         }
+        return 0;
     }
-    catch (OperationCanceledException)
+    else
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Image conversion cancelled."), cli.Json, jsonOptions);
-        return 130;
+        var result = await service.ConvertFileAsync(
+            inputPath, cli.Output, cli.Format, options, cli.Overwrite, context);
+        if (!result.IsSuccess)
+        {
+            return output.Error(result.Error!);
+        }
+        var s = result.Value;
+        if (cli.Json) output.WriteJson(s);
+        else Console.WriteLine($"Converted {s.FrameCount} frame(s) into {s.OutputPath} ({s.FormatId}, {s.Width}x{s.Height}, {s.OutputBytes:N0} bytes).");
+        return 0;
     }
-    finally { Console.CancelKeyPress -= Cancel; }
 }
 
 static async Task<int> RunComposeAsync(
@@ -461,13 +410,11 @@ static async Task<int> RunComposeAsync(
     ISpriteCompositor compositor,
     IExtractionService extractionService,
     OperationContext ctx,
-    ListDiagnosticSink diagSink,
-    JsonSerializerOptions jsonOptions)
+    CliOutput output)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        Console.Error.WriteLine("Usage: galforge compose <project.json|folder> --output <file|dir> [--format png|webp|psd] [--trim] [--rle] [--batch] [--template ...] [--auto-align] [--json]");
-        return 2;
+        return output.Usage("Usage: galforge compose <project.json|folder> --output <file|dir> [--format png|webp|psd] [--trim] [--rle] [--batch] [--template ...] [--auto-align] [--json]");
     }
 
     string inputPath = Path.GetFullPath(cli.Positionals[0]);
@@ -483,6 +430,7 @@ static async Task<int> RunComposeAsync(
             .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase)
             .Select(f =>
             {
+                ctx.CancellationToken.ThrowIfCancellationRequested();
                 using var info = SKCodec.Create(f);
                 return info is null ? (FilePath: f, Width: 0, Height: 0) : (FilePath: f, info.Info.Width, info.Info.Height);
             })
@@ -492,8 +440,7 @@ static async Task<int> RunComposeAsync(
 
         if (imgFiles.Length == 0)
         {
-            OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"No decodable images found in {inputPath}."), cli.Json, jsonOptions);
-            return 1;
+            return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"No decodable images found in {inputPath}."));
         }
 
         string groupName = Path.GetFileName(inputPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
@@ -505,20 +452,19 @@ static async Task<int> RunComposeAsync(
         var loaded = await SpriteProjectSerializer.LoadFromFileAsync(inputPath, ctx.CancellationToken);
         if (!loaded.IsSuccess)
         {
-            OutputError(loaded.Error!, cli.Json, jsonOptions);
-            return 1;
+            return output.Error(loaded.Error!);
         }
         comp = loaded.Value;
     }
     else
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Input path not found: {inputPath}"), cli.Json, jsonOptions);
-        return 1;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Input path not found: {inputPath}"));
     }
 
     // Strictly restrict ALL layer SourceRef paths inside baseDir (no absolute paths, no traversal, no symlinks).
     ValueTask<Result<DecodedImage>> ResolveLayer(SpriteLayerDefinition layer, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         var safePath = SafePathValidator.ResolveSafeFullPath(baseDir, layer.SourceRef);
         if (!safePath.IsSuccess)
         {
@@ -548,7 +494,7 @@ static async Task<int> RunComposeAsync(
                 }
                 else
                 {
-                    diagSink.Report(DiagnosticMessage.Warn(
+                    output.Diagnostics.Report(DiagnosticMessage.Warn(
                         DiagnosticCode.AmbiguousMatch,
                         $"Auto-align skipped ambiguous layer '{ordered[i].DisplayName}': {align.DiagnosticNote} (conf={align.Confidence:F2})",
                         ordered[i].LayerId));
@@ -569,28 +515,29 @@ static async Task<int> RunComposeAsync(
         var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits);
         if (plan.ExceedsLimit || plan.CollisionPaths.Count > 0)
         {
-            OutputError(DiagnosticMessage.Error(
+            return output.Error(DiagnosticMessage.Error(
                 plan.ExceedsLimit ? DiagnosticCode.ResourceLimitExceeded : DiagnosticCode.CollisionDetected,
                 plan.ExceedsLimit
                     ? $"Batch combination count ({plan.TotalCombinations}) exceeds limit ({ctx.Limits.MaxBatchCombinations})."
-                    : $"Batch output collisions detected: {string.Join(", ", plan.CollisionPaths)}"),
-                cli.Json, jsonOptions);
-            return 1;
+                    : $"Batch output collisions detected: {string.Join(", ", plan.CollisionPaths)}"));
         }
 
         var batchResult = await BatchSpriteExporter.ExecuteAsync(
             comp, plan, cli.Output!, ResolveLayer, compositor, extractionService, renderOpts, webp: fmt == "webp", context: ctx);
+        if (batchResult.Cancelled) throw new OperationCanceledException(ctx.CancellationToken);
 
         if (cli.Json)
         {
-            Console.WriteLine(JsonSerializer.Serialize(batchResult, jsonOptions));
+            output.WriteJson(batchResult, batchResult.Failed == 0 ? null :
+                batchResult.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) ??
+                DiagnosticMessage.Error(DiagnosticCode.IoError, "Batch export failed."), batchResult.Diagnostics);
         }
         else
         {
             Console.WriteLine($"Batch exported {batchResult.Succeeded}/{plan.TotalCombinations} ({batchResult.Failed} failed) -> {cli.Output}");
             foreach (var d in batchResult.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
         }
-        return batchResult.Failed == 0 && !batchResult.Cancelled ? 0 : 1;
+        return batchResult.Failed == 0 ? 0 : 1;
     }
 
     string outFull = Path.GetFullPath(cli.Output!);
@@ -602,8 +549,7 @@ static async Task<int> RunComposeAsync(
         var mergedRes = await compositor.RenderAsync(comp, ResolveLayer, new SpriteRenderOptions(TrimTransparent: false), ctx.CancellationToken);
         if (!mergedRes.IsSuccess)
         {
-            OutputError(mergedRes.Error!, cli.Json, jsonOptions);
-            return 1;
+            return output.Error(mergedRes.Error!);
         }
 
         using var merged = mergedRes.Value;
@@ -615,8 +561,7 @@ static async Task<int> RunComposeAsync(
                 var r = await ResolveLayer(layer, ctx.CancellationToken);
                 if (!r.IsSuccess)
                 {
-                    OutputError(r.Error!, cli.Json, jsonOptions);
-                    return 1;
+                    return output.Error(r.Error!);
                 }
                 resolved.Add((layer, r.Value));
             }
@@ -624,13 +569,12 @@ static async Task<int> RunComposeAsync(
             var psdRes = PsdWriter.WritePsd(comp, resolved, merged, usePackBitsRle: cli.Rle);
             if (!psdRes.IsSuccess)
             {
-                OutputError(psdRes.Error!, cli.Json, jsonOptions);
-                return 1;
+                return output.Error(psdRes.Error!);
             }
 
             await File.WriteAllBytesAsync(outFull, psdRes.Value, ctx.CancellationToken);
             if (cli.Json)
-                Console.WriteLine(JsonSerializer.Serialize(new { ok = true, output = outFull, format = "psd", layers = resolved.Count, bytes = psdRes.Value.Length }, jsonOptions));
+                output.WriteJson(new { ok = true, output = outFull, format = "psd", layers = resolved.Count, bytes = psdRes.Value.Length });
             else
                 Console.WriteLine($"Composed PSD ({resolved.Count} layers, {psdRes.Value.Length} bytes, rle={cli.Rle}) -> {outFull}");
             return 0;
@@ -644,22 +588,20 @@ static async Task<int> RunComposeAsync(
     var renderRes = await compositor.RenderAsync(comp, ResolveLayer, renderOpts, ctx.CancellationToken);
     if (!renderRes.IsSuccess)
     {
-        OutputError(renderRes.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(renderRes.Error!);
     }
 
     using var rendered = renderRes.Value;
     var encoded = fmt == "webp" ? compositor.EncodeWebP(rendered) : compositor.EncodePng(rendered);
     if (!encoded.IsSuccess)
     {
-        OutputError(encoded.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(encoded.Error!);
     }
 
     await File.WriteAllBytesAsync(outFull, encoded.Value, ctx.CancellationToken);
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height, format = fmt }, jsonOptions));
+        output.WriteJson(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height, format = fmt });
     }
     else
     {
@@ -673,42 +615,37 @@ static async Task<int> RunRuntimeKeyAsync(
     IRuntimeKeyExtractor extractor,
     ISchemeCatalog catalog,
     OperationContext ctx,
-    JsonSerializerOptions jsonOptions)
+    CliOutput output)
 {
     if (cli.Positionals.Count < 1)
     {
-        Console.Error.WriteLine(
-            "Usage: galforge runtime-key <game-folder> --exe <path> --format <formatId> --key-name <keyName> [--archive <path>] [--delay 8] [--mode auto|proxy|memory|inject|offline] [--save] [--show-secret] [--json]");
-        return 2;
+        return output.Usage("Usage: galforge runtime-key <game-folder> --exe <path> --format <formatId> --key-name <keyName> [--archive <path>] [--delay 8] [--mode auto|proxy|memory|inject|offline] [--save] [--show-secret] [--json]");
     }
     if (string.IsNullOrWhiteSpace(cli.Format) || string.IsNullOrWhiteSpace(cli.KeyName))
     {
-        Console.Error.WriteLine("runtime-key requires --format <formatId> and --key-name <keyName>.");
-        return 2;
+        return output.Usage("runtime-key requires --format <formatId> and --key-name <keyName>.");
     }
     if (string.IsNullOrWhiteSpace(cli.Exe))
     {
-        Console.Error.WriteLine("runtime-key requires --exe <path> so GalForge never launches an unintended program.");
+        string message = "runtime-key requires --exe <path> so GalForge never launches an unintended program.";
         string? suggestion = GameExecutableLocator.TryFindPrimaryExecutable(cli.Positionals[0]);
         if (!string.IsNullOrWhiteSpace(suggestion))
         {
-            Console.Error.WriteLine($"Detected candidate (not launched): {suggestion}. Pass it explicitly with --exe <path>.");
+            message += $"{Environment.NewLine}Detected candidate (not launched): {suggestion}. Pass it explicitly with --exe <path>.";
         }
-        return 2;
+        return output.Usage(message);
     }
 
     string gameFolder = Path.GetFullPath(cli.Positionals[0]);
     if (!Directory.Exists(gameFolder) && !File.Exists(gameFolder))
     {
-        Console.Error.WriteLine($"Game path not found: {gameFolder}");
-        return 1;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Game path not found: {gameFolder}"));
     }
 
     string executable = Path.GetFullPath(cli.Exe);
     if (!File.Exists(executable))
     {
-        Console.Error.WriteLine($"Game executable not found: {executable}");
-        return 1;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Game executable not found: {executable}"));
     }
 
     RuntimeKeyExtractionMode extractionMode;
@@ -734,8 +671,7 @@ static async Task<int> RunRuntimeKeyAsync(
             extractionMode = RuntimeKeyExtractionMode.Offline;
             break;
         default:
-            Console.Error.WriteLine($"Unknown --mode value '{cli.RuntimeMode}'. Use auto, proxy, memory, inject, or offline.");
-            return 2;
+            return output.Usage($"Unknown --mode value '{cli.RuntimeMode}'. Use auto, proxy, memory, inject, or offline.");
     }
 
     string? probeDll = null;
@@ -744,8 +680,7 @@ static async Task<int> RunRuntimeKeyAsync(
         probeDll = Path.GetFullPath(cli.ProbeDll);
         if (!File.Exists(probeDll))
         {
-            Console.Error.WriteLine($"Probe DLL not found: {probeDll}");
-            return 1;
+            return output.Error(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Probe DLL not found: {probeDll}"));
         }
     }
 
@@ -764,10 +699,10 @@ static async Task<int> RunRuntimeKeyAsync(
         ProbeDllPath: probeDll);
 
     var res = await extractor.ExtractAsync(request, ctx);
+    ctx.CancellationToken.ThrowIfCancellationRequested();
     if (!res.IsSuccess)
     {
-        OutputError(res.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(res.Error!);
     }
 
     var report = res.Value;
@@ -809,8 +744,11 @@ static async Task<int> RunRuntimeKeyAsync(
     bool ok = hasVerified && (!cli.Save || saved);
     if (cli.Json)
     {
-        Console.WriteLine(RuntimeKeyCliOutput.SerializeResult(
-            report, cli.ShowSecret, ok, saved, savedLabel, saveSkippedReason, manualConflict, jsonOptions));
+        var data = RuntimeKeyCliOutput.CreateResult(
+            report, cli.ShowSecret, ok, saved, savedLabel, saveSkippedReason, manualConflict);
+        output.WriteJson(data, ok ? null : DiagnosticMessage.Error(
+            hasVerified ? DiagnosticCode.IoError : DiagnosticCode.VerificationRequired,
+            saveSkippedReason ?? "No verified candidate found."), report.Diagnostics);
     }
     else
     {
@@ -865,8 +803,7 @@ static async Task<Result> CollectNodesAsync(
     {
         ctx.CancellationToken.ThrowIfCancellationRequested();
         if (child.Kind == VfsNodeKind.Directory && skipDirectory != null &&
-            child.DisplayPath.Equals(skipDirectory, OperatingSystem.IsWindows()
-                ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            child.DisplayPath.Equals(skipDirectory, SafePathValidator.PathIdentity.Comparison))
             continue;
         target.Add(child);
         if (child.Kind == VfsNodeKind.Directory)
@@ -906,25 +843,22 @@ static async Task<int> RunRenderAnimAsync(
     ISpriteCompositor compositor,
     IExtractionService extractionService,
     OperationContext ctx,
-    JsonSerializerOptions jsonOptions)
+    CliOutput output)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        Console.Error.WriteLine("Usage: galforge render-anim <model-file> -o <out.png|out-dir> [--anim <name>] [--skin <name>] [--time <sec>] [--frames <n>] [--fps <n>] [--width <px>] [--height <px>] [--overwrite] [--json]");
-        return 2;
+        return output.Usage("Usage: galforge render-anim <model-file> -o <out.png|out-dir> [--anim <name>] [--skin <name>] [--time <sec>] [--frames <n>] [--fps <n>] [--width <px>] [--height <px>] [--overwrite] [--json]");
     }
 
     if (cli.Frames > 1 && cli.Output.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
     {
-        Console.Error.WriteLine("Argument error: --frames > 1 requires an output directory, not a .png file path.");
-        return 2;
+        return output.Usage("Argument error: --frames > 1 requires an output directory, not a .png file path.");
     }
 
     string modelPath = Path.GetFullPath(cli.Positionals[0]);
     if (!File.Exists(modelPath))
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Model file not found: {modelPath}", modelPath), cli.Json, jsonOptions);
-        return 1;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.IoError, $"Model file not found: {modelPath}", modelPath));
     }
 
     string fileName = Path.GetFileName(modelPath);
@@ -933,8 +867,7 @@ static async Task<int> RunRenderAnimAsync(
     var animMatch = registry.MatchAnimation(fileName, source, ctx.Limits);
     if (animMatch is null)
     {
-        OutputError(DiagnosticMessage.Error(DiagnosticCode.UnsupportedFormat, $"Not a recognized Live2D (.moc3/.model3.json) or Spine (.skel/.json) animation file: {fileName}", modelPath), cli.Json, jsonOptions);
-        return 1;
+        return output.Error(DiagnosticMessage.Error(DiagnosticCode.UnsupportedFormat, $"Not a recognized Live2D (.moc3/.model3.json) or Spine (.skel/.json) animation file: {fileName}", modelPath));
     }
 
     var companionCtx = parentDir is not null
@@ -944,8 +877,7 @@ static async Task<int> RunRenderAnimAsync(
     var opened = await animMatch.Value.Provider.OpenAnimationAsync(fileName, source, companionCtx);
     if (!opened.IsSuccess)
     {
-        OutputError(opened.Error!, cli.Json, jsonOptions);
-        return 1;
+        return output.Error(opened.Error!);
     }
 
     using var session = opened.Value;
@@ -953,16 +885,14 @@ static async Task<int> RunRenderAnimAsync(
     if (cli.Anim is not null && !session.Animations.Any(a => string.Equals(a.Name, cli.Anim, StringComparison.OrdinalIgnoreCase)))
     {
         string avail = string.Join(", ", session.Animations.Select(a => a.Name));
-        Console.Error.WriteLine($"Argument error: Unknown animation '{cli.Anim}'. Available: {avail}");
-        return 2;
+        return output.Usage($"Argument error: Unknown animation '{cli.Anim}'. Available: {avail}");
     }
 
     string? skinName = cli.Skin ?? (session.SkinsOrExpressions.Count > 0 ? session.SkinsOrExpressions[0] : null);
     if (cli.Skin is not null && !session.SkinsOrExpressions.Any(s => string.Equals(s, cli.Skin, StringComparison.OrdinalIgnoreCase)))
     {
         string avail = string.Join(", ", session.SkinsOrExpressions);
-        Console.Error.WriteLine($"Argument error: Unknown skin/expression '{cli.Skin}'. Available: {avail}");
-        return 2;
+        return output.Usage($"Argument error: Unknown skin/expression '{cli.Skin}'. Available: {avail}");
     }
 
     var writtenFiles = new List<string>();
@@ -972,29 +902,25 @@ static async Task<int> RunRenderAnimAsync(
         string outFull = Path.GetFullPath(cli.Output);
         if (!cli.Overwrite && File.Exists(outFull))
         {
-            OutputError(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output file already exists (pass --overwrite to replace): {outFull}", outFull), cli.Json, jsonOptions);
-            return 1;
+            return output.Error(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output file already exists (pass --overwrite to replace): {outFull}", outFull));
         }
         var frameRes = session.RenderFrame(clipName, skinName, cli.TimeSeconds, cli.RenderWidth, cli.RenderHeight, ctx.CancellationToken);
         if (!frameRes.IsSuccess)
         {
-            OutputError(frameRes.Error!, cli.Json, jsonOptions);
-            return 1;
+            return output.Error(frameRes.Error!);
         }
         using var img = frameRes.Value;
         var png = compositor.EncodePng(img);
         if (!png.IsSuccess)
         {
-            OutputError(png.Error!, cli.Json, jsonOptions);
-            return 1;
+            return output.Error(png.Error!);
         }
         string outDir = Path.GetDirectoryName(outFull) ?? Directory.GetCurrentDirectory();
         Directory.CreateDirectory(outDir);
         var wr = await extractionService.WriteBytesAtomicAsync(outDir, Path.GetFileName(outFull), png.Value, ctx, overwrite: cli.Overwrite);
         if (!wr.IsSuccess)
         {
-            OutputError(wr.Error!, cli.Json, jsonOptions);
-            return 1;
+            return output.Error(wr.Error!);
         }
         writtenFiles.Add(outFull);
     }
@@ -1008,8 +934,7 @@ static async Task<int> RunRenderAnimAsync(
                 string existing = Path.Combine(outDir, $"frame_{i:D4}.png");
                 if (File.Exists(existing))
                 {
-                    OutputError(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output frame already exists (pass --overwrite to replace): {existing}", existing), cli.Json, jsonOptions);
-                    return 1;
+                    return output.Error(DiagnosticMessage.Error(DiagnosticCode.CollisionDetected, $"Output frame already exists (pass --overwrite to replace): {existing}", existing));
                 }
             }
         }
@@ -1017,26 +942,24 @@ static async Task<int> RunRenderAnimAsync(
         float dt = 1f / cli.Fps;
         for (int i = 0; i < cli.Frames; i++)
         {
+            ctx.CancellationToken.ThrowIfCancellationRequested();
             float t = cli.TimeSeconds + i * dt;
             var frameRes = session.RenderFrame(clipName, skinName, t, cli.RenderWidth, cli.RenderHeight, ctx.CancellationToken);
             if (!frameRes.IsSuccess)
             {
-                OutputError(frameRes.Error!, cli.Json, jsonOptions);
-                return 1;
+                return output.Error(frameRes.Error!);
             }
             using var img = frameRes.Value;
             var png = compositor.EncodePng(img);
             if (!png.IsSuccess)
             {
-                OutputError(png.Error!, cli.Json, jsonOptions);
-                return 1;
+                return output.Error(png.Error!);
             }
             string name = $"frame_{i:D4}.png";
             var wr = await extractionService.WriteBytesAtomicAsync(outDir, name, png.Value, ctx, overwrite: cli.Overwrite);
             if (!wr.IsSuccess)
             {
-                OutputError(wr.Error!, cli.Json, jsonOptions);
-                return 1;
+                return output.Error(wr.Error!);
             }
             writtenFiles.Add(Path.Combine(outDir, name));
         }
@@ -1044,7 +967,7 @@ static async Task<int> RunRenderAnimAsync(
 
     if (cli.Json)
     {
-        Console.WriteLine(JsonSerializer.Serialize(new
+        output.WriteJson(new
         {
             ok = true,
             engineFamily = session.EngineFamily,
@@ -1056,25 +979,13 @@ static async Task<int> RunRenderAnimAsync(
             availableAnimations = session.Animations,
             availableSkins = session.SkinsOrExpressions,
             metadata = session.Metadata
-        }, jsonOptions));
+        });
     }
     else
     {
         Console.WriteLine($"Rendered {writtenFiles.Count} {session.EngineFamily} animation frame(s) ({clipName ?? "setup"}): {string.Join(", ", writtenFiles.Take(5))}");
     }
     return 0;
-}
-
-static void OutputError(DiagnosticMessage err, bool asJson, JsonSerializerOptions jsonOptions)
-{
-    if (asJson) Console.WriteLine(JsonSerializer.Serialize(new { ok = false, error = err }, jsonOptions));
-    else Console.Error.WriteLine($"[{err.Code}] {err.Message}");
-}
-
-static int UnknownCommand(string cmd)
-{
-    Console.Error.WriteLine($"Unknown command '{cmd}'. Run 'galforge --help'.");
-    return 2;
 }
 
 static void PrintHelp()
@@ -1105,6 +1016,7 @@ static void PrintHelp()
 
         Options:
           --json                 Emit machine-readable JSON output (runtime-key omits raw values by default)
+          --json-v2              Emit a versioned envelope with data, error and diagnostics
           --output, -o           Output file or directory
           --key, -k k=v          Repeatable key material (or engineId:keyName=value)
           --decode-images        Auto-decode supported images to PNG during extract
@@ -1153,6 +1065,66 @@ static void PrintHelp()
         """);
 }
 
+internal sealed class CliOutput(string command, CliArgs args)
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
+    };
+
+    public bool Json => args.Json;
+    public bool JsonV2 => args.JsonV2;
+    public ListDiagnosticSink Diagnostics { get; } = new();
+
+    public void WriteJson<T>(T data, object? error = null, object? diagnostics = null)
+    {
+        if (!JsonV2)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(data, Options));
+            return;
+        }
+
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1,
+            ok = error is null,
+            command,
+            data,
+            error,
+            diagnostics = diagnostics ?? Diagnostics.Snapshot()
+        }, Options));
+    }
+
+    public int Usage(string message)
+    {
+        if (Json) return Error(DiagnosticMessage.Error(DiagnosticCode.MalformedData, message), 2);
+        Console.Error.WriteLine(message);
+        return 2;
+    }
+
+    public int Error(DiagnosticMessage error, int exitCode = 1)
+    {
+        if (JsonV2) WriteJson<object?>(null, error);
+        else if (Json) WriteJson(new { ok = false, error });
+        else Console.Error.WriteLine($"[{error.Code}] {error.Message}");
+        return error.Code == DiagnosticCode.Cancelled ? 130 : exitCode;
+    }
+
+    public int ExceptionError(Exception exception)
+    {
+        if (JsonV2)
+        {
+            var code = exception is JsonException or InvalidDataException ? DiagnosticCode.MalformedData : DiagnosticCode.IoError;
+            return Error(DiagnosticMessage.Error(code, exception.Message));
+        }
+        if (Json) WriteJson(new { ok = false, error = exception.Message });
+        else Console.Error.WriteLine($"Error: {exception.Message}");
+        return 1;
+    }
+}
+
 internal sealed class CliArgs
 {
     public List<string> Positionals { get; } = [];
@@ -1178,6 +1150,7 @@ internal sealed class CliArgs
     public int DelaySeconds { get; private set; } = 8;
     public int MaxScanMb { get; private set; } = 512;
     public bool Json { get; private set; }
+    public bool JsonV2 { get; private set; }
     public bool DecodeImages { get; private set; }
     public bool DecodeScripts { get; private set; }
     public bool Flat { get; private set; }
@@ -1198,9 +1171,14 @@ internal sealed class CliArgs
     public int? CanvasWidth { get; private set; }
     public int? CanvasHeight { get; private set; }
 
-    public static CliArgs Parse(string[] args)
+    public static CliArgs Parse(string[] args, bool outputOnly = false)
     {
-        var r = new CliArgs();
+        var r = new CliArgs
+        {
+            Json = args.Contains("--json") || args.Contains("--json-v2"),
+            JsonV2 = args.Contains("--json-v2")
+        };
+        if (outputOnly) return r;
 
         bool TryTakeValue(string option, ref int index, out string value)
         {
@@ -1219,7 +1197,7 @@ internal sealed class CliArgs
             string a = args[i];
             switch (a)
             {
-                case "--json": r.Json = true; break;
+                case "--json" or "--json-v2": break;
                 case "--list-formats": r.ListFormats = true; break;
                 case "--multi-frame": r.MultiFrame = true; break;
                 case "--compress" or "--no-compress":
@@ -1381,15 +1359,14 @@ internal static class RuntimeKeyCliOutput
 {
     public static string MaskSecret(string value) => SecretMasking.Mask(value);
 
-    public static string SerializeResult(
+    public static object CreateResult(
         RuntimeKeyExtractionReport report,
         bool showSecret,
         bool ok,
         bool saved,
         string? savedLabel,
         string? saveSkippedReason,
-        bool manualConfigConflict,
-        JsonSerializerOptions jsonOptions)
+        bool manualConfigConflict)
     {
         var candidates = report.Candidates.Select(candidate => new RuntimeKeyCandidateJson(
             showSecret ? candidate.Value : null,
@@ -1401,7 +1378,7 @@ internal static class RuntimeKeyCliOutput
             candidate.Evidence,
             candidate.Occurrences)).ToArray();
 
-        return JsonSerializer.Serialize(new
+        return new
         {
             ok,
             verified = report.Candidates.Any(candidate => candidate.Verified),
@@ -1417,7 +1394,7 @@ internal static class RuntimeKeyCliOutput
             instrumentationEvents = report.InstrumentationEvents,
             candidates,
             diagnostics = report.Diagnostics
-        }, jsonOptions);
+        };
     }
 }
 
