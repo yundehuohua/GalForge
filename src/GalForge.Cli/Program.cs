@@ -62,6 +62,11 @@ try
     var catalog = sp.GetRequiredService<ISchemeCatalog>();
     await catalog.ReloadAsync(cts.Token);
     cts.Token.ThrowIfCancellationRequested();
+    if (catalog is ISchemeCatalogHealth { UserOverridesLoadError: { Length: > 0 } loadErr })
+    {
+        output.Diagnostics.Report(DiagnosticMessage.Warn(DiagnosticCode.MalformedData, loadErr));
+        if (!output.Json) Console.Error.WriteLine($"Warning: {loadErr}");
+    }
     var registry = sp.GetRequiredService<FormatRegistry>();
     var extraKeys = new DictionaryKeyMaterialProvider();
     foreach (var (k, v) in parsed.Keys)
