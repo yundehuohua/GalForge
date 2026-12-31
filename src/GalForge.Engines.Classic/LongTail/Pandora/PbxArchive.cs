@@ -6,6 +6,8 @@ internal sealed class PandoraPbxArchive()
 {
     private const uint MvDcMagic = 0x6344764Du; // "MvDc"
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Pandora.box\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, "Pandora.box\0"u8)) return false;

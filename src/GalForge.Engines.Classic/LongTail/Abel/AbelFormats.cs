@@ -6,6 +6,8 @@ internal sealed class AbelArcArchive()
 {
     private const int IndexEntrySize = 0x26;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("arc\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x18 || !Magic(s, "arc\0"u8)) return false;
@@ -102,6 +104,8 @@ internal sealed class AbelCbfImage()
         0x3A, 0x3B, 0x34, 0x2D, 0x26, 0x1F, 0x27, 0x2E,
         0x35, 0x3C, 0x3D, 0x36, 0x2F, 0x37, 0x3E, 0x3F,
     ];
+
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x30464243u, 0x31464243u, 0x32464243u, 0x33464243u]);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

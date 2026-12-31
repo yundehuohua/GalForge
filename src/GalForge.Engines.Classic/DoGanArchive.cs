@@ -15,6 +15,8 @@ public sealed class DoGanArchiveFormat()
     private const int FrameHeight = 600;
     private const int FrameBytes = FrameWidth * FrameHeight * 3;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GANM0100"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < IndexOffset + 16 || !Magic(s, "GANM0100"u8)) return false;

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // MangaGamer SHA_
 public sealed class MangaGamerShaArchiveFormat() : ClassicArchive("archive.mangagamer.sha", "MangaGamer SHA", "MangaGamer", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SHA_"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x5C || l.MaxProbeBytes < 12 || !Magic(s, "SHA_"u8)) return false;
@@ -32,6 +34,8 @@ public sealed class MangaGamerShaArchiveFormat() : ClassicArchive("archive.manga
 // MangaGamer MGPK (v0 and v1+)
 public sealed class MangaGamerMgpkArchiveFormat() : ClassicArchive("archive.mangagamer.mgpk", "MangaGamer MGPK", "MangaGamer", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MGPK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x3C || l.MaxProbeBytes < 12 || !Magic(s, "MGPK"u8)) return false;

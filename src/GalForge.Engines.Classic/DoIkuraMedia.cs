@@ -61,6 +61,8 @@ internal static class SkiaImageRgba
 public sealed class DoGgpImageDecoder()
     : ClassicImage("image.ikura.ggp", "IKURA GGP", "IKURA GDL / D.O.", ".ggp", ".gg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GGPFAIKE"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x24 && Magic(s, "GGPFAIKE"u8);
 
@@ -87,6 +89,8 @@ public sealed class DoGgpImageDecoder()
 public sealed class DoGga0ImageDecoder()
     : ClassicImage("image.ikura.gga0", "IKURA GGA0 (GG2)", "IKURA GDL / D.O.", ".gg0", ".gg1", ".gg2", ".gg3")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GGA00000"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 24 || !Magic(s, "GGA00000"u8)) return false;
@@ -253,6 +257,8 @@ public sealed class DoDrgImageDecoder()
     private const uint Ture = unchecked(~0x45555254u);
     private const uint High = unchecked(~0x48474948u);
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [Full, Ture, High]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 8) return false;
@@ -376,6 +382,10 @@ public sealed class StandardMagicImageDecoder()
 {
     private static readonly string[] StandardExtensions =
         [".png", ".jpg", ".jpeg", ".bmp", ".webp", ".gif"];
+
+    public override FormatProbeHints ProbeHints => new(
+        MagicDwordsLE: [0x474E5089, U32("GIF8"u8, 0), U32("RIFF"u8, 0)],
+        MagicWordsLE: [0xD8FF, 0x4D42], MinLength: 12);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

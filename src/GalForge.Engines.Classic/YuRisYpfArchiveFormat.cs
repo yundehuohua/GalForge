@@ -44,6 +44,8 @@ public sealed class YuRisYpfArchiveFormat()
 
     private static readonly char[] InvalidNameChars = [':', '*', '?', '"', '<', '>', '|'];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YPF\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < HeaderSize || !Magic(s, "YPF\0"u8))

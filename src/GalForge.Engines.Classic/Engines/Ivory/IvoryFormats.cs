@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class IvoryPxArchiveFormat()
     : ClassicArchive("archive.ivory.px", "Ivory fPX", "Ivory", ".px")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("fPX "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 16 || s.Length < 20) return false;
@@ -43,6 +45,8 @@ public sealed class IvoryMmdImageDecoder()
         0, 0, 0, 0, 1, 1, 2, 2, 2, 4, 4, 4, 8, 8, 8, 16,
         0, 2, 4, 8, 0, 2, 0, 2, 4, 0, 2, 4, 0, 2, 4, 0
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MMD\x1A"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -143,6 +147,8 @@ public sealed class IvoryMoeImageDecoder()
 {
     private static bool IsShw(string name) =>
         Path.GetExtension(name).Equals(".shw", StringComparison.OrdinalIgnoreCase);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

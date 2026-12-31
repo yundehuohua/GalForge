@@ -12,6 +12,8 @@ internal sealed class YoukaiDat(bool voice) : LongTailArchive("Youkai", voice ? 
         return (start, stride, floor);
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, voice ? 272 : 296)) return false;
@@ -47,6 +49,8 @@ internal sealed class YoukaiDat(bool voice) : LongTailArchive("Youkai", voice ? 
 
 internal sealed class YoukaiSound() : LongTailArchive("Youkai", "Sound", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 264)) return false;

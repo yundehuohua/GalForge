@@ -63,6 +63,8 @@ internal sealed class ValkyriaDatArchive()
     private const int RecordSize = 0x10C;
     private const int NameFieldSize = 0x104;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 4 + RecordSize)) return false;

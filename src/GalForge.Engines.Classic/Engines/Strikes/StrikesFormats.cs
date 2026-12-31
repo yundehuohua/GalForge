@@ -204,6 +204,8 @@ public sealed class StrikesPckArchiveFormat()
 public sealed class StrikesLagImageDecoder()
     : ClassicImage("image.strikes.lag", "Strikes LAG Image", "Strikes", ".lag")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x414C1001u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x24 || l.MaxProbeBytes < 0x20) return false;

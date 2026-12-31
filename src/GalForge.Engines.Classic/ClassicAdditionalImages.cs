@@ -68,6 +68,31 @@ internal sealed class ClassicRasterImage(string engine, string tag, params strin
         }
     }
 
+    public override FormatProbeHints ProbeHints => tag switch
+    {
+        "ALP" when EngineFamily == "Masys" => FormatProbeHints.FromMagic("ALPd"u8),
+        "GPC" => FormatProbeHints.FromMagic("GPC0"u8),
+        "GRP" => FormatProbeHints.FromMagic("GRP\0"u8),
+        "AF" => FormatProbeHints.FromMagic("AMAP"u8),
+        "CP3" => FormatProbeHints.FromMagic("CP3X"u8),
+        "RAW" => FormatProbeHints.FromMagic("RAW\u0004"u8),
+        "EXT" => FormatProbeHints.FromMagic("EXT0"u8),
+        "NGP" => FormatProbeHints.FromMagic("NGP "u8),
+        "KBP" => new(MagicDwordsLE: [U32("KBP1"u8, 0), U32("KBP2"u8, 0)]),
+        "JBP" => FormatProbeHints.FromMagic("JBP1"u8),
+        "MAL" => FormatProbeHints.FromMagic("MICOMSK00"u8),
+        "GPD" => FormatProbeHints.FromMagic("gpd\0"u8),
+        "MSK" => FormatProbeHints.FromMagic("msk\0"u8),
+        "MWP" => new(MagicDwordsLE: [U32("MWP\u0010"u8, 0), U32("TEYL"u8, 0)]),
+        "PCG" => FormatProbeHints.FromMagic("PCG0"u8),
+        "RMT" => FormatProbeHints.FromMagic("RMT "u8),
+        "WBM" => FormatProbeHints.FromMagic("!WBM"u8),
+        "BTN" => FormatProbeHints.FromMagic("EBTN"u8),
+        "SUR" => FormatProbeHints.FromMagic("ESUR"u8),
+        "LSG" or "ALP" or "TEXB" => FormatProbeHints.ByExtension,
+        _ => FormatProbeHints.None
+    };
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 9 || l.MaxProbeBytes < 20) return false;
@@ -263,6 +288,8 @@ internal sealed class PackedBitmapImage(bool piz) : ClassicImage(
     piz ? "image.advrun.piz" : "image.nekopunch.pbm", piz ? "AdvRun PIZ" : "Nekopunch PBM",
     piz ? "AdvRun" : "Nekopunch", piz ? ".piz" : ".pbm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 8 || l.MaxProbeBytes < 8) return false;
@@ -285,6 +312,8 @@ internal sealed class PackedBitmapImage(bool piz) : ClassicImage(
 internal sealed class ElfRaster(string tag, params string[] extensions)
     : ClassicImage("image.elf." + tag.ToLowerInvariant(), "elf " + tag, "elf", extensions)
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 8 || s.Length < 5) return false;
@@ -336,6 +365,8 @@ internal sealed class ElfRaster(string tag, params string[] extensions)
 
 internal sealed class VnEngineZawImage() : ClassicImage("image.vnengine.zaw", "VnEngine ZAW", "VnEngine", ".zaw")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ZAW\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 64 || s.Length < 70 || !Magic(s, "ZAW\0"u8)) return false;

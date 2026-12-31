@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class WcgImageDecoder()
     : ClassicImage("image.liar.wcg", "Liar-soft WCG Image", "Liar-soft", ".wcg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WG"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 30 || !Magic(s, "WG"u8) || limits.MaxProbeBytes < 30) return false;

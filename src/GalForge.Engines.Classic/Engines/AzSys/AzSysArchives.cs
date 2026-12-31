@@ -8,6 +8,8 @@ namespace GalForge.Engines.Classic;
 public sealed class AlcotTriptychArchiveFormat()
     : ClassicArchive("archive.azsys.arc", "AZ System ARC", "AZ System", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARC\x1a"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x45 || !Magic(s, "ARC\x1a"u8)) return false;
@@ -336,6 +338,8 @@ public sealed class AzSysEncryptedArchiveFormat()
         return [.. list];
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x45 || l.MaxProbeBytes < 0x30) return false;
@@ -492,6 +496,8 @@ public sealed class AzSysEncryptedArchiveFormat()
 public sealed class AzSysIsaacArchiveFormat()
     : ClassicArchive("archive.azsys.isaac", "AZ System ISAAC ARC", "AZ System", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x45 || l.MaxProbeBytes < 0x30) return false;

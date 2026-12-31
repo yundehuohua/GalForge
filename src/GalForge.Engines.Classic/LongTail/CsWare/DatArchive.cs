@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class CsWareDat() : LongTailArchive("CsWare", "DAT", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 10)) return false;

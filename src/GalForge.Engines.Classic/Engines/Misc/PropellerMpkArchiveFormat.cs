@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class PropellerMpkArchiveFormat()
     : ClassicArchive("archive.propeller.mpk", "Propeller MPK", "Propeller", ".mpk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 48 || Magic(s, "MPK\0\0\0\x02\0"u8)) return false;

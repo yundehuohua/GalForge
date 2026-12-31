@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class SohfuSkaArchive()
     : ClassicArchive("archive.sohfu.ska", "Sohfu SKA", "Sohfu", ".ska")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IPF2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 8 || !Magic(s, "IPF2"u8))
@@ -106,6 +108,8 @@ internal sealed class SohfuSkaArchive()
 internal sealed class SohfuDtlImage()
     : ClassicImage("image.sohfu.dtl", "Sohfu DTL Image", "Sohfu", ".ls8b", ".ls8")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DTL_"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x18 || !Magic(s, "DTL_"u8))
@@ -166,6 +170,8 @@ internal sealed class SohfuDtlImage()
 internal sealed class SohfuDtlcImage()
     : ClassicImage("image.sohfu.dtlc", "Sohfu DTLC/DTLA Image", "Sohfu", ".ls8b", ".ls8")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("DTLC"u8, 0), U32("DTLA"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 0x18) return false;

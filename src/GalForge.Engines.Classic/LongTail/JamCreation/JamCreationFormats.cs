@@ -175,6 +175,8 @@ internal sealed class JamCreationDatArchive()
 internal sealed class JamCreationDpoImage()
     : ClassicImage("image.jamcreation.dpo", "Jam Creation DPO Image", "JamCreation", ".dpo")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Divided Picture"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x2C || !Magic(s, "Divided Picture\0"u8))

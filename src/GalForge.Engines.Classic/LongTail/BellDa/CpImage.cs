@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class BellDaCpImage()
     : ClassicImage("image.bellda.cp", "BellDa CP Bitmap", "BellDa", ".cp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 5 || l.MaxProbeBytes < 5) return false;

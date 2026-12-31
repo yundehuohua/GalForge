@@ -10,6 +10,8 @@ internal sealed class TacticsYuArchive()
 
     private sealed record YuRecord(string Name, long Offset, byte Type);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, RecordSize)) return false;

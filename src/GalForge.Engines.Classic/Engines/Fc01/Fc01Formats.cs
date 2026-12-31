@@ -8,6 +8,8 @@ namespace GalForge.Engines.Classic;
 public sealed class Fc01MrgArchiveFormat()
     : ClassicArchive("archive.fc01.mrg", "F&C FC01 MRG", "F&C Co.", ".mrg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MRG\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x50 || !Magic(s, "MRG\0"u8)) return false;
@@ -196,6 +198,8 @@ public sealed class Fc01MrgArchiveFormat()
 public sealed class Fc01Mrg0ArchiveFormat()
     : ClassicArchive("archive.fc01.mrg0", "F&C MRG0", "F&C Co.", ".mrg", ".mrg0")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("mrg0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x10 + 0x4C || limits.MaxProbeBytes < 0x10 + 0x4C || !Magic(s, "mrg0"u8))
@@ -501,6 +505,8 @@ public sealed class Fc01AgsiPakArchiveFormat()
 public sealed class Fc01ScxaArchiveFormat()
     : ClassicArchive("archive.fc01.scxa", "FC01 SCXA", "F&C Co.", ".scx", ".bin", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SCXA"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 24 || limits.MaxProbeBytes < 16 || !Magic(s, "SCXA"u8)) return false;
@@ -551,6 +557,8 @@ public sealed class Fc01ScxaArchiveFormat()
 
 public sealed class Fc01TilImageDecoder() : ClassicImage("image.fc01.til", "FC01 TIL", "F&C", ".til")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TIL0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x14 || s.Length < 0x14 || !Magic(s, "TIL0"u8)) return false;
@@ -600,6 +608,8 @@ public sealed class Fc01TilImageDecoder() : ClassicImage("image.fc01.til", "FC01
 
 public sealed class Fc01Wm2ImageDecoder() : ClassicImage("image.fc01.wm2", "FC01 WM2", "F&C", ".wm2")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x302E32]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 12 || s.Length < 12 || s.ReadUInt32LE(0) != 0x302E32) return false;
@@ -631,6 +641,8 @@ public sealed class Fc01Wm2ImageDecoder() : ClassicImage("image.fc01.wm2", "FC01
 
 public sealed class Fc01WmkImageDecoder() : ClassicImage("image.fc01.wmk", "FC01 WMK", "F&C", ".wmk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < 8 || s.Length < 0x11) return false;

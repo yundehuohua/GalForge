@@ -54,6 +54,8 @@ public sealed class NejiiCdtArchiveFormat()
 public sealed class NejiiPcdArchiveFormat()
     : ClassicArchive("archive.nejii.pcd", "NEJII PCD Audio", "NEJII", ".pcd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x30 || l.MaxProbeBytes < 0x24) return false;

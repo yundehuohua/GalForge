@@ -10,6 +10,8 @@ internal sealed class StudioJikkenshitsuGrcImage()
     protected override bool HasProtection(string name, IBinarySource source) =>
         source.Length >= 2 && (source.ReadUInt8(1) & 0x80) != 0;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < HeaderSize + PaletteSize || l.MaxProbeBytes < HeaderSize)

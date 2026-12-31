@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Noesis IGA0
 public sealed class NoesisIgaArchiveFormat() : ClassicArchive("archive.noesis.iga", "Noesis IGA", "Noesis", ".iga")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IGA0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         s.Length >= 0x18 && l.MaxProbeBytes >= 4 && Magic(s, "IGA0"u8);
 

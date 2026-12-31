@@ -8,6 +8,8 @@ public sealed class MiraiAcvArchiveFormat()
     private const ulong Crc64Poly = 0x42F0E1EBA9EA3693ul;
     private static readonly ulong[] Crc64Table = BuildCrc64Table();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ACV1"u8);
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 4 && source.Length >= 8 && Magic(source, "ACV1"u8);
 

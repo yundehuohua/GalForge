@@ -14,6 +14,8 @@ public sealed class LeafPakuArchiveFormat()
         return doc is not null && doc.RootElement.TryGetProperty("PAK/LEAF", out _);
     });
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(PakuMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x11C && Magic(s, PakuMagic) &&
         s.ReadUInt32LE(4) is > 0 and var count && count <= limits.MaxEntryCount &&

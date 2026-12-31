@@ -10,6 +10,8 @@ public sealed class CriGxtImageDecoder()
     private const uint FormatUbc3 = 0x87000000u;
     private const uint TypeLinear = 0x60000000u;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00545847u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x40) return false;

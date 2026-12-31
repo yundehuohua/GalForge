@@ -13,6 +13,8 @@ public sealed class FrontWingVavArchiveFormat() : ClassicArchive("archive.frontw
         public ushort Right;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("vav\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "vav\0"u8)) return false;
@@ -177,6 +179,8 @@ public sealed class FrontWingFltArchiveFormat() : ClassicArchive("archive.frontw
         0x22, 0x45, 0xF2, 0x65, 0x74, 0x34, 0x35, 0xDE, 0x59, 0x27, 0xA3, 0xFB, 0x0C, 0x80, 0x32, 0xFF
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LIB_PACKDATA0000"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x200 || l.MaxProbeBytes < 0x18 || !Magic(s, "LIB_PACKDATA0000"u8)) return false;
@@ -228,6 +232,8 @@ public sealed class FrontWingFltArchiveFormat() : ClassicArchive("archive.frontw
 public sealed class FrontWingTlpArchiveFormat() : ClassicArchive("archive.frontwing.tlp", "FrontWing TLP", "FrontWing", ".pac", ".dat")
 {
     private const string SentinelName = "data/ajfkur3h45n56d7u78a7nh9u7iI8ny0fau6i4al27we4hfuelnrg";
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TLP_DAT"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -291,6 +297,8 @@ public sealed class FrontWingDatArchiveFormat()
         0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
@@ -357,6 +365,8 @@ public sealed class FrontWingDatArchiveFormat()
 public sealed class FrontWingFgArchiveFormat()
     : ClassicArchive("archive.frontwing.fg", "FrontWing FG", "FrontWing", ".fg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FWGI"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 4 + 0x1AC || limits.MaxProbeBytes < 0x130 || !Magic(s, "FWGI"u8))

@@ -339,6 +339,8 @@ public sealed class NitroPlusNpaArchiveFormat()
         bool ArchiveCompressed,
         bool IsImageExtension);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NPA\x01"u8);
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < HeaderSize || source.Length < HeaderSize)
@@ -1025,6 +1027,8 @@ public sealed class NitroPlusNpkArchiveFormat()
     }
 
     private sealed record NpkEntryRecord(string Path, long PackedSize, long UnpackedSize, List<NpkSegment> Segments);
+
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("NPK2"u8, 0), U32("NPK3"u8, 0)]);
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

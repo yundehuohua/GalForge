@@ -150,6 +150,8 @@ public sealed class AliceSoftOldDatArchiveFormat()
     private const int MinHeaderSector = 2;
     private const int MaxHeaderSector = 64;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < SectorSize)
@@ -256,6 +258,8 @@ public sealed class LittlePrincessArcArchiveFormat()
     private const int RingSize = 4096;
     private const int RingMask = RingSize - 1;
     private const int InitialRingPos = 0xFEE;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

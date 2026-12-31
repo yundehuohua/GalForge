@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class CsWareArc2Archive()
     : ClassicArchive("archive.csware.arc2", "C's ware ARC2", "CsWare", ".dat", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("arc2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x0C || !Magic(s, "arc2"u8)) return false;
@@ -76,6 +78,8 @@ internal sealed class CsWareArc2Archive()
 internal sealed class CsWarePcsArchive()
     : ClassicArchive("archive.csware.pcs", "C's ware PCS", "CsWare", ".pcs")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PCCS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, "PCCS"u8)) return false;

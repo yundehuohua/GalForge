@@ -21,6 +21,8 @@ public sealed class FavoriteHcbTextDecoder()
 
     private readonly record struct Candidate(int Offset, int Start, int Length);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 64 || limits.MaxProbeBytes < HeaderSize) return false;

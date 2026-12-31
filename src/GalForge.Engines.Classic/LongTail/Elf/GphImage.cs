@@ -6,6 +6,8 @@ internal sealed class ElfGphImage()
 {
     private const uint GphMagic = 0x1D485047u; // "GPH\x1D"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [GphMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 24 || l.MaxProbeBytes < 10 || s.ReadUInt32LE(0) != GphMagic) return false;

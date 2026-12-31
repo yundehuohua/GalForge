@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class NekoSdkPakArchive()
     : ClassicArchive("archive.nekosdk.pak", "NekoSDK NEKOPACK4", "NekoSDK", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NEKOPACK4"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x16 || l.MaxProbeBytes < 0x0E || !Magic(s, "NEKOPACK4"u8)) return false;

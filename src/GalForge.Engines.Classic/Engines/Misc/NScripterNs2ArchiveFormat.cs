@@ -36,6 +36,8 @@ public sealed class NScripterNs2ArchiveFormat()
         return entries.Count > 0 ? entries : null;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 12 || l.MaxProbeBytes < 8) return false;

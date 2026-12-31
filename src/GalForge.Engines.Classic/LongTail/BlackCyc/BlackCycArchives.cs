@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class BlackCycGpkArchive()
     : ClassicFormat("archive.blackcyc.gpk", "Black Cyc GPK/GTB", "BlackCyc", ".gtb", ".gpk"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 16) return false;
@@ -118,6 +120,8 @@ internal sealed class BlackCycGpkArchive()
 internal sealed class BlackCycVpkArchive()
     : ClassicFormat("archive.blackcyc.vpk", "Black Cyc VPK/VTB", "BlackCyc", ".vtb", ".vpk"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 12) return false;

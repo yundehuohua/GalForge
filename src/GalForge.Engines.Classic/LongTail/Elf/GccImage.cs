@@ -9,6 +9,8 @@ internal sealed class ElfGccImage()
     private const uint SigG24m = 0x6D343247u;
     private const uint SigG24n = 0x6E343247u;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [SigR24m, SigR24n, SigG24m, SigG24n]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 12) return false;

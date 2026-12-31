@@ -6,6 +6,8 @@ public sealed class KogadoArcwArchiveFormat() : ClassicArchive("archive.kogado.a
 {
     private const uint ArcwMagic = 0xA8BCADBEu; // ~"ARCW"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [ArcwMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         s.Length >= 0x28 && l.MaxProbeBytes >= 0x10 && s.ReadUInt32LE(0) == ArcwMagic;
 

@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class DenDaf1() : LongTailArchive("DenSDK", "DAF1", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DAF1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 20 || s.Length < 20 || !Magic(s, "DAF1"u8)) return false;

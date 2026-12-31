@@ -176,6 +176,8 @@ internal abstract class WpxDecoderBase
 internal sealed class WildBugWwaAudio()
     : ClassicFormat("audio.wildbug.wwa", "WildBug WWA", "WildBug", ".wwa"), IAudioDecoder
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WPX\x1A"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, [0x57, 0x50, 0x58, 0x1A, (byte)'W', (byte)'A', (byte)'V']))
@@ -318,6 +320,8 @@ internal sealed class WildBugWwaAudio()
 internal sealed class WildBugWbmImage()
     : ClassicImage("image.wildbug.wbm", "WildBug WBM Image", "WildBug", ".wbm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WPX\x1A"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, [0x57, 0x50, 0x58, 0x1A, (byte)'B', (byte)'M', (byte)'P']))

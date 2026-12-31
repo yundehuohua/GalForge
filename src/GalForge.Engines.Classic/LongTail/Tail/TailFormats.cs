@@ -9,6 +9,8 @@ internal sealed class TailCafArchive()
     private const uint HpSig = 0x00005048u;   // "HP"
     private const uint RpSig = 0x00005052u;   // "RP"
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CAF0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 0x1C || !Magic(s, "CAF0"u8)) return false;
@@ -251,6 +253,8 @@ internal sealed class TailCafArchive()
 internal sealed class TailCfpImage()
     : ClassicImage("image.tail.cfp", "Tail CFP", "Tail", ".cfp")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x20424552u], MagicWordsLE: [0x5242]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 0x1C) return false;
@@ -318,6 +322,8 @@ internal sealed class TailCfpImage()
 internal sealed class TailCfp2Image()
     : ClassicImage("image.tail.cfp2", "Tail CFP REB2", "Tail", ".cfp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("REB2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20 || !Magic(s, "REB2"u8)) return false;

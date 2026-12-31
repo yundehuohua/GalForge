@@ -8,6 +8,8 @@ public sealed class CaramelBoxFcbImageDecoder()
 {
     private static ReadOnlySpan<byte> FcbMagic => "fcb1"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(FcbMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x10
         && s.Length >= 0x16

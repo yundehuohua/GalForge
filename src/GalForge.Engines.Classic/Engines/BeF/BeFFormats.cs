@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class BeFAloImageDecoder()
     : ClassicImage("image.bef.alo", "BeF ALO Bitmap", "BeF", ".alo")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 54 || l.MaxProbeBytes < 54) return false;

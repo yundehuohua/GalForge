@@ -477,7 +477,7 @@ internal static class UnityRawObjectParser
 /// These files are concatenations of FSB5 audio banks and ISO-BMFF (MP4) video clips without
 /// an internal index; they are referenced by offsets from companion .assets files.
 /// </summary>
-public sealed class UnityResourceArchiveFormat : IArchiveFormat
+public sealed class UnityResourceArchiveFormat : IArchiveFormat, IFormatProbeHints
 {
     private static readonly FormatProbeResult NoMatch = FormatProbeResult.NoMatch("archive.unity.resource");
     private const int MaxResyncScanBytes = 8 * 1024 * 1024;
@@ -485,6 +485,7 @@ public sealed class UnityResourceArchiveFormat : IArchiveFormat
     public string FormatId => NoMatch.FormatId;
     public string DisplayName => "Unity Streaming Resources";
     public string EngineFamily => "Unity";
+    public FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: 60);
     public IReadOnlyList<string> KnownExtensions => [".resource"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
@@ -822,13 +823,14 @@ public sealed class UnityResourceArchiveFormat : IArchiveFormat
 /// Presentational view over a Unity .resS streaming texture blob. The blob has no internal index;
 /// texture names, offsets and formats are resolved through the sibling .assets serialized file.
 /// </summary>
-public sealed class UnityStreamingTexturesFormat : IArchiveFormat
+public sealed class UnityStreamingTexturesFormat : IArchiveFormat, IFormatProbeHints
 {
     private static readonly FormatProbeResult NoMatch = FormatProbeResult.NoMatch("archive.unity.streaming-textures");
 
     public string FormatId => NoMatch.FormatId;
     public string DisplayName => "Unity Streaming Textures";
     public string EngineFamily => "Unity";
+    public FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: 16);
     public IReadOnlyList<string> KnownExtensions => [".resS"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

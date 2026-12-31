@@ -6,6 +6,8 @@ internal sealed class ScoopScpImage()
 {
     private const uint DefaultHeaderKey = 0x65641538u;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SCPz"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12 || !Magic(s, "SCPz"u8))

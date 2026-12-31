@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Bishop BSA (v1-v3)
 public sealed class BishopBsaArchiveFormat() : ClassicArchive("archive.bishop.bsa", "Bishop BSA", "Bishop", ".bsa")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BSArc\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "BSArc\0"u8)) return false;
@@ -88,6 +90,8 @@ public sealed class BishopBsaArchiveFormat() : ClassicArchive("archive.bishop.bs
 // Bishop BSC (BSS-Composition)
 public sealed class BishopBscArchiveFormat() : ClassicArchive("archive.bishop.bsc", "Bishop BSC", "Bishop", ".bsc", ".bsg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BSS-Composition\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x60 || l.MaxProbeBytes < 0x20 || !Magic(s, "BSS-Composition\0"u8)) return false;
@@ -116,6 +120,8 @@ public sealed class BishopBscArchiveFormat() : ClassicArchive("archive.bishop.bs
 public sealed class BishopPkArchiveFormat()
     : ClassicArchive("archive.bishop.pk", "Bishop PK", "Bishop", ".pk")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x4B508E8Cu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x23C || l.MaxProbeBytes < 8 || s.ReadUInt32LE(0) != 0x4B508E8Cu) return false;

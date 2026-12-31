@@ -6,6 +6,8 @@ internal sealed class FrameSequenceArchive(bool cp3) : ClassicArchive(
     cp3 ? "archive.seraphim.cp3" : "archive.patisserie.raw",
     cp3 ? "Seraphim CP3X" : "Patisserie RAW", cp3 ? "Seraphim" : "Patisserie", cp3 ? ".cp3" : ".raw")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(cp3 ? "CP3X"u8 : "RAW\u0004"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 28) return false;
@@ -55,6 +57,8 @@ internal sealed class FrameSequenceArchive(bool cp3) : ClassicArchive(
 
 internal sealed class DigitalWorksTxImage() : ClassicImage("image.digitalworks.tx", "DigitalWorks TX", "DigitalWorks", ".tx", ".tmx")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TX"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 7 || s.Length <= 16 || !Magic(s, "TX"u8)) return false;
@@ -98,6 +102,8 @@ internal sealed class DigitalWorksTxImage() : ClassicImage("image.digitalworks.t
 
 internal sealed class WildBugWpnAudio() : ClassicFormat("audio.wildbug.wpn", "WildBug WPN", "WildBug", ".wpn"), IAudioDecoder
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WBD\u001aWAV"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 36 || s.Length < 52 || !Magic(s, "WBD\u001aWAV"u8) || s.ReadInt32LE(8) < 2) return false;

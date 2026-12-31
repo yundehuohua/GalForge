@@ -50,6 +50,8 @@ public sealed class Sas5IarArchiveFormat()
 public sealed class Sas5WarArchiveFormat()
     : ClassicArchive("archive.sas5.war", "SAS5 WAR", "SAS5", ".war")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("war "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x28 || !Magic(s, "war "u8)) return false;
@@ -89,6 +91,8 @@ public sealed class Sas5WarArchiveFormat()
 public sealed class Sas5GarArchiveFormat()
     : ClassicArchive("archive.sas5.gar", "SAS5 GAR", "SAS5", ".gar")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GAR "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x40 || !Magic(s, "GAR "u8) || s.ReadUInt32LE(4) != 1) return false;
@@ -154,6 +158,8 @@ public sealed class Sas5Sec5ArchiveFormat()
         return map;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SEC5"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "SEC5"u8)) return false;
@@ -204,6 +210,8 @@ public sealed class Sas5Sec5ArchiveFormat()
 public sealed class Sas5Sep5ArchiveFormat()
     : ClassicFormat("archive.sas5.sep5", "SAS5 SEP5", "SAS5", ".sep5"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SEP5"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "SEP5"u8)) return false;

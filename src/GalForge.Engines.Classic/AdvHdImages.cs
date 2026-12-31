@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class WipImageDecoder() : ClassicImage("image.advhd.wip", "WIP", "AdvHD / WillPlus", ".wip", ".msk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WIPF"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Magic(s, "WIPF"u8) && s.ReadUInt16LE(4) > 0 && s.ReadUInt16LE(6) is 8 or 24;
 
@@ -93,6 +95,8 @@ public sealed class WipImageDecoder() : ClassicImage("image.advhd.wip", "WIP", "
 
 public sealed class PnaImageDecoder() : ClassicImage("image.advhd.pna", "PNAP", "AdvHD / WillPlus", ".pna")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PNAP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Magic(s, "PNAP"u8) && s.Length >= 20 && s.ReadUInt32LE(16) > 0;
 

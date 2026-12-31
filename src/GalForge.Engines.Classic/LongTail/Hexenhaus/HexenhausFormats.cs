@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class HexenhausArccArchive()
     : LongTailArchive("Hexenhaus", "ARCC", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARCC"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x3C || l.MaxProbeBytes < 0x3C || !Magic(s, "ARCC"u8)) return false;
@@ -70,6 +72,8 @@ internal sealed class HexenhausArccArchive()
 internal sealed class HexenhausOdioArchive()
     : LongTailArchive("Hexenhaus", "ODIO", ".bin")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ODIO"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x16 || !Magic(s, "ODIO"u8)) return false;
@@ -137,6 +141,8 @@ internal sealed class HexenhausWagArchive()
     }
 
     private static int ReadRotI32(IBinarySource s, long pos) => unchecked((int)ReadRotU32(s, pos));
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IAF_"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -224,6 +230,8 @@ internal sealed class HexenhausWagArchive()
 internal sealed class HexenhausImgdImage()
     : ClassicImage("image.hexenhaus.imgd", "Hexenhaus IMGD", "Hexenhaus", ".imgd", ".png")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IMGD"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x28 || !Magic(s, "IMGD"u8)) return false;

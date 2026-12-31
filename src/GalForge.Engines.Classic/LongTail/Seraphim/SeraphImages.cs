@@ -297,6 +297,8 @@ internal sealed class SeraphimCtImage()
 internal sealed class SeraphimCbImage()
     : ClassicImage("image.seraphim.cb", "Seraphim CB Image", "Seraphim", ".cb", ".clb")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CB"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x11 || l.MaxProbeBytes < 0x11 || !Magic(s, "CB"u8))

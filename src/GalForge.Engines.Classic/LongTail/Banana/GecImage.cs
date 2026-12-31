@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class BananaGecImage()
     : ClassicImage("image.banana.gec", "Yellow Pig / BANANA GEC", "Banana", ".gec")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length <= 0x11 || l.MaxProbeBytes < 0x11) return false;

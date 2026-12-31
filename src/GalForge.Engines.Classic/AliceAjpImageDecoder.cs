@@ -14,6 +14,8 @@ public sealed class AliceAjpImageDecoder()
         0x83, 0xEC, 0x4C, 0x92, 0xB5, 0xCB, 0x16, 0x34
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(AjpMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x24 || s.Length < 0x24 || !Magic(s, AjpMagic))

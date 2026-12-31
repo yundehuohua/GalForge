@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class QoiImageDecoder() : ClassicImage("image.qoi", "Quite OK Image", "QOI", ".qoi")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("qoif"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 23 && limits.MaxProbeBytes >= 14 && Magic(s, "qoif"u8)
         && s.ReadUInt32BE(4) > 0 && s.ReadUInt32BE(8) > 0 && s.ReadUInt8(12) is 3 or 4 && s.ReadUInt8(13) <= 1;
@@ -21,6 +23,8 @@ public sealed class KtxImageDecoder()
 {
     private static ReadOnlySpan<byte> Ktx1Magic =>
         [0xAB, 0x4B, 0x54, 0x58, 0x20, 0x31, 0x31, 0xBB, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Ktx1Magic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

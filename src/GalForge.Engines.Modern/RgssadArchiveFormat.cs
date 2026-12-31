@@ -10,7 +10,7 @@ namespace GalForge.Engines.Modern;
 /// Read-only archive parser for RPG Maker RGSSAD v1 (XP <c>.rgssad</c> / VX <c>.rgss2a</c>)
 /// and RGSSAD v3 (VX Ace <c>.rgss3a</c>) archives with position-independent lazy XOR decryption.
 /// </summary>
-public sealed class RgssadArchiveFormat : IArchiveFormat
+public sealed class RgssadArchiveFormat : IArchiveFormat, IFormatProbeHints
 {
     private const uint V1InitialKey = 0xDEADCAFEu;
     private const int MaxEntryNameBytes = 4096;
@@ -20,6 +20,7 @@ public sealed class RgssadArchiveFormat : IArchiveFormat
     public string FormatId => "archive.rpgmaker.rgssad";
     public string DisplayName => "RPG Maker RGSS";
     public string EngineFamily => "RPG Maker";
+    public FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Magic) with { MinLength = 8 };
     public IReadOnlyList<string> KnownExtensions => [".rgssad", ".rgss2a", ".rgss3a"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

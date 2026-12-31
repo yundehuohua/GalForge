@@ -14,6 +14,8 @@ public sealed class CmvsCpz1ArchiveFormat() : ClassicArchive("archive.cmvs.cpz1"
         0x9C, 0x58, 0x8C, 0xD3, 0x96, 0xC8, 0x8C, 0xCB, 0x8C, 0xCE, 0x8C, 0xF3, 0x8C, 0xD6, 0x8B, 0x52
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CPZ1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 12 || !Magic(s, "CPZ1"u8)) return false;
@@ -68,6 +70,8 @@ public sealed class CmvsCpz2ArchiveFormat() : ClassicArchive("archive.cmvs.cpz2"
         0x3A68CDBFu, 0xD3C3A711u, 0x8414876Eu, 0x657BEFDBu, 0xCDD7C125u, 0x09328580u, 0x288FFEDDu, 0x99EBF13Au,
         0x5A471F95u, 0x1EA3F4F1u, 0xF4FF524Eu, 0xD358E8A9u, 0xC5B71015u, 0xA913046Fu, 0x2D6FD2BDu, 0x68C8BE19u
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CPZ2"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -145,6 +149,8 @@ public sealed class CmvsCpz3ArchiveFormat() : ClassicArchive("archive.cmvs.cpz3"
         0x4D0D4A5Eu, 0xB3ABF3E1u, 0x3C37336Du, 0x86C3F5F3u, 0x7D4F9B89u, 0x58D7DE11u, 0x6367778Du, 0xA5F34629u,
         0x067FA4B5u, 0xED0AE742u, 0xB19450CCu, 0xE7204A5Au, 0xD9AF04F5u, 0x5D3B687Fu, 0xC1C7A6FDu, 0xFC502289u
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CPZ3"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

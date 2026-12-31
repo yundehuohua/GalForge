@@ -27,6 +27,8 @@ public sealed class LeafLfgImageDecoder() : ClassicImage("image.leaf.lfg", "Leaf
         0xCC, 0xCD, 0xDC, 0xDD, 0xCE, 0xCF, 0xDE, 0xDF, 0xEC, 0xED, 0xFC, 0xFD, 0xEE, 0xEF, 0xFE, 0xFF
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(LfgMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x30 || s.Length < 0x30 || !Magic(s, LfgMagic))

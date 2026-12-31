@@ -108,6 +108,8 @@ public sealed class SzddBitmapImageDecoder()
 {
     private static ReadOnlySpan<byte> SzddMagic => [0x53, 0x5A, 0x44, 0x44, 0x88, 0xF0, 0x27, 0x33];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(SzddMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 14 || !Magic(s, SzddMagic)) return false;
@@ -133,6 +135,8 @@ public sealed class SzddBitmapImageDecoder()
 public sealed class LzsBitmapImageDecoder()
     : ClassicImage("image.misc.lzs", "LZS Compressed BMP", "Generic", ".lzs")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LZSS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x46 || l.MaxProbeBytes < 0x10 || !Magic(s, "LZSS"u8)) return false;
@@ -247,6 +251,8 @@ public sealed class LzsBitmapImageDecoder()
 public sealed class MbObfuscatedBitmapImageDecoder()
     : ClassicImage("image.misc.mb", "Obfuscated Bitmap (MB)", "Generic", ".bmp", ".gra", ".xxx")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 54 || l.MaxProbeBytes < 54) return false;
@@ -277,6 +283,8 @@ public sealed class MbObfuscatedBitmapImageDecoder()
 public sealed class SpritePicImageDecoder()
     : ClassicImage("image.sprite.pic", "Sprite PIC Bitmap", "Sprite", ".pic")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PIC\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 54 || l.MaxProbeBytes < 54 || !Magic(s, "PIC\0"u8)) return false;

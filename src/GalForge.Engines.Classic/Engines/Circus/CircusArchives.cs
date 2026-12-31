@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Circus PCK
 public sealed class CircusPckArchiveFormat() : ClassicArchive("archive.circus.pck", "Circus PCK", "Circus", ".pck", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 4 + 0x48 || l.MaxProbeBytes < 8) return false;
@@ -38,6 +40,8 @@ public sealed class CircusDatArchiveFormat()
     : ClassicArchive("archive.circus.dat", "Circus DAT", "Circus", ".dat")
 {
     private static readonly int[] V1NameLengths = [0x24, 0x30, 0x3C];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -365,6 +369,8 @@ public sealed class CircusVcPakArchiveFormat()
 public sealed class CircusVcPacArchiveFormat()
     : ClassicArchive("archive.circus.vcpac", "Circus VC PAC", "Circus", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x58 || l.MaxProbeBytes < 0x58) return false;

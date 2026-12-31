@@ -13,6 +13,8 @@ public sealed class SmlPackOnlyArchiveFormat()
                indexOff >= 0x34 && checked(indexOff + count * 48L) == s.Length;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Pack"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x48 || (!Magic(s, "PackOnly"u8) && !Magic(s, "PackPlus"u8))) return false;
@@ -65,6 +67,8 @@ public sealed class SmlPackOnlyArchiveFormat()
 // NEKO WORKs EXFS
 public sealed class NekoWorksExfsArchiveFormat() : ClassicArchive("archive.nekoworks.exfs", "NEKO WORKs EXFS", "NEKO WORKs", ".pack", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("EXFS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x50 || l.MaxProbeBytes < 0x50 || !Magic(s, "EXFS"u8)) return false;
@@ -110,6 +114,8 @@ public sealed class NekoNovelNkpackArchiveFormat() : ClassicArchive("archive.nek
     private static ReadOnlySpan<byte> HeaderMagic =>
         [0x0F, 0x00, 0x00, 0x00, (byte)'N', (byte)'K', (byte)'N', (byte)'O', (byte)'E', (byte)'V', (byte)'L', (byte)' ',
          (byte)'P', (byte)'A', (byte)'C', (byte)'K', (byte)'A', (byte)'G', (byte)'E'];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(HeaderMagic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -162,6 +168,8 @@ public sealed class AdvDxPkdArchiveFormat()
     : ClassicArchive("archive.advdx.pkd", "AdvDX PKD", "AdvDX", ".pkd")
 {
     private const int EntrySize = 0x88;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACK"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

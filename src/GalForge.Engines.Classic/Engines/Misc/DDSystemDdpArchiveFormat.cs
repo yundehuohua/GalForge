@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // DDSystem DDP2/DDP3
 public sealed class DDSystemDdpArchiveFormat() : ClassicArchive("archive.ddsystem.ddp", "DDSystem DDP", "DDSystem", ".dat", ".ddp")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("DDP2"u8, 0), U32("DDP3"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 8) return false;

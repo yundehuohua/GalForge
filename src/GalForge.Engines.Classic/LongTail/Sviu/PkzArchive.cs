@@ -23,6 +23,8 @@ internal sealed class SviuPkzArchive()
 
     protected override bool HasProtection(string name, IBinarySource source) => true;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PKZ0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 + RecordSize || l.MaxProbeBytes < 8 || !Magic(s, "PKZ0"u8))

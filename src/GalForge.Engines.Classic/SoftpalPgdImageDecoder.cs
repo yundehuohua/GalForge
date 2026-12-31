@@ -9,6 +9,8 @@ public sealed class SoftpalPgdImageDecoder() : ClassicImage("image.softpal.pgd",
     private const int GeHeaderSize = 0x20;
     private const int IncHeaderSize = 0x30;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name))

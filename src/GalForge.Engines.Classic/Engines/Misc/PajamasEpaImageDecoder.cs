@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Pajamas Adventure System EPA
 public sealed class PajamasEpaImageDecoder() : ClassicImage("image.pajamas.epa", "Pajamas EPA", "Pajamas", ".epa")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x01015045u, 0x02015045u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16) return false;

@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class CadathDaf2ArchiveFormat()
     : ClassicArchive("archive.densdk.daf2", "DenSDK DAF2", "DenSDK", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DAF2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x34 || !Magic(s, "DAF2"u8)) return false;

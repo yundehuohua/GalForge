@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 public sealed class PacVerArchiveFormat() : ClassicArchive(
     "archive.pac.ver1", "PAC VER-1.00", "Unity / PAC VER-1.00", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PAC VER-1.00\0\0\0\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 16 && s.Length >= 65 && Magic(s, "PAC VER-1.00\0\0\0\0"u8);
 

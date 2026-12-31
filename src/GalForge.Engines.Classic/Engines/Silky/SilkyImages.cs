@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class SilkyMmoImageDecoder() : ClassicImage("image.silky.mmo", "Silky's MMO", "Silky's", ".mmo")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MMO "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x2C || s.Length < 0x2C || !Magic(s, "MMO "u8)) return false;
@@ -32,6 +34,8 @@ public sealed class SilkyMmoImageDecoder() : ClassicImage("image.silky.mmo", "Si
 
 public sealed class SilkyGrdImageDecoder() : ClassicImage("image.silky.grd", "Silky's GRD", "Silky's", ".grd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CMP_"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 16 || s.Length < 16 || !Magic(s, "CMP_"u8)) return false;
@@ -64,6 +68,8 @@ public sealed class SilkyGrdImageDecoder() : ClassicImage("image.silky.grd", "Si
 
 public sealed class SilkyIgfImageDecoder() : ClassicImage("image.silky.igf", "Silky's IGF", "Silky's", ".igf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ZEUS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x14 || s.Length < 0x14 || !Magic(s, "ZEUS"u8)) return false;
@@ -107,6 +113,8 @@ public sealed class SilkyIgfImageDecoder() : ClassicImage("image.silky.igf", "Si
 
 public sealed class SilkyMfgImageDecoder() : ClassicImage("image.silky.mfg", "Silky's MFG", "Silky's", ".mfp", ".mfg")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x5F47464Du, 0x4147464Du, 0x4347464Du]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x14 || s.Length < 0x14) return false;
@@ -146,6 +154,8 @@ public sealed class SilkyRmskImageDecoder() : ClassicImage("image.silky.rmsk", "
 {
     private static readonly int[] Offset8 = [-1, -2, -4, -6, -8, -12, -16, -20];
     private static readonly int[] Offset16 = [-20, -16, -12, -8, -6, -4, -2, -1, 0, 1, 2, 4, 6, 8, 12, 16];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Rmsk"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x0E && s.Length >= 0x0E && Magic(s, "Rmsk"u8)
@@ -267,6 +277,8 @@ public sealed class SilkyRmskImageDecoder() : ClassicImage("image.silky.rmsk", "
 
 public sealed class SilkyZitImageDecoder() : ClassicImage("image.silky.zit", "Silky's ZIT", "Silky's", ".zit")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x1803545Au, 0x2084545Au, 0x8803545Au]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x10 || s.Length < 0x10) return false;

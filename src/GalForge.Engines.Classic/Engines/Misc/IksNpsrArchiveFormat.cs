@@ -7,6 +7,8 @@ public sealed class IksNpsrArchiveFormat()
 {
     private const byte DefaultKey = 0x66;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NPSR"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x38 || l.MaxProbeBytes < 0x10 || !Magic(s, "NPSR"u8)) return false;

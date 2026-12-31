@@ -9,6 +9,8 @@ internal sealed partial class ElfHedArchive()
     [GeneratedRegex(@"^//([A-Z]+) FILES = (\d+)\s*$")]
     private static partial Regex FilesTypeRegex();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("hed\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 8 || !Magic(s, "hed\0"u8)) return false;

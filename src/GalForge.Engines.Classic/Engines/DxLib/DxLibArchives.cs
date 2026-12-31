@@ -21,6 +21,8 @@ public sealed class DxLibDxa8ArchiveFormat()
         return [.. list];
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DX\x08\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x40 || !Magic(s, "DX\x08\0"u8)) return false;
@@ -503,6 +505,8 @@ public sealed class DxLibMedArchiveFormat()
     : ClassicArchive("archive.dxlib.med", "DxLib MED", "DxLib", ".med", ".dat")
 {
     private static readonly Lazy<int> BundledScriptKeyCount = new(() => Wave6Schemes.GetObjectValues("MED", "KnownSchemes").Count);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MD"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

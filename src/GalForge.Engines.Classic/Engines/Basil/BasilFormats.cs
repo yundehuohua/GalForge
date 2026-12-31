@@ -14,6 +14,8 @@ public sealed class BasilBcfImageDecoder() : ClassicImage("image.basil.bcf", "Ba
 {
     private static readonly byte[] ShiftTable = [3, 4, 5, 6, 7];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BCF\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x20 && s.Length >= 0x20 && Magic(s, "BCF\0"u8)
         && s.ReadUInt16LE(4) > 0 && s.ReadUInt16LE(6) > 0 && s.ReadUInt8(0xC) < 5 && s.ReadUInt8(0xD) < 5;
@@ -83,6 +85,8 @@ public sealed class BasilBcfImageDecoder() : ClassicImage("image.basil.bcf", "Ba
 
 public sealed class BasilNg3ImageDecoder() : ClassicImage("image.basil.ng3", "BasiL NG3", "BasiL", ".ng3")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NG3\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0xC && s.Length >= 0xC + 768 && Magic(s, "NG3\0"u8)
         && s.ReadUInt32LE(4) > 0 && s.ReadUInt32LE(8) > 0;

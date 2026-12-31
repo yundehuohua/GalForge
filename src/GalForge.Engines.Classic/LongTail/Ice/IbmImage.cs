@@ -6,6 +6,8 @@ internal sealed class IceIbmImage()
 {
     private const uint TpwMagic = 0x01575054u; // "TPW\x01"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [TpwMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || s.ReadUInt32LE(0) != TpwMagic) return false;

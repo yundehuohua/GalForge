@@ -10,6 +10,8 @@ public sealed class AstronautsGxpArchiveFormat() : ClassicArchive("archive.astro
         0x3E, 0x65, 0x24, 0x20, 0x46, 0x6E, 0x74
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GXP\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x20 || !Magic(s, "GXP\0"u8)) return false;

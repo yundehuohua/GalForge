@@ -77,6 +77,8 @@ public sealed class XuseBinArchiveFormat()
 public sealed class XuseGdArchiveFormat()
     : ClassicFormat("archive.xuse.gd", "Xuse GD", "Xuse / ETERNAL", ".gd"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 16 || l.MaxProbeBytes < 16) return false;
@@ -289,6 +291,8 @@ public sealed class XuseHArchiveFormat()
 public sealed class XuseWagArchiveFormat()
     : ClassicArchive("archive.xuse.wag", "Xuse WAG", "Xuse / ETERNAL", ".wag", ".4ag", ".004")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("WAG@"u8, 0), U32("GAF4"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x4E || l.MaxProbeBytes < 0x4A) return false;
@@ -527,6 +531,8 @@ public sealed class XuseWvbArchiveFormat()
 public sealed class XuseMikoArchiveFormat()
     : ClassicArchive("archive.xuse.miko", "Xuse MIKO / XARC v2", "Xuse / ETERNAL", ".arc", ".xarc")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("MIKO"u8, 0), U32("XARC"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x28) return false;
@@ -591,6 +597,8 @@ public sealed class XuseMikoArchiveFormat()
 public sealed class XuseKotoriArchiveFormat()
     : ClassicArchive("archive.xuse.kotori", "Xuse KOTORI", "Xuse / ETERNAL", ".bin")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("KOTORI"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1E || l.MaxProbeBytes < 0x18) return false;
@@ -648,6 +656,8 @@ public sealed class XuseKotoriArchiveFormat()
 
 public sealed class XuseP4agImageDecoder() : ClassicImage("image.xuse.p4ag", "Xuse P4AG", "Xuse", ".p")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NG\r\n\x1A\n"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 6 && s.Length >= 6 && Magic(s, "NG\r\n\x1A\n"u8);
 

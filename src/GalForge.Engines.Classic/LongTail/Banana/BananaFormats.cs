@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class BananaPkArchive()
     : ClassicArchive("archive.banana.pk", "BANANA Shu-Shu PK", "Banana", ".pk", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
@@ -85,6 +87,8 @@ internal sealed class BananaPkArchive()
 internal sealed class BananaMagImage()
     : ClassicImage("image.banana.mag", "BANANA Shu-Shu MAG", "Banana", ".mag")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length <= 0x24 || l.MaxProbeBytes < 0x24) return false;

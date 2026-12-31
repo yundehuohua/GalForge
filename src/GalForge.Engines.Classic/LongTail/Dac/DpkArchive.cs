@@ -7,6 +7,8 @@ internal sealed class DacDpkArchive()
     private const uint DpkMagic = 0x004B5044u; // "DPK\0"
     private static readonly (uint Key1, uint Key2) DefaultKeys = (65432u, 1139247708u);
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [DpkMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 24 || l.MaxProbeBytes < 16 || s.ReadUInt32LE(0) != DpkMagic) return false;

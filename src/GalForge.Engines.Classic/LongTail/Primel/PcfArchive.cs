@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class PrimelPcfArchive()
     : ClassicArchive("archive.primel.pcf", "Primel ADV PCF", "Primel", ".pcf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PackCode"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x60 || l.MaxProbeBytes < 0x3C || !Magic(s, "PackCode"u8)) return false;

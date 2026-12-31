@@ -7,6 +7,8 @@ internal sealed class NekoSdkDatArchive()
     private const int RecordSize = 0x8C;
     private const uint EntryXorKey = 0xCACACAu;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, RecordSize * 2)) return false;

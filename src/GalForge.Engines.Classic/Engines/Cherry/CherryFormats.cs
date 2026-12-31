@@ -87,6 +87,8 @@ public sealed class CherryPakArchiveFormat()
 public sealed class CherryPak2ArchiveFormat()
     : ClassicArchive("archive.cherry.pak2", "Cherry Soft PACK v2/v3", "Cherry", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CHER"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 0x1C) return false;
@@ -144,6 +146,8 @@ public sealed class CherryPak2ArchiveFormat()
 public sealed class CherryDatMykArchiveFormat()
     : ClassicArchive("archive.cherry.dat", "Cherry Soft MYK/CHE Archive", "Cherry", ".dat")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x304B594Du, 0x30454843u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10) return false;

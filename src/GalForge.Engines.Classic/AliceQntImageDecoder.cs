@@ -9,6 +9,8 @@ public sealed class AliceQntImageDecoder() : ClassicImage("image.alicesoft.qnt",
     private const int MinHeaderSize = 0x30;
     private static ReadOnlySpan<byte> QntMagic => "QNT\0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < MinHeaderSize || s.Length < MinHeaderSize || !Magic(s, QntMagic))

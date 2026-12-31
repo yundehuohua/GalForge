@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class ArtemisMjaArchiveFormat()
     : ClassicArchive("archive.artemis.mja", "Artemis MJA", "Artemis", ".mja")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MJA0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12 || !Magic(s, "MJA0"u8)) return false;
@@ -40,6 +42,8 @@ public sealed class ArtemisIpgImageDecoder() : ClassicImage("image.artemis.ipg",
 {
     private static ReadOnlySpan<byte> IpgMagic => "IPG0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(IpgMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 12 || s.Length < 12 || !Magic(s, IpgMagic))
@@ -65,6 +69,8 @@ public sealed class ArtemisIpgImageDecoder() : ClassicImage("image.artemis.ipg",
 
 public sealed class ArtemisNekoPngImageDecoder() : ClassicImage("image.artemis.nekopng", "Artemis NekoPNG", "Artemis", ".png")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x40]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x60 || s.Length <= 0x60 || s.ReadUInt32LE(0) != 0x40)

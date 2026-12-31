@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class LittlewitchRepiPackArchive()
     : ClassicArchive("archive.littlewitch.repipack", "Littlewitch RepiPack", "Littlewitch", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("RepiPack"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x14 || !Magic(s, "RepiPack"u8)) return false;

@@ -12,6 +12,8 @@ public sealed class InterheartFpkArchiveFormat()
     private const int MinHeaderSize = 4 + EntrySize + FooterSize;
     private const uint MaxSaneEntryCount = 0x00FFFFFFu;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < MinHeaderSize || source.Length < MinHeaderSize)
@@ -192,6 +194,8 @@ public sealed class Cm3d2ArcArchiveFormat()
     private const int MaxDirectoryDepth = 64;
 
     private static ReadOnlySpan<byte> HeaderMagic => [0x77, 0x61, 0x72, 0x63, 0xFF, 0xAA, 0x45, 0xF1];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(HeaderMagic);
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
@@ -461,6 +465,8 @@ public sealed class Gx4PackageArchiveFormat()
         0x00, 0x01, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF,
         0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

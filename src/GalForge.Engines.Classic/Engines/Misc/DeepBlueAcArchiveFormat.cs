@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class DeepBlueAcArchiveFormat()
     : ClassicArchive("archive.deepblue.ac", "DEEP BLUE AC", "DEEP BLUE", ".ac1", ".ac2", ".ac3", ".ac4", ".ac5")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 12 + 0x64) return false;

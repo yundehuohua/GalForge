@@ -22,6 +22,17 @@ internal sealed class ClassicWrappedAudio(string engine, string tag, params stri
         }
     }
 
+    public override FormatProbeHints ProbeHints => tag switch
+    {
+        "WST" => FormatProbeHints.FromMagic("WST2"u8),
+        "IKM" => FormatProbeHints.FromMagic("IKM\0"u8),
+        "AOG" => FormatProbeHints.FromMagic("AoiOgg"u8),
+        "ESD" => FormatProbeHints.FromMagic("ESD "u8),
+        "PW" => FormatProbeHints.FromMagic("PW10"u8),
+        "PCM" => new(MagicWordsLE: [1]),
+        _ => FormatProbeHints.None
+    };
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 9 || l.MaxProbeBytes < 9) return false;

@@ -6,6 +6,8 @@ internal sealed class ElfAi5DatArchive()
 {
     private const int DefaultNameLength = 0x14;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
@@ -106,6 +108,8 @@ internal sealed class ElfAi5ArcArchive()
 {
     private static readonly int[] GuessNameLengths = [0x14, 0x1E, 0x20, 0x100];
     private static readonly string[] PackedExtensions = [".mes", ".lib", ".a", ".a6", ".msk", ".x"];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

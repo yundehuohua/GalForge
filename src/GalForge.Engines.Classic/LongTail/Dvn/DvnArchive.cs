@@ -12,6 +12,8 @@ internal sealed class DvnArchive()
         "game/animations.json",
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DVNB"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "DVNB"u8)) return false;

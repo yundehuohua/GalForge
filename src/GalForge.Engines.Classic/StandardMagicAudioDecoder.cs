@@ -5,11 +5,14 @@ namespace GalForge.Engines.Classic;
 /// non-standard names (e.g. Minori PAZ voice entries such as "inr-A01-0003" holding Ogg Vorbis).
 /// Returning the original bytes with a canonical extension lets the VFS classify, preview and export them.
 /// </summary>
-public sealed class StandardMagicAudioDecoder : IAudioDecoder
+public sealed class StandardMagicAudioDecoder : IAudioDecoder, IFormatProbeHints
 {
     public string FormatId => "audio.standard.magic";
     public string DisplayName => "Standard audio (content-detected)";
     public string EngineFamily => "Standard";
+    public FormatProbeHints ProbeHints => new(
+        MagicDwordsLE: [U32("OggS"u8, 0), U32("RIFF"u8, 0), U32("fLaC"u8, 0)],
+        MagicWordsLE: [0x4449], MinLength: 12);
     public IReadOnlyList<string> KnownExtensions => [];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

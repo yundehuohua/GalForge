@@ -7,6 +7,8 @@ public sealed class KScriptKpcArchiveFormat()
 {
     private const int EntrySize = 0x20;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SCRPACK1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, "SCRPACK1"u8)) return false;
@@ -45,6 +47,8 @@ public sealed class KScriptKpcArchiveFormat()
 public sealed class KScriptKgpImageDecoder()
     : ClassicImage("image.kscript.kgp", "KScript KGP", "KScript", ".kgp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GRPH"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C + 24 || l.MaxProbeBytes < 0x1C || !Magic(s, "GRPH"u8)) return false;
@@ -89,6 +93,8 @@ public sealed class KScriptKgpImageDecoder()
 public sealed class KScriptKslImageDecoder()
     : ClassicImage("image.kscript.ksl", "KScript KSL", "KScript", ".ksl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("KSLM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 0x14 || !Magic(s, "KSLM"u8)) return false;

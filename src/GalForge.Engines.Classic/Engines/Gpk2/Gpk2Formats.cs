@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class Gpk2ArchiveFormat() : ClassicArchive("archive.gpk2", "GPK2", "GPK2", ".gpk2")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GPK2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 8 || !Magic(s, "GPK2"u8)) return false;
@@ -33,6 +35,8 @@ public sealed class Gpk2ArchiveFormat() : ClassicArchive("archive.gpk2", "GPK2",
 // GPK2 GFB
 public sealed class Gpk2GfbImageDecoder() : ClassicImage("image.gpk2.gfb", "GPK2 GFB", "GPK2", ".gfb")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GFB "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x40 || !Magic(s, "GFB "u8)) return false;

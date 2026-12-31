@@ -10,6 +10,8 @@ public sealed class AzSysCpbImageDecoder() : ClassicImage("image.azsys.cpb", "AZ
 {
     private static ReadOnlySpan<byte> CpbMagic => "CPB\x1A"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(CpbMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x20 || s.Length < 0x20 || !Magic(s, CpbMagic))
@@ -157,6 +159,8 @@ public sealed class AzSysCpbImageDecoder() : ClassicImage("image.azsys.cpb", "AZ
 
 public sealed class AzSysTyp1ImageDecoder() : ClassicImage("image.azsys.typ1", "AZ System TYP1", "AZ System", ".cpb", ".typ1")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TYP1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x0E || s.Length < 0x0E || !Magic(s, "TYP1"u8)) return false;

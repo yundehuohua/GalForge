@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class TechnoBrainIpqArchiveFormat()
     : ClassicArchive("archive.technobrain.ipq", "TechnoBrain IPQ", "TechnoBrain", ".ipq")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("RIFF"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x38 || l.MaxProbeBytes < 0x14) return false;
@@ -186,6 +188,8 @@ public sealed class TechnoBrainIpfImageDecoder()
 public sealed class TechnoBrainIphImageDecoder()
     : ClassicImage("image.technobrain.iph", "TechnoBrain IPH", "TechnoBrain", ".iph")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("RIFF"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x58 || l.MaxProbeBytes < 0x54) return false;

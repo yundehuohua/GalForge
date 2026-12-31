@@ -27,6 +27,8 @@ internal sealed class UmeGrx(string tag) : ClassicImage("image.umesoft." + tag.T
         return (p, end);
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(_magic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 32 || s.Length < 16 || !Magic(s, _magic)) return false;

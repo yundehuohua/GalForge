@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class SysDDpkArchiveFormat()
     : ClassicArchive("archive.sysd.dpk", "SYSD DPK Archive", "SysD", ".dpk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PA"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 8 + 0x14 || l.MaxProbeBytes < 8) return false;

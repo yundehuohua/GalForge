@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Riddle Soft PAC1
 public sealed class RiddleSoftPac1ArchiveFormat() : ClassicArchive("archive.riddlesoft.pac1", "Riddle Soft PAC1", "RiddleSoft", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PAC1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 8 || !Magic(s, "PAC1"u8)) return false;
@@ -49,6 +51,8 @@ public sealed class RiddleSoftPac1ArchiveFormat() : ClassicArchive("archive.ridd
 // Riddle Soft GCP (CMP1-compressed BMP)
 public sealed class RiddleSoftGcpImageDecoder() : ClassicImage("image.riddlesoft.gcp", "Riddle Soft GCP", "RiddleSoft", ".gcp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CMP1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 12 || !Magic(s, "CMP1"u8)) return false;

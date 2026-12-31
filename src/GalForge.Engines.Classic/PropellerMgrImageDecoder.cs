@@ -12,6 +12,8 @@ public sealed class PropellerMgrImageDecoder()
     private const int MaxFrames = 0x100;
     private const int BmpHeaderProbe = 0x36;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 16 || limits.MaxProbeBytes < 16) return false;

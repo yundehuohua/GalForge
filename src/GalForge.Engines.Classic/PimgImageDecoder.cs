@@ -13,6 +13,8 @@ public sealed class PimgImageDecoder()
     private const int MaxImages = 8;
     private const int MaxGroupDepth = 64;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 8) return false;

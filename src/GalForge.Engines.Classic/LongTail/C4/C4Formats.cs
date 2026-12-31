@@ -5,6 +5,8 @@ internal sealed class C4VmdAudio() : LongTailAudio("C4", "VMD", ".vmd")
 {
     private const byte XorKey = 0xE5;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 4 || l.MaxProbeBytes < 3) return false;
@@ -240,6 +242,8 @@ internal sealed class C4GdImage() : ClassicImage("image.c4.gd", "C4 GD Image", "
 
 internal sealed class C4XexGdImage() : ClassicImage("image.c4.xexgd", "Complets XEX GD Image", "C4", ".gd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 8 || l.MaxProbeBytes < 2) return false;

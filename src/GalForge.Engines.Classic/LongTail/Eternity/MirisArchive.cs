@@ -10,6 +10,8 @@ internal sealed partial class EternityMirisArchive()
     [GeneratedRegex(@"\G([^,]+),(\d+),(\d+)#")]
     private static partial Regex IndexEntryRegex();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name)) return false;

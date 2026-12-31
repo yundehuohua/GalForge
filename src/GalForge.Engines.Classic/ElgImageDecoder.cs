@@ -37,6 +37,8 @@ public sealed class ElgImageDecoder()
         }
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
         => Extension(name) && TryReadHeader(source, out _);
 

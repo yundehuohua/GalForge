@@ -50,6 +50,8 @@ public sealed class CmvsCpzArchiveFormat()
 
     private static readonly Lazy<List<CpzScheme>> KnownSchemes = new(LoadEmbeddedSchemes);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CPZ"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 4 && s.Length > 0x40 && Magic(s, "CPZ"u8)
         && (s.ReadUInt8(3) switch { 0x35 or 0x36 => true, 0x37 => s.Length > 0x48, _ => false });

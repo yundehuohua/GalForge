@@ -7,6 +7,8 @@ internal sealed class KurumiGraImage()
     private const int HeaderSize = 0x20;
     private static ReadOnlySpan<byte> HeaderMagic => "Virgin Snow Compressed Data 1.0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(HeaderMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         s.Length > HeaderSize + 6 && l.MaxProbeBytes >= HeaderSize && Magic(s, HeaderMagic);
 

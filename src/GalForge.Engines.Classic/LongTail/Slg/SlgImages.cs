@@ -15,6 +15,8 @@ internal struct SlgLcg(uint seed)
 internal sealed class SlgAlbImage()
     : ClassicImage("image.slg.alb", "SLG ALB1 Image", "Slg", ".alb")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ALB1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x18 || !Magic(s, "ALB1"u8)) return false;
@@ -155,6 +157,8 @@ internal sealed class SlgTigImage()
 {
     private const uint TigSignature = 0x7CF3C28Bu;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [TigSignature]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 32 || l.MaxProbeBytes < 24 || s.ReadUInt32LE(0) != TigSignature) return false;
@@ -183,6 +187,8 @@ internal sealed class SlgTicImage()
     : ClassicImage("image.slg.tic", "SLG TIC Encrypted JPEG", "Slg", ".tic")
 {
     private const uint TicSignature = 0x15A44A01u;
+
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [TicSignature]);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -239,6 +245,8 @@ internal sealed class SlgTimImage()
         nextSeed = rng.Seed;
         return true;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadHeader(s, l, out _, out _, out _, out _);

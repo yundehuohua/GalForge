@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class IpacIesImage()
     : ClassicImage("image.ipac.ies", "IPAC IES2 Image", "Ipac", ".ies")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IES2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x420 || l.MaxProbeBytes < 0x14 || !Magic(s, "IES2"u8))
@@ -66,6 +68,8 @@ internal sealed class IpacIesImage()
 internal sealed class IpacIesRawImage()
     : ClassicImage("image.ipac.iesraw", "IPAC IES Raw Image", "Ipac", ".ies")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Magic(s, "IES2"u8) ||

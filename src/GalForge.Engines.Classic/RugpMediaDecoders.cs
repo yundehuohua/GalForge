@@ -711,6 +711,8 @@ public sealed class RugpRhaAudioDecoder()
         { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 }
     };
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || source.Length < 4 || limits.MaxProbeBytes < 4) return false;

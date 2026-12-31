@@ -74,11 +74,12 @@ public sealed class SizeXorOggAudioDecoder : IAudioDecoder
 }
 
 // Standard AIFF / AIFC audio (MAGIC, decodes PCM/float to 16-bit PCM WAV)
-public sealed class AiffAudioDecoder : IAudioDecoder
+public sealed class AiffAudioDecoder : IAudioDecoder, IFormatProbeHints
 {
     public string FormatId => "audio.standard.aiff";
     public string DisplayName => "AIFF Audio";
     public string EngineFamily => "Standard";
+    public FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FORM"u8) with { MinLength = 12 };
     public IReadOnlyList<string> KnownExtensions => [".aif", ".aiff"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
@@ -225,13 +226,14 @@ public sealed class AiffAudioDecoder : IAudioDecoder
 }
 
 // Creative Voice VOC audio (MAGIC, decodes U8/S16/mu-law to 16-bit PCM WAV)
-public sealed class VocAudioDecoder : IAudioDecoder
+public sealed class VocAudioDecoder : IAudioDecoder, IFormatProbeHints
 {
     private static ReadOnlySpan<byte> VocMagic => "Creative Voice File\x1A"u8;
 
     public string FormatId => "audio.creative.voc";
     public string DisplayName => "Creative Voice VOC";
     public string EngineFamily => "Creative";
+    public FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(VocMagic) with { MinLength = 0x1A };
     public IReadOnlyList<string> KnownExtensions => [".voc"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

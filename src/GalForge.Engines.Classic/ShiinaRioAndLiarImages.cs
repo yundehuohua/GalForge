@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class ShiinaRioChdImageDecoder() : ClassicImage("image.shiinario.chd", "Forest CHD", "ShiinaRio", ".chd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CHD\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 12 && s.Length >= 16 && Magic(s, "CHD\0"u8)
         && s.ReadInt32LE(4) is > 0 and <= 0xFFFFF && s.ReadInt32LE(4) <= l.MaxEntryCount
@@ -61,6 +63,8 @@ public sealed class ShiinaRioChdImageDecoder() : ClassicImage("image.shiinario.c
 
 public sealed class ShiinaRioMi4ImageDecoder() : ClassicImage("image.shiinario.mi4", "ShiinaRio MAI4", "ShiinaRio", ".mi4")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MAI4"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 16 && s.Length > 16 && Magic(s, "MAI4"u8) && s.ReadInt32LE(8) > 0 && s.ReadInt32LE(12) > 0;
 
@@ -138,6 +142,8 @@ public sealed class ShiinaRioMi4ImageDecoder() : ClassicImage("image.shiinario.m
 
 public sealed class LiarLimImageDecoder() : ClassicImage("image.liar.lim", "Liar-soft LIM", "Liar-soft", ".lim")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 16 && s.Length > 16 && Magic(s, "LM"u8) && (s.ReadUInt16LE(2) & 15) is 2 or 3
         && s.ReadInt32LE(8) > 0 && s.ReadInt32LE(12) > 0;

@@ -19,6 +19,8 @@ public sealed class SilkysArcArchiveFormat()
 
     private static readonly char[] InvalidNameChars = [':', '*', '?', '"', '<', '>', '|'];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < 4 || s.Length < 4 + MinIndexSize)

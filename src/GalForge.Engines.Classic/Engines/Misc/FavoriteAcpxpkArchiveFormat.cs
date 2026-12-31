@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class FavoriteAcpxpkArchiveFormat()
     : ClassicArchive("archive.fvp.acpxpk", "FAVORITE ACPXPK", "FAVORITE / FVP", ".bin")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("ACPX"u8, 0), U32("ACP_"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 12 + 0x28 || limits.MaxProbeBytes < 12 + 0x28) return false;

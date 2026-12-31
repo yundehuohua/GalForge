@@ -6,6 +6,8 @@ internal sealed class MasysAgImage()
 {
     private const int HeaderSize = 0x3F;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AGd\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < HeaderSize || l.MaxProbeBytes < HeaderSize || !Magic(s, "AGd\0"u8))

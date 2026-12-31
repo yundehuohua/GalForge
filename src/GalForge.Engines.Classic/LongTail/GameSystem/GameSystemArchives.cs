@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class GameSystemChrArchive()
     : ClassicArchive("archive.gamesystem.chr", "GameSystem CHR Frames", "GameSystem", ".chr")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x34) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))
@@ -252,6 +254,8 @@ internal sealed class GameSystemCmpArchive()
 internal sealed class GameSystemDatArchive()
     : ClassicArchive("archive.gamesystem.dat", "0verflow GameSystem DAT", "GameSystem", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x420) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))
@@ -337,6 +341,8 @@ internal sealed class GameSystemPureMailArchive()
     : ClassicArchive("archive.gamesystem.puremail", "PureMail DAT", "GameSystem", ".dat")
 {
     private const int RecordSize = 0x50;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

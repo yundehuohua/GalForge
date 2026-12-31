@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class KaguyaWflArchiveFormat()
     : ClassicArchive("archive.kaguya.wfl1", "KaGuYa WFL1", "KaGuYa", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WFL1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 15 || !Magic(s, "WFL1"u8)) return false;
@@ -59,6 +61,8 @@ public sealed class KaguyaWflArchiveFormat()
 public sealed class KaguyaLinkArchiveFormat()
     : ClassicArchive("archive.kaguya.link", "KaGuYa LINK", "KaGuYa", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LINK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 26 || !Magic(s, "LINK"u8)) return false;
@@ -127,6 +131,8 @@ public sealed class KaguyaLinkArchiveFormat()
 // KaGuYa LIN2
 public sealed class KaguyaLin2ArchiveFormat() : ClassicArchive("archive.kaguya.lin2", "KaGuYa LIN2", "KaGuYa", ".arc", ".lin2")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LIN2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 20 || l.MaxProbeBytes < 8 || !Magic(s, "LIN2"u8)) return false;
@@ -229,6 +235,8 @@ public sealed class KaguyaLin2ArchiveFormat() : ClassicArchive("archive.kaguya.l
 // KaGuYa AF01
 public sealed class KaguyaAfArchiveFormat() : ClassicArchive("archive.kaguya.af01", "KaGuYa AF01", "KaGuYa", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AF01"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 12 || !Magic(s, "AF01"u8)) return false;
@@ -283,6 +291,8 @@ public sealed class KaguyaAfArchiveFormat() : ClassicArchive("archive.kaguya.af0
 // KaGuYa UF01
 public sealed class KaguyaUfArchiveFormat() : ClassicArchive("archive.kaguya.uf01", "KaGuYa UF01", "KaGuYa", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("UF01"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 8 || !Magic(s, "UF01"u8)) return false;

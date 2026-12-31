@@ -7,6 +7,8 @@ internal sealed class MorningPakArchive()
     private static ReadOnlySpan<byte> PngSignature => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static ReadOnlySpan<byte> PngIhdr => [0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52];
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x58668F8Bu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x208 || l.MaxProbeBytes < 8) return false;
@@ -112,6 +114,8 @@ internal sealed class MorningPakArchive()
 internal sealed class MorningTtdArchive()
     : LongTailArchive("Morning", "TTD", ".ttd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(".FRC"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 + 0x2C || l.MaxProbeBytes < 0x14) return false;

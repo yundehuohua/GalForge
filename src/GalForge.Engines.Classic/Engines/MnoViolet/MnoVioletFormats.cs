@@ -9,6 +9,8 @@ public sealed class HellGuideDatArchiveFormat()
     private const int NameWidth = 68;
     private const int Stride = 76;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 4 + Stride) return false;
@@ -47,6 +49,8 @@ public sealed class HellGuideDatArchiveFormat()
 
 public sealed class MnoVioletDifImageDecoder() : ClassicImage("image.mnoviolet.dif", "M no Violet DIF", "M no Violet", ".dif")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("dif\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x7C || s.Length < 0x7C || !Magic(s, "dif\0"u8)) return false;

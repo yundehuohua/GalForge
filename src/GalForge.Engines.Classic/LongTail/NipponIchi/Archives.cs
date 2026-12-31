@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class NipponCasn() : LongTailArchive("NipponIchi", "CASN", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CASN"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 8 && s.Length >= 8 && Magic(s, "CASN"u8) &&
         Table(s, l, 30, s.ReadUInt16BE(6), 22) <= s.Length;
@@ -30,6 +32,8 @@ internal sealed class NipponCasn() : LongTailArchive("NipponIchi", "CASN", ".dat
 
 internal sealed class NipponPsfs() : LongTailArchive("NipponIchi", "PSFS", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PS_FS_V1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 12 && s.Length >= 12 && Magic(s, "PS_FS_V1"u8) &&
         Table(s, l, 16, s.ReadInt32BE(8), 64) < s.Length;

@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class PsdImageDecoder()
     : ClassicImage("image.adobe.psd", "Adobe Photoshop PSD Image", "Adobe", ".psd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("8BPS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 26 || !Magic(s, "8BPS"u8)) return false;

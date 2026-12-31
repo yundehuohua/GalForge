@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class UnityBinIdxArchiveFormat()
     : ClassicFormat("archive.unity.binidx", "Unity BIN/IDX", "Unity", ".bin"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 16 || l.MaxProbeBytes < 16 || (s.Length & 15) != 0 ||
@@ -608,6 +610,8 @@ public sealed class UnitySpVmArchiveFormat()
 public sealed class UnityPMasterDatArchiveFormat()
     : ClassicArchive("archive.unity.pmaster", "Unity PMaster DAT", "Unity", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length <= 0x414 || l.MaxProbeBytes < 0x410) return false;

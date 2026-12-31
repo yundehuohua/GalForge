@@ -9,6 +9,8 @@ public sealed class KidDatRawArchiveFormat()
     private const int EntryCount = 4096;
     private const int TableSize = EntryCount * 8; // 0x8000
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < TableSize || TableSize > l.MaxIndexBytes || s.Length < TableSize + 1024L)
@@ -58,6 +60,8 @@ public sealed class KidP2tArchiveFormat()
         0x54, 0x49, 0x4D, 0x32, 0x04, 0x00, 0x01, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -15,6 +15,8 @@ internal sealed class MoonhirFpkArchive()
         return loaded.Length > 0 ? loaded : [0u];
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FPK\00100"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x10 || !Magic(s, "FPK\00100"u8))

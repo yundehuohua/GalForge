@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class BlackRainbowPakArchiveFormat()
     : ClassicArchive("archive.blackrainbow.pak", "BlackRainbow PAK", "BlackRainbow", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length <= 24) return false;
@@ -70,6 +72,8 @@ public sealed class BlackRainbowAdsArchiveFormat()
         }
         return [.. list];
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
@@ -183,6 +187,8 @@ public sealed class BlackRainbowAdsArchiveFormat()
 public sealed class BlackRainbowCcfArchiveFormat()
     : ClassicArchive("archive.blackrainbow.ccf", "BlackRainbow CCF", "BlackRainbow", ".pak", ".ccf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CCf\""u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 12 || limits.MaxProbeBytes < 12 || !Magic(s, "CCf\""u8)) return false;
@@ -239,6 +245,8 @@ public sealed class BlackRainbowCcfArchiveFormat()
 public sealed class BlackRainbowDatArchiveFormat()
     : ClassicArchive("archive.blackrainbow.dat", "BlackRainbow DAT", "BlackRainbow", ".dat", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 0x10 + 4 + 0x24 || limits.MaxProbeBytes < 0x10 + 4) return false;
@@ -315,6 +323,8 @@ public sealed class BlackRainbowDxPackArchiveFormat()
     : ClassicArchive("archive.blackrainbow.dxpack", "BlackRainbow DX PACK", "BlackRainbow", ".pak")
 {
     private const int MaxTreeDepth = 64;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACK"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
@@ -418,6 +428,8 @@ public sealed class BlackRainbowDxPackArchiveFormat()
 public sealed class BlackRainbowGspArchiveFormat()
     : ClassicArchive("archive.blackrainbow.gsp", "BlackRainbow GSP", "BlackRainbow", ".gsp", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 4 + 0x40 || limits.MaxProbeBytes < 4 + 0x40) return false;
@@ -609,6 +621,8 @@ public sealed class BlackRainbowSpPakArchiveFormat()
 
 public sealed class BlackRainbowBmdImageDecoder() : ClassicImage("image.blackrainbow.bmd", "BlackRainbow BMD", "BlackRainbow", ".bmd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("_BMD"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x14 && s.Length >= 0x14 && Magic(s, "_BMD"u8)
         && s.ReadUInt32LE(8) > 0 && s.ReadUInt32LE(12) > 0;
@@ -630,6 +644,8 @@ public sealed class BlackRainbowBmdImageDecoder() : ClassicImage("image.blackrai
 
 public sealed class BlackRainbowBmzImageDecoder() : ClassicImage("image.blackrainbow.bmz", "BlackRainbow BMZ", "BlackRainbow", ".bmz")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ZLC3"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 12 && s.Length >= 12 && Magic(s, "ZLC3"u8) && s.ReadUInt32LE(4) >= 14;
 

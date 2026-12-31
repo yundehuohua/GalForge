@@ -8,6 +8,8 @@ namespace GalForge.Engines.Classic;
 public sealed class NexasTpfArchiveFormat()
     : ClassicArchive("archive.nexas.tpf", "NeXAS TPF", "NeXAS", ".tpf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TPF FILE"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x10 || !Magic(s, "TPF FILE"u8)) return false;

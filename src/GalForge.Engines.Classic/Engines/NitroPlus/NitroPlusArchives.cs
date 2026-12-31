@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 // Nitro+ NPP
 public sealed class NitroPlusNppArchiveFormat() : ClassicArchive("archive.nitroplus.npp", "Nitro+ NPP", "Nitroplus", ".npp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("nitP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 8 + 0x90 || l.MaxProbeBytes < 8 || !Magic(s, "nitP"u8)) return false;
@@ -48,6 +50,8 @@ public sealed class NitroPlusNppArchiveFormat() : ClassicArchive("archive.nitrop
 // MAGI / Nitro+ unencrypted PAK (v3/v4)
 public sealed class MagiPakArchiveFormat() : ClassicArchive("archive.magi.pak", "MAGI / Nitro+ PAK", "Nitroplus", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x11A || l.MaxProbeBytes < 0x11A) return false;
@@ -146,6 +150,8 @@ public sealed class NitroPlusPakArchiveFormat()
             key = unchecked(key * 0x89 + (sbyte)b);
         return unchecked((uint)key);
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -317,6 +323,8 @@ public sealed class NitroPlusNpaSgArchiveFormat()
         if (hasZero) return Encoding.Unicode;
         return hasHigh ? Sjis : Encoding.ASCII;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -79,6 +79,8 @@ internal sealed class MiscBinArchive()
         return records.Count > 0;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadRecords(name, s, l, CancellationToken.None, out _);
 

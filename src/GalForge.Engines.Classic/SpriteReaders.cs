@@ -99,6 +99,8 @@ public abstract class SpriteReader(string id, string display, string family, par
 
 public sealed class PimgSpriteMetadataReader() : SpriteReader("metadata.psb.pimg", "PSB layers", "M2 PSB / E-mote", ".pimg", ".psb", ".mdf")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("PSB\0"u8, 0), U32("mdf\0"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 8 && (Magic(s, "PSB\0"u8) || Magic(s, "mdf\0"u8));
 
@@ -200,6 +202,8 @@ public sealed class ArtemisSpriteMetadataReader() : SpriteReader("metadata.artem
 
     private static readonly Regex ScenarioStageAttr = new("""\b(?:path\s*=\s*["']:|(?:speed|time|sync|ch|mx|my)\s*=)""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class CarriereArcArchiveFormat()
     : ClassicArchive("archive.carriere.arc", "Carriere Archive", "Carriere", ".arc")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x8F949B87u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 + 0x110 || l.MaxProbeBytes < 12) return false;
@@ -47,6 +49,8 @@ public sealed class CarriereArcArchiveFormat()
 public sealed class CarriereScenarioArcArchiveFormat()
     : ClassicArchive("archive.carriere.scenario", "Carriere Scenario Archive", "Carriere", ".arc")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0xB7BCADBEu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 20 || l.MaxProbeBytes < 20) return false;
@@ -109,6 +113,8 @@ public sealed class CarriereScenarioArcArchiveFormat()
 public sealed class CarriereCgdImageDecoder()
     : ClassicImage("image.carriere.cgd", "Carriere CGD Image", "Carriere", ".cgd")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00646763u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 0x14) return false;

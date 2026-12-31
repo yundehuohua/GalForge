@@ -243,6 +243,8 @@ internal sealed class FfaWa1Audio() : LongTailAudio("Ffa", "WA1", ".wa1")
 
 internal sealed class FfaWa2Audio() : LongTailAudio("Ffa", "WA2", ".wa2")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("APCM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x2D || l.MaxProbeBytes < 0x2C) return false;

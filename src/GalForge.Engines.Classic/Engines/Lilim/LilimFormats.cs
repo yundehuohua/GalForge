@@ -77,6 +77,8 @@ public sealed class LilimAosV1ArchiveFormat() : ClassicArchive("archive.lilim.ao
 public sealed class LilimAbmArchiveFormat()
     : ClassicArchive("archive.lilim.abm", "LiLiM ABM Multi-Frame", "LiLiM", ".abm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x46 || l.MaxProbeBytes < 0x46 || !Magic(s, "BM"u8)) return false;
@@ -163,6 +165,8 @@ public sealed class LilimFgaArchiveFormat()
 {
     private const int BlockSize = 0x318;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < BlockSize || l.MaxProbeBytes < 0x18) return false;
@@ -240,6 +244,8 @@ public sealed class LilimFgaArchiveFormat()
 public sealed class LilimAbmImageDecoder()
     : ClassicImage("image.lilim.abm", "LiLiM ABM", "LiLiM", ".abm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x46 || l.MaxProbeBytes < 0x46 || !Magic(s, "BM"u8)) return false;

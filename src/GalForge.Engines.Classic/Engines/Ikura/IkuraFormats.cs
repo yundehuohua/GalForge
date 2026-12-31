@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class DoSm2ArchiveFormat()
     : ClassicArchive("archive.ikura.sm2mpx10", "IKURA SM2MPX10", "IKURA GDL / D.O.", "")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SM2MPX10"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x34 && Magic(s, "SM2MPX10"u8) &&
         s.ReadUInt32LE(8) is > 0 and var count && count <= limits.MaxEntryCount &&
@@ -80,6 +82,8 @@ public sealed class IkuraTanImageDecoder()
     : ClassicImage("image.ikura.tan", "D.O. TAN Animation", "IKURA GDL / D.O.", ".tan")
 {
     private const int MaxTanFrames = 4096;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -232,6 +236,8 @@ public sealed class IkuraTanImageDecoder()
 public sealed class IkuraGgsImageDecoder()
     : ClassicImage("image.ikura.ggs", "D.O. GGS", "IKURA GDL / D.O.", ".ggs")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 8 || s.Length < 11) return false;
@@ -408,6 +414,8 @@ public sealed class IkuraGgsImageDecoder()
 public sealed class IkuraVrsDoImageDecoder()
     : ClassicImage("image.ikura.vrs", "D.O. VRS (DO)", "IKURA GDL / D.O.", ".vrs", ".do")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00004F44u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 12 || s.Length < 12 + 0x300 + 1) return false;
@@ -495,6 +503,8 @@ public sealed class IkuraVrsDoImageDecoder()
 public sealed class IkuraYgpImageDecoder()
     : ClassicImage("image.ikura.ygp", "IKURA GDL YGP", "IKURA GDL / D.O.", ".ygp")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00504759u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 12 || s.Length < 20) return false;

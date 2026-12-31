@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class G2GcexArchiveFormat()
     : ClassicArchive("archive.g2.gcex", "G2 GCEX", "G2", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GCEX"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x30 || !Magic(s, "GCEX"u8) || s.ReadUInt32LE(4) != 0) return false;
@@ -148,6 +150,8 @@ public sealed class G2GcexArchiveFormat()
 
 public sealed class G2BgraImageDecoder() : ClassicImage("image.g2.bgra", "G2 BGRA", "G2", ".bgra", ".argb", ".arg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BGRA"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x10 && s.Length >= 0x10 && Magic(s, "BGRA"u8)
         && s.ReadUInt32LE(4) == 0x08080808u && s.ReadUInt32LE(8) > 0 && s.ReadUInt32LE(12) > 0;

@@ -40,6 +40,8 @@ public sealed class MajiroRctImageDecoder() : ClassicImage("image.majiro.rct", "
         34, 18, 2, -14, -30
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < HeaderSize || s.Length < HeaderSize || !Magic(s, MagicBytes))

@@ -4,6 +4,9 @@ namespace GalForge.Engines.Classic;
 // SH System HXP (Him4/SHS6/Him5/SHS7)
 public sealed class SHSystemHxpArchiveFormat() : ClassicArchive("archive.shsystem.hxp", "SH System HXP", "SHSystem", ".hxp")
 {
+    public override FormatProbeHints ProbeHints =>
+        new(MagicDwordsLE: [U32("Him4"u8, 0), U32("SHS6"u8, 0), U32("Him5"u8, 0), U32("SHS7"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 8) return false;

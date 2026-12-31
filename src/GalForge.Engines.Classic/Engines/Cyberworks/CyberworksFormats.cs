@@ -9,6 +9,8 @@ namespace GalForge.Engines.Classic;
 public sealed class CyberworksAppArchiveFormat()
     : ClassicArchive("archive.cyberworks.app", "Cyberworks APPENDIX", "Cyberworks", ".appendix")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 24 || limits.MaxProbeBytes < 20) return false;
@@ -485,6 +487,8 @@ public sealed class CyberworksDataArchiveFormat()
 public sealed class CyberworksP8ArchiveFormat()
     : ClassicArchive("archive.cyberworks.p8", "Cyberworks P8 PAK", "Cyberworks", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 4 + 0x1C || limits.MaxProbeBytes < 4 + 0x1C) return false;
@@ -538,6 +542,8 @@ public sealed class CyberworksP8ArchiveFormat()
 
 public sealed class CyberworksTb1ImageDecoder() : ClassicImage("image.cyberworks.tb1", "Cyberworks TB1", "Cyberworks", ".tb1")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LEAF64K"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x14 && s.Length >= 0x18 && Magic(s, "LEAF64K"u8)
         && s.ReadUInt16LE(0x10) == 24 && s.ReadUInt16LE(0x0C) > 0 && s.ReadUInt16LE(0x0E) > 0;

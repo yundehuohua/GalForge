@@ -85,6 +85,8 @@ public sealed class LucifenLpkArchiveFormat()
         return map;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
         => Extension(name) && source.Length >= 8 && Magic(source, "LPK1"u8);
 

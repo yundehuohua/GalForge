@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class HuneXCbgImageDecoder() : ClassicImage("image.hunex.cbg", "HuneX CBG", "HuneX", ".cbg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CompressedBG_MT\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x30 && s.Length >= 0x30 && Magic(s, "CompressedBG_MT\0"u8)
         && s.ReadUInt32LE(0x10) > 0 && s.ReadUInt32LE(0x14) > 0 && s.ReadUInt32LE(0x18) > 0
@@ -176,6 +178,8 @@ public sealed class HuneXMzpImageDecoder()
         public byte[]? PaletteRgba { get; } = paletteRgba;
         public List<MzpSlice> Tiles { get; } = tiles;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("mrgd00"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

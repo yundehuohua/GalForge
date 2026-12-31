@@ -21,6 +21,8 @@ public sealed class CaramelBoxArc4ArchiveFormat() : ClassicArchive(
 {
     private readonly record struct Segment(long Offset, long Size);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARC4\0\0\x01\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 8 && s.Length >= 48 && Magic(s, "ARC4\0\0\x01\0"u8);
 
@@ -265,6 +267,8 @@ public sealed class CaramelBoxArc4ArchiveFormat() : ClassicArchive(
 public sealed class CaramelBoxArc3ArchiveFormat() : ClassicArchive(
     "archive.caramelbox.arc3", "Caramel BOX arc3", "Caramel BOX", ".bin", ".ar3", ".ac3")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("arc3"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 16 && s.Length >= 32 && Magic(s, "arc3"u8)
         && s.ReadUInt32BE(8) > 0 && s.ReadUInt32BE(28) != 0;

@@ -9,6 +9,8 @@ internal sealed class SpeedRecArchive()
         ".bmp", ".png", ".jpg", ".jpeg", ".tga", ".gif"
     };
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x34) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))

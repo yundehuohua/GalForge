@@ -14,6 +14,8 @@ internal sealed class AimsPackArchive()
         0x9D, 0x1D, 0xA2, 0xFC, 0x59, 0x09, 0xAA, 0xA4,
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 8 + EntrySize || l.MaxProbeBytes < 8 + EntrySize) return false;

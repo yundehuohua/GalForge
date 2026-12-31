@@ -130,6 +130,8 @@ internal sealed class MusicaPakArchive()
         return BinaryPrimitives.ReadUInt32LittleEndian(buf);
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 18)) return false;

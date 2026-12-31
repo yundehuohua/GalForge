@@ -204,6 +204,8 @@ public sealed class BishopGsaImageDecoder()
 {
     private static readonly Regex PartFileNameRe = new(@"\.G[01S]\d$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x4D428E8Cu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0xD8 || l.MaxProbeBytes < 0xD4 || s.ReadUInt32LE(0) != 0x4D428E8Cu) return false;

@@ -8,6 +8,8 @@ public sealed class SoftPalPacV1ArchiveFormat() : ClassicArchive("archive.softpa
 {
     private const int IndexOffset = 0x3FE;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < IndexOffset + 24 || l.MaxProbeBytes < IndexOffset + 40) return false;
@@ -139,6 +141,8 @@ public sealed class SoftpalVafsArchiveFormat()
         }
         return table;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("VAFSH"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

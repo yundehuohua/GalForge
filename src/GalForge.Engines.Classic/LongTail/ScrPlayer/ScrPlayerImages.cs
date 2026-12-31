@@ -51,6 +51,8 @@ internal sealed class ScrPlayerImg2Image()
         return unchecked((byte)(0xFD + d));
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IMG2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x12 || !Magic(s, "IMG2"u8)) return false;
@@ -294,6 +296,8 @@ internal sealed class ScrPlayerImgImage()
         int b = MapChannel(0, ctl) == 0xFD ? 4 : 0;
         return r | g | b;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IMG "u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class QlieAbmpArchiveFormat()
     : ClassicArchive("archive.qlie.abmp", "QLIE ABMP", "QLIE", ".b")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("abmp"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10 || !Magic(s, "abmp"u8)) return false;
@@ -189,6 +191,8 @@ public sealed class QlieAbmpArchiveFormat()
 public sealed class QlieAbmp7ArchiveFormat()
     : ClassicArchive("archive.qlie.abmp7", "QLIE ABMP7", "QLIE", ".b")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ABMP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 0x10 || !Magic(s, "ABMP"u8)) return false;
@@ -230,6 +234,8 @@ public sealed class QlieAbmpImageDecoder() : ClassicImage("image.qlie.abmp", "QL
 {
     private static ReadOnlySpan<byte> AbmpMagic => "ABMP6\0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(AbmpMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x10 || s.Length < 0x18 || !Magic(s, AbmpMagic))
@@ -266,6 +272,8 @@ public sealed class QlieAbmpImageDecoder() : ClassicImage("image.qlie.abmp", "QL
 
 public sealed class QlieArgbImageDecoder() : ClassicImage("image.qlie.argb", "QLIE ARGB", "QLIE", ".argb")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARGBSaveData1\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x19 || s.Length < 0x19 || !Magic(s, "ARGBSaveData1\0"u8)) return false;

@@ -19,6 +19,8 @@ public sealed class LightVnMcdatArchiveFormat() : ClassicArchive("archive.lightv
             data[i] ^= key[i % key.Length];
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 2 || s.Length > l.MaxIndexBytes) return false;
@@ -74,6 +76,8 @@ public sealed class LightVnMcdatArchiveFormat() : ClassicArchive("archive.lightv
 // LightVN VNDAT (ZIP + head/tail XOR)
 public sealed class LightVnVndatArchiveFormat() : ClassicArchive("archive.lightvn.vndat", "LightVN VNDAT", "LightVN", ".vndat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 22 || l.MaxProbeBytes < 4) return false;

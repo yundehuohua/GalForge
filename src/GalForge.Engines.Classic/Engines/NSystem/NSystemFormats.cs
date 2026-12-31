@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 // NSystem FJSYS
 public sealed class NSystemFjsysArchiveFormat() : ClassicArchive("archive.nsystem.fjsys", "NSystem FJSYS", "NSystem", ".bin", ".dat", ".fjsys")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FJSYS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x64 || l.MaxProbeBytes < 0x14 || !Magic(s, "FJSYS"u8)) return false;
@@ -80,6 +82,8 @@ public sealed class NSystemFjsysArchiveFormat() : ClassicArchive("archive.nsyste
 // NSystem MGD
 public sealed class NSystemMgdImageDecoder() : ClassicImage("image.nsystem.mgd", "NSystem MGD", "NSystem", ".mgd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MGD "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x1C || !Magic(s, "MGD "u8)) return false;

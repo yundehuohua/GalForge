@@ -7,6 +7,8 @@ public sealed class YuRisYcgImageDecoder() : ClassicImage("image.yuris.ycg", "YU
 {
     private static ReadOnlySpan<byte> YcgMagic => "YCG\0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(YcgMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x38
         && s.Length >= 0x38
@@ -59,6 +61,8 @@ public sealed class YuRisYcgImageDecoder() : ClassicImage("image.yuris.ycg", "YU
 
 public sealed class YuRisYdgImageDecoder() : ClassicImage("image.yuris.ydg", "YU-RIS YDG", "YU-RIS", ".ydg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YDG\0YU-RIS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x30 && s.Length >= 0x30 && Magic(s, "YDG\0YU-RIS"u8)
         && s.ReadUInt16LE(0x20) > 0 && s.ReadUInt16LE(0x22) > 0;

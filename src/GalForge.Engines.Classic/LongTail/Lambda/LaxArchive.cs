@@ -7,6 +7,8 @@ internal sealed class LambdaLaxArchive()
     private const int FooterSize = 0x28;
     private const int EntrySize = 0x128;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("$LapH__"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 8) return false;

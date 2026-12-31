@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class YoxArchiveFormat()
     : ClassicArchive("archive.yox.dat", "YOX ADV+++", "YOX", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YOX\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x18 || !Magic(s, "YOX\0"u8)) return false;
@@ -87,6 +89,8 @@ public sealed class AvcDatArchiveFormat()
         }
         return [.. list];
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -188,6 +192,8 @@ public sealed class AvcDatArchiveFormat()
 public sealed class SystemEpsilonPackDatArchiveFormat()
     : ClassicArchive("archive.systemepsilon.packdat", "SYSTEM-epsilon PACKDAT", "SystemEpsilon", ".pak", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACKDAT."u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x10 || !Magic(s, "PACKDAT."u8)) return false;
@@ -250,6 +256,8 @@ public sealed class SystemEpsilonPackDatArchiveFormat()
 public sealed class SPackArchiveFormat()
     : ClassicArchive("archive.spack.dat", "SPack DAT", "SPack", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SPack\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x50 || l.MaxProbeBytes < 0x18 || !Magic(s, "SPack\0"u8)) return false;

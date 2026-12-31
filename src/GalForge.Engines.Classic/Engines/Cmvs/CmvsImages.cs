@@ -9,6 +9,8 @@ public sealed class CmvsMsk0ImageDecoder() : ClassicImage("image.cmvs.msk0", "CM
 {
     private static ReadOnlySpan<byte> MskMagic => "MSK0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(MskMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x10 || s.Length < 0x10 || !Magic(s, MskMagic))
@@ -49,6 +51,8 @@ public sealed class CmvsPb2ImageDecoder() : ClassicImage("image.cmvs.pb2", "CMVS
     private const int HeaderSize = 0x20;
     private const int TailKeySize = 27;
     private static ReadOnlySpan<byte> Pb2Magic => "PB2A"u8;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Pb2Magic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 8 && s.Length >= HeaderSize + TailKeySize && Magic(s, Pb2Magic);
@@ -284,6 +288,8 @@ public sealed class CmvsPb2ImageDecoder() : ClassicImage("image.cmvs.pb2", "CMVS
 
 public sealed class CmvsPsbImageDecoder() : ClassicImage("image.cmvs.psb", "CMVS PSB", "CMVS", ".psb")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PSBP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 0x14 && s.Length >= 0x27 && Magic(s, "PSBP"u8);
 

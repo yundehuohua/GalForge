@@ -7,6 +7,8 @@ public abstract class FixedRecordArchive(string id, string display, string famil
 {
     private readonly byte[] _signature = Encoding.ASCII.GetBytes(signature);
     protected virtual long RecordCount(IBinarySource s) => s.ReadUInt32LE(countAt);
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(_signature);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= start + stride && Magic(s, _signature) &&
         RecordCount(s) is > 0 and var count && count <= limits.MaxEntryCount &&
@@ -113,6 +115,8 @@ public sealed class KidLnkArchiveFormat() : FixedRecordArchive(
 public sealed class RealLiveNwkArchiveFormat() : FixedRecordArchive(
     "archive.reallive.nwk", "RealLive NWK", "RealLive", "", 0, 4, 12, ".nwk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || !base.Matches(name, s, limits)) return false;
@@ -165,6 +169,8 @@ public sealed class MagesMpkArchiveFormat() : FixedRecordArchive(
 public sealed class AosArchiveFormat() : FixedRecordArchive(
     "archive.aos", "AOS", "AOS", "\0\0\0\0", 8, 273, 40, ".aos")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || !base.Matches(name, s, limits)) return false;

@@ -24,6 +24,8 @@ public sealed class EvbArchiveFormat()
     private const byte NodeTypeFolder = 3;
     private const string DefaultFolderPrefix = "%DEFAULT FOLDER%";
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("EVB\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < HeaderSize + MainNodePrefixSize || !Magic(s, "EVB\0"u8))

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class AbogadoKgImage()
     : ClassicImage("image.abogado.kg", "AbogadoPowers KG Image", "Abogado", ".kg")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x0202474Bu, 0x0102474Bu, 0x0200474Bu, 0x0100474Bu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x30) return false;

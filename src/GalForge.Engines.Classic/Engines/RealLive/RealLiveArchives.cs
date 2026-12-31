@@ -60,6 +60,8 @@ public sealed class RealLiveKoeArchiveFormat() : ClassicArchive("archive.realliv
         0x78, 0x87, 0x79, 0x86, 0x7A, 0x85, 0x7B, 0x84, 0x7C, 0x83, 0x7D, 0x82, 0x7E, 0x81, 0x7F, 0x80
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("KOEPAC\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x1C || !Magic(s, "KOEPAC\0"u8)) return false;
@@ -174,6 +176,8 @@ public sealed class RealLiveKoeArchiveFormat() : ClassicArchive("archive.realliv
 // RealLive SEEN (PACL)
 public sealed class RealLiveSeenArchiveFormat() : ClassicArchive("archive.reallive.seen", "RealLive SEEN", "RealLive", ".txt")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACL"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x14 || !Magic(s, "PACL"u8)) return false;

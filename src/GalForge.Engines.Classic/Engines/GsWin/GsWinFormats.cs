@@ -8,6 +8,8 @@ namespace GalForge.Engines.Classic;
 public sealed class GsWinDataPack5ArchiveFormat()
     : ClassicArchive("archive.gswin.datapack5", "GsPack DataPack5", "GsWin / GsPack", ".pak", ".dat", ".pa_")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("Data"u8, 0), U32("GsPa"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x48 &&
         (Magic(s, "DataPack5"u8) || Magic(s, "GsPack5"u8) || Magic(s, "GsPack4"u8)) &&
@@ -69,6 +71,8 @@ public sealed class GsWinSymbolDatArchiveFormat()
 {
     private const int HeaderMinSize = 0xD0;
     private const int EntryStride = 0x18;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GsSYMBOL5BINDATA"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -141,6 +145,8 @@ public sealed class GswSysArchiveFormat()
 {
     private const int HeaderSize = 0x1C;
     private const int EntryStride = 0x28;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GswSys PACK 2.0"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class IsmIsa() : LongTailArchive("Ism", "ISA", ".isa")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ISM "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 16 && s.Length >= 16 &&
         (Magic(s, "ISM ARCHIVED"u8) || Magic(s, "ISM ENGLISH "u8)) &&

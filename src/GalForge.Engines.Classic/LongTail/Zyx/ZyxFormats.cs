@@ -6,6 +6,8 @@ internal sealed class ZyxBdfArchive()
 {
     private sealed record BdfFrame(int Number, long Offset, long Size, int Width, int Height, bool Incremental);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x20) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))
@@ -189,6 +191,8 @@ internal sealed class ZyxBdfArchive()
 internal sealed class ZyxMtlImage()
     : ClassicImage("image.zyx.mtl", "Zyx MTL Image", "Zyx", ".mtl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("METAL"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x38 || l.MaxProbeBytes < 0x2C || !Magic(s, "METAL"u8))
@@ -321,6 +325,8 @@ internal sealed class ZyxMtlImage()
 internal sealed class ZyxSplImage()
     : ClassicImage("image.zyx.spl", "Zyx SPL Image", "Zyx", ".spl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 6) ||
@@ -453,6 +459,8 @@ internal sealed class ZyxSplImage()
 internal sealed class ZyxXmgImage()
     : ClassicImage("image.zyx.xmg", "Zyx XMG Image", "Zyx", ".xmg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 12 + 0x300 + 1) ||

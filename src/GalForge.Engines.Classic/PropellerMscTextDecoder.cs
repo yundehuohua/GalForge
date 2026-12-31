@@ -20,6 +20,8 @@ public sealed class PropellerMscTextDecoder()
 
     private readonly record struct Header(int CodeStart, int Table1Bytes, int Table2Bytes);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < HeaderSize + 4 || limits.MaxProbeBytes < 14) return false;

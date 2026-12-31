@@ -10,6 +10,8 @@ public sealed class MalieLibUArchiveFormat()
     private const int MaxDirs = 4096;
     private const int RecordSize = 0x50;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LIBU"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 + RecordSize || l.MaxProbeBytes < 16 || !Magic(s, "LIBU"u8)) return false;

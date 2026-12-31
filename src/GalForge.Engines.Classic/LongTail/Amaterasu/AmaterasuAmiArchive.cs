@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class AmaterasuAmiArchive()
     : LongTailArchive("Amaterasu", "AMI", ".ami", ".amr")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AMI\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 32 || l.MaxProbeBytes < 16 || !Magic(s, "AMI\0"u8)) return false;

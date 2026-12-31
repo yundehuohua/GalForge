@@ -9,6 +9,8 @@ public sealed class MgfImageDecoder()
 {
     private static ReadOnlySpan<byte> PngSignature => [137, 80, 78, 71, 13, 10, 26, 10];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MalieGF\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 8 + 33 || !Magic(s, "MalieGF\0"u8) || s.ReadUInt32BE(8) != 13 || !Magic(s, "IHDR"u8, 12))

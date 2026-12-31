@@ -64,6 +64,8 @@ internal sealed class DogenzakaBinArchive()
         return records.Count > 0;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadRecords(name, s, l, CancellationToken.None, out _);
 
@@ -131,6 +133,8 @@ internal sealed class DogenzakaGamedatArchive()
         items = list;
         return items.Count > 0;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadItems(name, s, l, CancellationToken.None, out _);

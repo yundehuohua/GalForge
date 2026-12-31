@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class Hg3ImageDecoder() : ClassicImage("image.catsystem2.hg3", "HG-3", "CatSystem2", ".hg3")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("HG-3"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 8 && s.Length >= 12 && Magic(s, "HG-3"u8) && s.ReadUInt32LE(4) == 12;
 

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class BgiArcArchiveFormat() : ClassicArchive("archive.bgi.arc", "BGI ARC", "BGI / Ethornell", ".arc")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("Pack"u8, 0), U32("BURI"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 16 && (Magic(s, "PackFile    "u8) || Magic(s, "BURIKO ARC20"u8));
 
@@ -42,6 +44,8 @@ public sealed class BgiArcArchiveFormat() : ClassicArchive("archive.bgi.arc", "B
 
 public sealed class ArtemisPfsArchiveFormat() : ClassicArchive("archive.artemis.pfs", "Artemis PFS", "Artemis", ".pfs")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("pf"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 11 && Magic(s, "pf"u8) && s.ReadUInt8(2) is 50 or 54 or 56;
 
@@ -74,6 +78,8 @@ public sealed class ArtemisPfsArchiveFormat() : ClassicArchive("archive.artemis.
 
 public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc", "WillPlus ARC", "AdvHD / WillPlus", ".arc", ".ar2")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 20) return false;
@@ -243,6 +249,8 @@ public sealed class AdvHdArcArchiveFormat() : ClassicArchive("archive.advhd.arc"
 
 public sealed class SiglusPckArchiveFormat() : ClassicArchive("archive.siglus.pck", "Siglus Scene PCK / OVK", "SiglusEngine", ".pck", ".ovk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 20) return false;
