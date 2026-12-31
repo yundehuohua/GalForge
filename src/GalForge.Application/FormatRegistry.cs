@@ -461,7 +461,7 @@ public sealed class FormatRegistry
             result = probe.Probe(name, source, limits);
             return result.IsMatch;
         }
-        catch
+        catch (Exception ex) when (ex is not OperationCanceledException and not OutOfMemoryException)
         {
             // Keep probing other candidates when a single probe rejects malformed data.
             result = null!;

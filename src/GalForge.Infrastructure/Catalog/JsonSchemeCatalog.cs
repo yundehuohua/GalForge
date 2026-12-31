@@ -7,7 +7,7 @@ using GalForge.Infrastructure.IO;
 
 namespace GalForge.Infrastructure.Catalog;
 
-public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISchemeOverrideSources, IDisposable
+public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISchemeOverrideSources, ISchemeCatalogHealth, IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,9 +25,13 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         public long Generation { get; } = generation;
     }
 
+    private sealed record PersonalState(UserKeyOverride[] Overrides, string? Error = null, string? BackupPath = null);
+
     private sealed record CatalogSnapshot(
         SchemeCatalogDocument BaseBuiltIn,
-        UserKeyOverride[] PersonalOverrides,
+        PersonalState Personal,
+        SkippedSchemePack[] SkippedPacks,
+        PackOverrideEntry[] PackEntries,
         JsonSchemePackStore.LoadedSchemePack[] LoadedPacks,
         SchemeCatalogDocument EffectiveBuiltIn,
         UserKeyOverride[] EffectiveOverrides,
@@ -55,7 +59,11 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
     }
 
     public SchemeCatalogDocument BuiltIn => _snapshot.EffectiveBuiltIn;
-    public IReadOnlyList<UserKeyOverride> PersonalUserOverrides => _snapshot.PersonalOverrides;
+    public IReadOnlyList<UserKeyOverride> PersonalUserOverrides => _snapshot.Personal.Overrides;
+    public string? UserOverridesLoadError => _snapshot.Personal.Error;
+    public string? CorruptUserOverridesBackupPath => _snapshot.Personal.BackupPath;
+    public IReadOnlyList<PackOverrideEntry> PackProvidedOverrideEntries => _snapshot.PackEntries;
+    public IReadOnlyList<SkippedSchemePack> GetSkippedPacks() => _snapshot.SkippedPacks;
     public IReadOnlyList<UserKeyOverride> PackProvidedOverrides => _snapshot.PackOverrides;
     public IReadOnlyList<UserKeyOverride> UserOverrides => _snapshot.EffectiveOverrides;
 
@@ -66,9 +74,9 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         string? userOverridesPath = null,
         string? schemePacksDirectory = null)
     {
-        _snapshot = BuildSnapshot(EmptyCatalog, [], [], 0);
+        _snapshot = BuildSnapshot(EmptyCatalog, new([]), ([], []), 0);
         _builtInPath = builtInPath ?? GalForgePaths.BuiltInCatalog;
-        _userOverridesPath = userOverridesPath ?? Path.Combine(GalForgePaths.UserDataDirectory, "schemes.user.json");
+        _userOverridesPath = Path.GetFullPath(userOverridesPath ?? Path.Combine(GalForgePaths.UserDataDirectory, "schemes.user.json"));
         if (!string.IsNullOrWhiteSpace(schemePacksDirectory))
         {
             _packStore = JsonSchemePackStore.FromPacksDirectory(schemePacksDirectory);
@@ -92,10 +100,11 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
 
     public IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> GetInstalledEngineSchemes() => _snapshot.InstalledEngineSchemes;
 
-    private EngineSchemeSnapshot UpdatePacks(IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> packs)
+    private EngineSchemeSnapshot UpdatePacks(
+        (JsonSchemePackStore.LoadedSchemePack[] Packs, SkippedSchemePack[] Skipped) packs)
     {
         var current = _snapshot;
-        var next = BuildSnapshot(current.BaseBuiltIn, current.PersonalOverrides, packs,
+        var next = BuildSnapshot(current.BaseBuiltIn, current.Personal, packs,
             current.InstalledEngineSchemes.Generation + 1);
         _snapshot = next;
         return next.InstalledEngineSchemes;
@@ -104,41 +113,45 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
     public async ValueTask ReloadAsync(CancellationToken cancellationToken = default)
     {
         EngineSchemeSnapshot engineSchemes;
+        Exception? builtInError = null;
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
-            SchemeCatalogDocument newBuiltIn = _snapshot.BaseBuiltIn;
-            if (File.Exists(_builtInPath))
+            var current = _snapshot;
+            SchemeCatalogDocument builtIn = current.BaseBuiltIn;
+            try
             {
-                await using var stream = File.OpenRead(_builtInPath);
-                var doc = await JsonSerializer.DeserializeAsync<SchemeCatalogDocument>(stream, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
-                if (doc is null || doc.SchemaVersion != 1 || doc.Schemes is null)
+                if (File.Exists(_builtInPath))
                 {
-                    throw new InvalidDataException($"Invalid built-in scheme catalog in '{_builtInPath}'.");
+                    await using var stream = File.OpenRead(_builtInPath);
+                    var doc = await JsonSerializer.DeserializeAsync<SchemeCatalogDocument>(stream, JsonOptions, cancellationToken)
+                        .ConfigureAwait(false);
+                    if (doc is null || doc.SchemaVersion != 1 || doc.Schemes is null || doc.Schemes.Any(x => x is null))
+                        throw new InvalidDataException($"Invalid built-in scheme catalog in '{_builtInPath}'.");
+                    builtIn = doc;
                 }
-                newBuiltIn = doc;
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+            {
+                // Preserve the prior built-in catalog and report the error after publishing other sources.
+                builtInError = ex;
             }
 
-            UserKeyOverride[] newOverrides = [];
-            if (File.Exists(_userOverridesPath))
+            PersonalState personal;
+            try
             {
-                await using var stream = File.OpenRead(_userOverridesPath);
-                var list = await JsonSerializer.DeserializeAsync<List<UserKeyOverride>>(stream, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
-                if (list is null)
-                {
-                    throw new InvalidDataException($"Invalid user overrides file in '{_userOverridesPath}'.");
-                }
-                newOverrides = list.Where(static x => x is not null && !string.IsNullOrWhiteSpace(x.Id)).ToArray();
+                personal = await ReadPersonalAsync(locked: false, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+            {
+                personal = new([], ex.Message);
             }
 
-            var loadedPacks = _packStore.LoadAll(cancellationToken);
-            var nextSnapshot = BuildSnapshot(newBuiltIn, newOverrides, loadedPacks, _snapshot.InstalledEngineSchemes.Generation + 1);
-            // Single atomic snapshot swap so readers never see mixed-generation state.
-            _snapshot = nextSnapshot;
-            engineSchemes = nextSnapshot.InstalledEngineSchemes;
+            var packs = _packStore.LoadAllWithDiagnostics(cancellationToken);
+            var next = BuildSnapshot(builtIn, personal, packs, current.InstalledEngineSchemes.Generation + 1);
+            _snapshot = next;
+            engineSchemes = next.InstalledEngineSchemes;
         }
         finally
         {
@@ -146,6 +159,8 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         }
 
         EngineSchemesChanged?.Invoke(engineSchemes);
+        if (builtInError is not null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(builtInError);
     }
 
     public Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite = false)
@@ -160,8 +175,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             result = _packStore.ImportPack(filePath, overwrite, out collision, out var loadedPacks);
-            if (result.IsSuccess)
-                changedSchemes = UpdatePacks(loadedPacks);
+            if (loadedPacks is { } packs) changedSchemes = UpdatePacks(packs);
         }
         finally
         {
@@ -185,8 +199,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
             result = _packStore.RemovePack(packId, out var loadedPacks);
-            if (result.IsSuccess && result.Value)
-                changedSchemes = UpdatePacks(loadedPacks);
+            if (loadedPacks is { } packs) changedSchemes = UpdatePacks(packs);
         }
         finally
         {
@@ -208,7 +221,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
-            engineSchemes = UpdatePacks(_packStore.LoadAll());
+            engineSchemes = UpdatePacks(_packStore.LoadAllWithDiagnostics());
         }
         finally
         {
@@ -218,40 +231,45 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         EngineSchemesChanged?.Invoke(engineSchemes);
     }
 
-    public async ValueTask SaveUserOverrideAsync(UserKeyOverride keyOverride, CancellationToken cancellationToken = default)
+    public ValueTask SaveUserOverrideAsync(UserKeyOverride keyOverride, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(keyOverride);
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return MutatePersonalAsync(next =>
         {
-            ObjectDisposedException.ThrowIf(IsDisposed, this);
-            var current = _snapshot;
-            var next = current.PersonalOverrides.ToList();
             int idx = next.FindIndex(x => string.Equals(x.Id, keyOverride.Id, StringComparison.OrdinalIgnoreCase));
             if (idx >= 0) next[idx] = keyOverride;
             else next.Add(keyOverride);
-
-            await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = WithPersonalOverrides(current, next.ToArray());
-        }
-        finally
-        {
-            _gate.Release();
-        }
+        }, cancellationToken);
     }
 
-    public async ValueTask RemoveUserOverrideAsync(string overrideId, CancellationToken cancellationToken = default)
+    public ValueTask RemoveUserOverrideAsync(string overrideId, CancellationToken cancellationToken = default)
+        => MutatePersonalAsync(next => next.RemoveAll(x =>
+            string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase)), cancellationToken);
+
+    private FileStream AcquireUserOverridesLock(CancellationToken cancellationToken)
+        => JsonSchemePackStore.AcquireDirectoryLock(Path.GetDirectoryName(_userOverridesPath)!,
+            ".schemes.user.lock", cancellationToken);
+
+    private async ValueTask MutatePersonalAsync(Action<List<UserKeyOverride>> mutate, CancellationToken cancellationToken)
     {
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             ObjectDisposedException.ThrowIf(IsDisposed, this);
-            var current = _snapshot;
-            var next = current.PersonalOverrides
-                .Where(x => !string.Equals(x.Id, overrideId, StringComparison.OrdinalIgnoreCase))
-                .ToList();
+            using var lease = AcquireUserOverridesLock(cancellationToken);
+            var personal = await ReadPersonalAsync(locked: true, cancellationToken).ConfigureAwait(false);
+            if (personal.Error is not null)
+            {
+                _snapshot = WithPersonalOverrides(_snapshot, personal);
+                throw new InvalidDataException($"Refusing to overwrite '{_userOverridesPath}'. {personal.Error}" +
+                    (personal.BackupPath is null ? "" : $" Backup: {personal.BackupPath}"));
+            }
+
+            var next = personal.Overrides.ToList();
+            mutate(next);
+            var updated = WithPersonalOverrides(_snapshot, new(next.ToArray()));
             await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = WithPersonalOverrides(current, next.ToArray());
+            _snapshot = updated;
         }
         finally
         {
@@ -303,7 +321,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         List<UserKeyOverride>? parsed;
         try
         {
-            using var doc = JsonDocument.Parse(raw);
+            using var doc = JsonDocument.Parse(raw.AsMemory(raw.AsSpan().StartsWith(System.Text.Encoding.UTF8.Preamble) ? 3 : 0));
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
             {
                 parsed = JsonSerializer.Deserialize<List<UserKeyOverride>>(doc.RootElement.GetRawText(), JsonOptions);
@@ -350,29 +368,29 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
             return Result<int>.Fail(DiagnosticCode.MalformedData, "未在 JSON 中找到有效的密钥条目（需要 engineId 和非空 parameters）。", jsonFilePath);
         }
 
-        await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            ObjectDisposedException.ThrowIf(IsDisposed, this);
-            var current = _snapshot;
-            var next = current.PersonalOverrides.ToList();
-            foreach (var entry in valid)
+            await MutatePersonalAsync(next =>
             {
-                int idx = next.FindIndex(x =>
-                    string.Equals(x.Id, entry.Id, StringComparison.OrdinalIgnoreCase) ||
-                    (string.Equals(x.EngineId, entry.EngineId, StringComparison.OrdinalIgnoreCase) &&
-                     string.Equals(x.MatchGameFolder ?? string.Empty, entry.MatchGameFolder ?? string.Empty, StringComparison.OrdinalIgnoreCase)));
-                if (idx >= 0) next[idx] = entry;
-                else next.Add(entry);
-            }
-
-            await PersistUserOverridesAsync(next, cancellationToken).ConfigureAwait(false);
-            _snapshot = WithPersonalOverrides(current, next.ToArray());
+                foreach (var entry in valid)
+                {
+                    int idx = next.FindIndex(x =>
+                        string.Equals(x.Id, entry.Id, StringComparison.OrdinalIgnoreCase) ||
+                        (string.Equals(x.EngineId, entry.EngineId, StringComparison.OrdinalIgnoreCase) &&
+                         string.Equals(x.MatchGameFolder ?? string.Empty, entry.MatchGameFolder ?? string.Empty, StringComparison.OrdinalIgnoreCase)));
+                    if (idx >= 0) next[idx] = entry;
+                    else next.Add(entry);
+                }
+            }, cancellationToken).ConfigureAwait(false);
             return Result<int>.Ok(valid.Count);
         }
-        finally
+        catch (InvalidDataException ex)
         {
-            _gate.Release();
+            return Result<int>.Fail(DiagnosticCode.MalformedData, ex.Message, _userOverridesPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Result<int>.Fail(DiagnosticCode.IoError, ex.Message, _userOverridesPath);
         }
     }
 
@@ -384,15 +402,16 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
             return Result<int>.Fail(DiagnosticCode.IoError, "导出路径为空。");
         }
 
-        var snapshot = _snapshot.PersonalOverrides;
+        var snapshot = _snapshot.Personal.Overrides;
         string fullOut = Path.GetFullPath(outputJsonPath);
         string? dir = Path.GetDirectoryName(fullOut);
         string tempPath = fullOut + $".{Guid.NewGuid():N}.tmp";
         try
         {
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            await using (var fs = File.Create(tempPath))
+            await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                GalForgePaths.SetPrivateFilePermissions(tempPath);
                 await JsonSerializer.SerializeAsync(fs, snapshot, JsonOptions, cancellationToken).ConfigureAwait(false);
                 await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
@@ -428,7 +447,7 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
             }
         }
 
-        ApplyOverrideTiers(dict, snapshot.PersonalOverrides, folderName);
+        ApplyOverrideTiers(dict, snapshot.Personal.Overrides, folderName);
 
         return extraKeys is null ? dict : new CompositeKeyMaterialProvider(extraKeys, dict);
     }
@@ -467,25 +486,26 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         }
     }
 
-    private static CatalogSnapshot WithPersonalOverrides(CatalogSnapshot current, UserKeyOverride[] personal)
-        => current with
+    private static CatalogSnapshot WithPersonalOverrides(CatalogSnapshot current, PersonalState personal)
+    {
+        var entries = VisiblePackEntries(personal.Overrides, current.LoadedPacks);
+        return current with
         {
-            PersonalOverrides = personal,
-            EffectiveOverrides = MergeOverrides(personal, current.PackOverrides)
+            Personal = personal,
+            PackEntries = entries,
+            EffectiveOverrides = MergeOverrides(personal.Overrides, entries)
         };
+    }
 
     private CatalogSnapshot BuildSnapshot(
-        SchemeCatalogDocument baseBuiltIn,
-        UserKeyOverride[] personalOverrides,
-        IReadOnlyList<JsonSchemePackStore.LoadedSchemePack> loadedPacks, long generation)
+        SchemeCatalogDocument baseBuiltIn, PersonalState personal,
+        (JsonSchemePackStore.LoadedSchemePack[] Packs, SkippedSchemePack[] Skipped) loaded, long generation)
     {
-        JsonSchemePackStore.LoadedSchemePack[] packsArray = loadedPacks is JsonSchemePackStore.LoadedSchemePack[] arr
-            ? arr
-            : loadedPacks.ToArray();
-
+        var packsArray = loaded.Packs;
         SchemeCatalogDocument effectiveBuiltIn = MergeBuiltInSchemes(baseBuiltIn, packsArray);
         UserKeyOverride[] packOverrides = packsArray.SelectMany(static p => p.Document.Overrides ?? []).ToArray();
-        UserKeyOverride[] effectiveOverrides = MergeOverrides(personalOverrides, packOverrides);
+        var entries = VisiblePackEntries(personal.Overrides, packsArray);
+        UserKeyOverride[] effectiveOverrides = MergeOverrides(personal.Overrides, entries);
         SchemePackSummary[] summaries = packsArray.Select(static p => p.Summary).ToArray();
         IReadOnlyDictionary<string, JsonElement>[] engineSchemes = packsArray
             .Where(static p => p.Document.EngineSchemes is { Count: > 0 })
@@ -494,7 +514,9 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
 
         return new CatalogSnapshot(
             baseBuiltIn,
-            personalOverrides,
+            personal,
+            loaded.Skipped,
+            entries,
             packsArray,
             effectiveBuiltIn,
             effectiveOverrides,
@@ -551,12 +573,18 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         return baseBuiltIn with { Schemes = merged };
     }
 
-    private static UserKeyOverride[] MergeOverrides(UserKeyOverride[] personal, UserKeyOverride[] fromPacks)
+    private static PackOverrideEntry[] VisiblePackEntries(UserKeyOverride[] personal,
+        JsonSchemePackStore.LoadedSchemePack[] packs)
     {
-        if (fromPacks.Length == 0) return personal;
+        if (packs.Length == 0) return [];
         var personalIds = personal.Select(static x => x.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return [.. personal, .. fromPacks.Where(x => !personalIds.Contains(x.Id))];
+        return packs.SelectMany(static p => p.Document.Overrides ?? [], static (pack, item) =>
+                new PackOverrideEntry(item, pack.Summary.PackId, pack.Summary.Name))
+            .Where(x => !personalIds.Contains(x.Override.Id)).ToArray();
     }
+
+    private static UserKeyOverride[] MergeOverrides(UserKeyOverride[] personal, PackOverrideEntry[] fromPacks)
+        => fromPacks.Length == 0 ? personal : [.. personal, .. fromPacks.Select(static x => x.Override)];
 
     private static void ApplyOverride(DictionaryKeyMaterialProvider target, UserKeyOverride item)
     {
@@ -575,23 +603,119 @@ public sealed class JsonSchemeCatalog : ISchemeCatalog, ISchemePackCatalog, ISch
         }
     }
 
-    private async ValueTask PersistUserOverridesAsync(List<UserKeyOverride> list, CancellationToken cancellationToken)
+    private async ValueTask<PersonalState> ReadPersonalAsync(bool locked, CancellationToken cancellationToken)
     {
-        string? dir = Path.GetDirectoryName(_userOverridesPath);
-        if (!string.IsNullOrEmpty(dir))
+        JsonSchemePackStore.CheckPath(_userOverridesPath);
+        FileStream stream;
+        try
         {
-            Directory.CreateDirectory(dir);
+            stream = new FileStream(_userOverridesPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                65536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new([]);
         }
 
+        await using (stream)
+        {
+            try
+            {
+                var list = await JsonSerializer.DeserializeAsync<UserKeyOverride[]>(stream, JsonOptions, cancellationToken)
+                    .ConfigureAwait(false);
+                if (list is null) throw new InvalidDataException("User overrides must be a JSON array.");
+                return new(list.Where(static x => x is not null && !string.IsNullOrWhiteSpace(x.Id)).ToArray());
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException)
+            {
+                try
+                {
+                    // Normal reloads are read-only. Serialize recovery and recheck in case another
+                    // process repaired the file between the failed read and acquiring the lock.
+                    if (!locked)
+                    {
+                        using var lease = AcquireUserOverridesLock(cancellationToken);
+                        return await ReadPersonalAsync(locked: true, cancellationToken).ConfigureAwait(false);
+                    }
+                    string backup = await BackupCorruptOverridesAsync(stream, cancellationToken).ConfigureAwait(false);
+                    return new([], ex.Message, backup);
+                }
+                catch (Exception backupError) when (backupError is IOException or UnauthorizedAccessException or
+                                                   InvalidDataException or NotSupportedException)
+                {
+                    return new([], $"{ex.Message} Backup failed: {backupError.Message}");
+                }
+            }
+        }
+    }
+
+    private async ValueTask<string> BackupCorruptOverridesAsync(FileStream source, CancellationToken cancellationToken)
+    {
+        string directory = Path.GetDirectoryName(_userOverridesPath)!;
+        string prefix = Path.GetFileName(_userOverridesPath) + ".corrupt-";
+        DateTime modified = File.GetLastWriteTimeUtc(source.SafeFileHandle);
+        foreach (var file in new DirectoryInfo(directory).EnumerateFiles("*.bak"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!file.Name.StartsWith(prefix, StringComparison.Ordinal) || file.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                file.Length != source.Length || file.LastWriteTimeUtc != modified) continue;
+
+            // A timestamp collision must not prevent backup of different bytes.
+            using var previous = file.OpenRead();
+            source.Position = 0;
+            if (SameContents(source, previous, cancellationToken)) return file.FullName;
+        }
+
+        string suffix = Guid.NewGuid().ToString("N")[..6];
+        string backup = FormattableString.Invariant($"{_userOverridesPath}.corrupt-{DateTime.UtcNow:yyyyMMddHHmmss}-{suffix}.bak");
+        string temp = Path.Combine(directory, $".{Guid.NewGuid():N}.tmp");
+        var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            await using (output)
+            {
+                GalForgePaths.SetPrivateFilePermissions(temp);
+                source.Position = 0;
+                await source.CopyToAsync(output, cancellationToken).ConfigureAwait(false);
+            }
+            File.SetLastWriteTimeUtc(temp, modified);
+            File.Move(temp, backup);
+            return backup;
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+    }
+
+    private static bool SameContents(Stream left, Stream right, CancellationToken cancellationToken)
+    {
+        Span<byte> a = stackalloc byte[4096];
+        Span<byte> b = stackalloc byte[4096];
+        int n;
+        while ((n = left.Read(a)) > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            right.ReadExactly(b[..n]);
+            if (!a[..n].SequenceEqual(b[..n])) return false;
+        }
+        return right.ReadByte() == -1;
+    }
+
+    private async ValueTask PersistUserOverridesAsync(List<UserKeyOverride> list, CancellationToken cancellationToken)
+    {
         string tempPath = _userOverridesPath + $".{Guid.NewGuid():N}.tmp";
         try
         {
-            await using (var fs = File.Create(tempPath))
+            await using (var fs = new FileStream(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
+                GalForgePaths.SetPrivateFilePermissions(tempPath);
                 await JsonSerializer.SerializeAsync(fs, list, JsonOptions, cancellationToken).ConfigureAwait(false);
                 await fs.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
+            cancellationToken.ThrowIfCancellationRequested();
+            JsonSchemePackStore.CheckPath(_userOverridesPath);
             File.Move(tempPath, _userOverridesPath, overwrite: true);
             tempPath = string.Empty;
         }

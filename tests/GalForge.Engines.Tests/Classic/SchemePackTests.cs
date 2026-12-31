@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using System.Text.Json;
+using GalForge.Application;
 using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
 using GalForge.Core.IO;
@@ -458,7 +459,7 @@ public sealed class SchemePackTests
                         },
                         "Synthetic PP Title": {
                           "Method": 1,
-                          "Key": [55, 66, 77, 88]
+                          "Key": [55, null, 66, "bad", 77, 1.5, 88]
                         }
                       }
                     },
@@ -515,6 +516,247 @@ public sealed class SchemePackTests
     private static string Pack(string id, string version = "1") =>
         JsonSerializer.Serialize(new { schemaVersion = 1, packId = id, name = id, version });
 
+    private static UserKeyOverride Personal(string id) =>
+        new(id, id, "example", id, new Dictionary<string, string> { ["key"] = "value" });
+
+    [Theory]
+    [InlineData("{broken")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task CorruptPersonalFileIsIsolatedAndBackedUpOnlyOnce(string contents)
+    {
+        using var ws = new TempWorkspace();
+        ws.WriteFile("schemes.user.json", contents);
+        byte[] original = File.ReadAllBytes(ws.UserOverridesPath);
+        ws.WriteFile("scheme-packs/valid.json", Pack("valid"));
+        ws.WriteFile("scheme-packs/broken.json", "{");
+        using var catalog = ws.CreateCatalog();
+        ISchemeCatalogHealth health = catalog;
+        await catalog.ReloadAsync();
+        Assert.Equal("kirikiri.xp3", Assert.Single(catalog.GetBuiltInSchemes()).SchemeId);
+        Assert.Empty(catalog.PersonalUserOverrides);
+        Assert.Equal("valid", Assert.Single(catalog.GetInstalledPacks()).PackId);
+        Assert.Equal("broken.json", Assert.Single(catalog.GetSkippedPacks()).FileName);
+        Assert.False(string.IsNullOrWhiteSpace(health.UserOverridesLoadError));
+        string backup = Assert.IsType<string>(health.CorruptUserOverridesBackupPath);
+        Assert.Matches(@"^schemes\.user\.json\.corrupt-\d{14}-[a-f0-9]{6}\.bak$", Path.GetFileName(backup));
+        Assert.Equal(original, File.ReadAllBytes(backup));
+        AssertPrivateFile(backup);
+        await catalog.ReloadAsync();
+        catalog.ReloadPacks();
+        Assert.Equal(backup, health.CorruptUserOverridesBackupPath);
+        using var restarted = ws.CreateCatalog();
+        await restarted.ReloadAsync();
+        Assert.Equal(backup, restarted.CorruptUserOverridesBackupPath);
+        Assert.Equal(backup, Assert.Single(Directory.GetFiles(ws.Root, "*.corrupt-*.bak")));
+        Assert.Equal(original, File.ReadAllBytes(ws.UserOverridesPath));
+    }
+
+    [Fact]
+    public async Task CorruptionWithSameSizeAndTimestampStillPreservesDistinctBytes()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        File.WriteAllText(ws.UserOverridesPath, "bad1");
+        DateTime modified = File.GetLastWriteTimeUtc(ws.UserOverridesPath);
+        await catalog.ReloadAsync();
+        string first = Assert.IsType<string>(catalog.CorruptUserOverridesBackupPath);
+        File.WriteAllText(ws.UserOverridesPath, "bad2");
+        File.SetLastWriteTimeUtc(ws.UserOverridesPath, modified);
+        await catalog.ReloadAsync();
+        string second = Assert.IsType<string>(catalog.CorruptUserOverridesBackupPath);
+        Assert.Equal("bad1", File.ReadAllText(first));
+        Assert.Equal("bad2", File.ReadAllText(second));
+    }
+
+    [Fact]
+    public async Task MutationsRecheckDiskRefuseCorruptionAndRecoverAfterRepair()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        await catalog.SaveUserOverrideAsync(Personal("first"));
+        string incoming = ws.WriteFile("import.json", """[{"engineId":"example","id":"extra","parameters":{"a":"b"}}]""");
+        byte[] original = [0xff, 0x00, 0x7b];
+        File.WriteAllBytes(ws.UserOverridesPath, original);
+        var save = await Assert.ThrowsAsync<InvalidDataException>(() => catalog.SaveUserOverrideAsync(Personal("second")).AsTask());
+        string backup = Assert.IsType<string>(catalog.CorruptUserOverridesBackupPath);
+        Assert.Contains(backup, save.Message);
+        Assert.NotNull(catalog.UserOverridesLoadError);
+        Assert.Empty(catalog.PersonalUserOverrides);
+        var remove = await Assert.ThrowsAsync<InvalidDataException>(() => catalog.RemoveUserOverrideAsync("first").AsTask());
+        Assert.Contains(backup, remove.Message);
+        var result = await catalog.ImportUserOverridesAsync(incoming);
+        Assert.Equal(DiagnosticCode.MalformedData, result.Error?.Code);
+        Assert.Contains(backup, result.Error!.Message);
+        Assert.Equal(original, File.ReadAllBytes(ws.UserOverridesPath));
+        Assert.Equal(original, File.ReadAllBytes(Assert.Single(Directory.GetFiles(ws.Root, "*.corrupt-*.bak"))));
+        File.WriteAllText(ws.UserOverridesPath, "[]");
+        Assert.True((await catalog.ImportUserOverridesAsync(incoming)).IsSuccess);
+        Assert.Equal("extra", Assert.Single(catalog.PersonalUserOverrides).Id);
+        Assert.Null(catalog.UserOverridesLoadError);
+        Assert.Null(catalog.CorruptUserOverridesBackupPath);
+    }
+
+    [Fact]
+    public async Task ConcurrentCatalogsMergeEditsOnDisk()
+    {
+        using var ws = new TempWorkspace();
+        using var first = ws.CreateCatalog();
+        using var second = ws.CreateCatalog();
+        await Task.WhenAll(
+            Task.Run(() => first.SaveUserOverrideAsync(Personal("one")).AsTask()),
+            Task.Run(() => second.SaveUserOverrideAsync(Personal("two")).AsTask()));
+        AssertPrivateFile(ws.UserOverridesPath);
+        using var reader = ws.CreateCatalog();
+        await reader.ReloadAsync();
+        Assert.Equal(new[] { "one", "two" }, reader.PersonalUserOverrides.Select(x => x.Id).Order());
+        await first.SaveUserOverrideAsync(Personal("three"));
+        await second.RemoveUserOverrideAsync("two");
+        await reader.ReloadAsync();
+        Assert.Equal(new[] { "one", "three" }, reader.PersonalUserOverrides.Select(x => x.Id).Order());
+        Assert.Empty(Directory.GetFiles(ws.Root, "*.tmp"));
+    }
+
+    private static void AssertPrivateFile(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+    }
+
+    [Fact]
+    public async Task WaitingPersonalWriterCanCancelWithoutReplacingTheLock()
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        string path = Path.Combine(ws.Root, ".schemes.user.lock");
+        using var lease = File.Open(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            catalog.SaveUserOverrideAsync(Personal("one"), timeout.Token).AsTask());
+        Assert.True(File.Exists(path));
+        Assert.False(File.Exists(ws.UserOverridesPath));
+    }
+
+    [Theory]
+    [InlineData("""{"$b64":"***"}""")]
+    [InlineData("""{"$b64":null}""")]
+    [InlineData("""{"$b64":[1,2,3]}""")]
+    [InlineData("""{"keyBytes":[1,256]}""")]
+    [InlineData("""{"bytes":[true]}""")]
+    public void ImportRejectsMalformedNestedBytePayload(string payload)
+    {
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        string source = ws.WriteFile("bad.json", Pack("bad")[..^1] +
+            ""","engineSchemes":{"Schemes":{"TEST":{"nested":[""" + payload + "]}}}}");
+        Assert.Equal(DiagnosticCode.MalformedData, catalog.ImportPack(source).Error?.Code);
+        Assert.Empty(catalog.GetInstalledPacks());
+    }
+
+    [Fact]
+    public async Task PackDiagnosticsAndProvenanceFollowChanges()
+    {
+        using var ws = new TempWorkspace();
+        ws.WriteFile("scheme-packs/broken.json", "}");
+        string oversized = ws.WriteFile(Path.Combine("scheme-packs", "large.JSON"), "");
+        using (var fs = File.OpenWrite(oversized)) fs.SetLength(JsonSchemePackStore.MaxPackBytes + 1);
+        using var catalog = ws.CreateCatalog();
+        await catalog.ReloadAsync();
+        ISchemePackCatalog packs = catalog;
+        Assert.Collection(packs.GetSkippedPacks(),
+            bad => { Assert.Equal("broken.json", bad.FileName); Assert.Equal(DiagnosticCode.MalformedData, bad.Code); },
+            large => { Assert.Equal(oversized, large.FilePath); Assert.Equal(DiagnosticCode.ResourceLimitExceeded, large.Code); });
+        string source = ws.WriteFile("test.json", """
+            {"schemaVersion":1,"name":"Example Pack","packId":"example","version":"1",
+             "engineSchemes":{"TEST":{"nested":[{"$b64":"AQID"},{"bytes":[1,255],"words":[65536]}]}},
+             "overrides":[{"id":"shared","engineId":"sample","parameters":{"test":"a"}}]}
+            """);
+        var imported = catalog.ImportPack(source);
+        Assert.True(imported.IsSuccess, imported.Error?.Message);
+        AssertPrivateFile(imported.Value.Summary.FilePath);
+        ISchemeOverrideSources sources = catalog;
+        var entry = Assert.Single(sources.PackProvidedOverrideEntries);
+        Assert.Equal("example", entry.PackId);
+        Assert.Equal("Example Pack", entry.PackName);
+        Assert.Equal("shared", entry.Override.Id);
+        await catalog.SaveUserOverrideAsync(Personal("SHARED"));
+        Assert.Empty(sources.PackProvidedOverrideEntries);
+        Assert.Equal("SHARED", Assert.Single(catalog.UserOverrides).Id);
+        await catalog.RemoveUserOverrideAsync("shared");
+        Assert.Equal(entry, Assert.Single(sources.PackProvidedOverrideEntries));
+        Assert.Equal(2, packs.GetSkippedPacks().Count);
+        Assert.True(catalog.RemovePack("broken").Value);
+        Assert.Equal(oversized, Assert.Single(packs.GetSkippedPacks()).FilePath);
+    }
+
+    [Fact]
+    public void BadOverlayKeepsBuiltInArchiveReadableAndAcceptsNextGeneration()
+    {
+        using var ws = new TempWorkspace();
+        ExternalSchemeOverlay.Clear();
+        static bool MatchesAt(int offset)
+        {
+            // One directory with a single one-byte entry.
+            byte[] data = new byte[offset + 25];
+            data[offset] = data[offset + 4] = data[offset + 12] = data[offset + 20] = 1;
+            data[offset + 8] = (byte)(offset + 24);
+            using var source = new MemoryBinarySource(data);
+            return SeraphimArchPacArchive.MatchesKnownScheme(source, ResourceLimits.Default);
+        }
+
+        static void Apply(object offset) => ExternalSchemeOverlay.ApplyPacks([new Dictionary<string, JsonElement>
+        {
+            ["SERAPH/ARCH"] = JsonSerializer.SerializeToElement(new
+            {
+                KnownSchemes = new { Example = new { IndexOffset = offset } }
+            })
+        }]);
+
+        Assert.True(MatchesAt(0));
+        Assert.False(MatchesAt(8));
+        Apply("bad");
+        Assert.True(MatchesAt(0));
+        Assert.True(MatchesAt(0));
+        Assert.Equal(1, ExternalSchemeOverlay.ActiveTagCount);
+        Apply(8);
+        Assert.True(MatchesAt(8));
+    }
+
+    [Fact]
+    public void ByteReaderSkipsMalformedEntriesWithoutTruncation()
+    {
+        using var ws = new TempWorkspace();
+        using var doc = JsonDocument.Parse("""
+            {"KnownKeys":[{"$b64":"!"},"!",[256],[-1],[null],[1.5],[1,255],{"$b64":"AQID"}]}
+            """);
+        ExternalSchemeOverlay.ApplyPacks([new Dictionary<string, JsonElement> { ["TEST"] = doc.RootElement }]);
+        Assert.Collection(ActgsShared.LoadKnownKeys("TEST"),
+            first => Assert.Equal(new byte[] { 1, 255 }, first),
+            second => Assert.Equal(new byte[] { 1, 2, 3 }, second));
+    }
+
+    private sealed class ThrowingProbe(Exception error) : IArchiveFormat
+    {
+        public string FormatId => "throwing";
+        public string DisplayName => FormatId;
+        public string EngineFamily => "test";
+        public IReadOnlyList<string> KnownExtensions => [];
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits) => throw error;
+        public ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void RegistryPropagatesProbeCancellationAndMemoryFailure()
+    {
+        using var source = new MemoryBinarySource(new byte[] { 1 });
+        foreach (var error in new Exception[] { new OperationCanceledException(), new OutOfMemoryException() })
+        {
+            var registry = new FormatRegistry().AddArchiveFormat(new ThrowingProbe(error));
+            Assert.Same(error, Record.Exception(() => registry.ProbeAll("test.bin", source, ResourceLimits.Default)));
+        }
+    }
+
     [Fact]
     public void CaseOnlyOverwriteCleansEveryPhysicalDuplicateAndReportsBothVersions()
     {
@@ -541,6 +783,24 @@ public sealed class SchemePackTests
         catalog.ReloadPacks();
         Assert.Empty(catalog.GetInstalledPacks());
         Assert.DoesNotContain(Directory.GetFiles(ws.PacksDirectory), p => p.EndsWith(".json", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void FailedDuplicateCleanupReportsCommittedPathAndRefreshesCatalog()
+    {
+        if (!OperatingSystem.IsWindows()) return; // Unix permits unlinking an open file.
+        using var ws = new TempWorkspace();
+        using var catalog = ws.CreateCatalog();
+        string duplicate = ws.WriteFile("scheme-packs/a.json", Pack("example"));
+        string target = ws.WriteFile(Path.Combine("scheme-packs", "z.json"), Pack("example"));
+        using var lease = File.OpenRead(duplicate);
+        var result = catalog.ImportPack(ws.WriteFile("update.json", Pack("example", "2")), true);
+        Assert.Equal(DiagnosticCode.IoError, result.Error?.Code);
+        Assert.Equal(target, result.Error!.Source);
+        Assert.Contains(target, result.Error.Message);
+        Assert.Equal("2", Assert.Single(catalog.GetInstalledPacks()).Version);
+        Assert.True(File.Exists(duplicate));
+        Assert.Empty(Directory.GetFiles(ws.PacksDirectory, "*.tmp"));
     }
 
     [Fact]
@@ -673,6 +933,13 @@ public sealed class SchemePackTests
             File.WriteAllText(Path.Combine(ws.PacksDirectory, id + ".json"), Pack(id).PadRight((int)JsonSchemePackStore.MaxPackBytes));
         }
         var store = new JsonSchemePackStore(ws.Root);
+        using (var catalog = ws.CreateCatalog())
+        {
+            string overflow = ws.WriteFile("scheme-packs/z.json", Pack("overflow"));
+            catalog.ReloadPacks();
+            Assert.Equal(DiagnosticCode.ResourceLimitExceeded, Assert.Single(catalog.GetSkippedPacks()).Code);
+            File.Delete(overflow);
+        }
         string extra = ws.WriteFile("extra.json", Pack("extra"));
         Assert.Equal(DiagnosticCode.ResourceLimitExceeded, store.ImportPack(extra).Error?.Code);
         Assert.True(store.ImportPack(ws.WriteFile("update.json", Pack("p0", "2")), true).IsSuccess);

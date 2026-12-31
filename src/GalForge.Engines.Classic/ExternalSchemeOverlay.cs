@@ -35,8 +35,26 @@ public static class ExternalSchemeOverlay
     private static volatile Publication _current = new(0, OverlaySnapshot.Empty);
     private static long _legacyGeneration;
 
+    [ThreadStatic] private static bool _suppressed;
+
+    internal static bool SuppressForCurrentThread => _suppressed;
+
+    internal static IDisposable BeginSuppressOverlay()
+    {
+        var scope = new SuppressionScope(_suppressed);
+        _suppressed = true;
+        return scope;
+    }
+
+    private sealed class SuppressionScope(bool previous) : IDisposable
+    {
+        public void Dispose() => _suppressed = previous;
+    }
+
+    private static OverlaySnapshot CurrentSnapshot => _suppressed ? OverlaySnapshot.Empty : _current.Snapshot;
+
     public static long Generation => _current.Generation;
-    public static int ActiveTagCount => _current.Snapshot.ExternalByTag.Count;
+    public static int ActiveTagCount => CurrentSnapshot.ExternalByTag.Count;
 
     public static void ApplyPacks(IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>? packEngineSchemes)
     {
@@ -136,11 +154,11 @@ public static class ExternalSchemeOverlay
     }
 
     internal static bool TryGetOverlayScheme(string tag, out JsonElement element)
-        => _current.Snapshot.ExternalByTag.TryGetValue(tag, out element);
+        => CurrentSnapshot.ExternalByTag.TryGetValue(tag, out element);
 
     internal static bool TryGetMergedScheme(string tag, JsonElement? builtIn, out JsonElement merged)
     {
-        OverlaySnapshot snap = _current.Snapshot;
+        OverlaySnapshot snap = CurrentSnapshot;
         if (!snap.ExternalByTag.TryGetValue(tag, out JsonElement external))
         {
             if (builtIn.HasValue)

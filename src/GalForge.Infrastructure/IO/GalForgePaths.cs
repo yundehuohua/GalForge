@@ -21,9 +21,40 @@ public static class GalForgePaths
         }
     }
 
+    private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+    private const UnixFileMode PrivateDirectory = PrivateFile | UnixFileMode.UserExecute;
+
+    public static void EnsurePrivateDirectory(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Directory.CreateDirectory(path);
+            return;
+        }
+
+        var directory = Directory.CreateDirectory(path, PrivateDirectory);
+        if ((directory.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException("The data directory cannot be a symbolic link.");
+        SetPrivateMode(path, PrivateDirectory);
+    }
+
+    public static void SetPrivateFilePermissions(string path) => SetPrivateMode(path, PrivateFile);
+
+    private static void SetPrivateMode(string path, UnixFileMode mode)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        try { File.SetUnixFileMode(path, mode); }
+        catch (Exception ex) when (ex is NotSupportedException or UnauthorizedAccessException ||
+                                   ex is IOException { HResult: 45 or 95 or 102 })
+        {
+            // Shared volumes may forbid chmod or return ENOTSUP/EOPNOTSUPP.
+            System.Diagnostics.Trace.TraceWarning("Cannot set private permissions: {0}", ex.Message);
+        }
+    }
+
     private static void CreatePrivateDirectory(string path)
     {
-        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        const UnixFileMode mode = PrivateDirectory;
         var directory = OperatingSystem.IsWindows()
             ? Directory.CreateDirectory(path)
             : Directory.CreateDirectory(path, mode);
