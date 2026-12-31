@@ -64,6 +64,11 @@ internal static class ProcessDllInjector
     internal static bool TryDetectTargetBitness(int processId, out bool is32Bit, out string? error)
     {
         is32Bit = false;
+        if (!OperatingSystem.IsWindows())
+        {
+            error = "目标进程架构检测依赖 Win32 API，仅支持 Windows。";
+            return false;
+        }
         error = null;
         using SafeProcessHandle process = OpenProcess(ProcessQueryLimitedInformation, false, processId);
         if (process.IsInvalid)
