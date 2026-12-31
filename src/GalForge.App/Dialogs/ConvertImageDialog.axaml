@@ -1,86 +1,114 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="using:GalForge.App.Converters"
         xmlns:vm="using:GalForge.App.ViewModels"
         xmlns:media="using:GalForge.Core.Media"
         x:Class="GalForge.App.Dialogs.ConvertImageDialog"
-        x:DataType="vm:MainWindowViewModel"
-        Width="580" SizeToContent="Height" CanResize="False"
+        x:DataType="vm:ConvertImageDialogViewModel"
+        Width="600" MaxHeight="680" SizeToContent="Height" CanResize="False"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource GF.SurfaceBrush}"
         Foreground="{DynamicResource GF.TextPrimaryBrush}"
-        Title="图像回转">
-  <StackPanel>
-    <StackPanel Margin="20,18,20,14" Spacing="14">
-      <StackPanel Spacing="12" IsEnabled="{Binding !IsBusy}">
-        <StackPanel Spacing="5">
-          <TextBlock Classes="section" Text="输入图像或目录" />
-          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-            <TextBox Text="{Binding ConvertImageInputPath}" PlaceholderText="选择源图像文件或包含图像的目录" />
-            <Button Grid.Column="1" Classes="secondary" Content="文件…" Click="OnPickInputFile" />
-            <Button Grid.Column="2" Classes="secondary" Content="目录…" Click="OnPickInputFolder" />
-          </Grid>
-          <TextBlock Classes="hint" Text="支持 PNG/WebP/BMP/JPEG 及已支持的引擎私有图像格式。" />
+        Title="转为游戏图像">
+  <Grid RowDefinitions="Auto,*,Auto,Auto">
+    <Border Classes="dialog-header">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <PathIcon Classes="i20 accent" Data="{StaticResource Icon.Image}" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock Classes="detail-title" Text="转为游戏图像" />
+          <TextBlock Classes="secondary" Text="将单张图像或整个目录转换为游戏引擎支持的格式。" TextWrapping="Wrap" />
         </StackPanel>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <StackPanel Spacing="5">
-            <TextBlock Classes="section" Text="目标格式" />
-            <ComboBox ItemsSource="{Binding ImageEncoders}" SelectedItem="{Binding SelectedImageEncoder}"
-                      HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="media:IImageEncoder">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
-                    <TextBlock Text="{Binding DisplayName}" />
-                    <TextBlock Classes="muted" Text="{Binding DefaultExtension}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
+      </Grid>
+    </Border>
+    <ScrollViewer Grid.Row="1">
+      <StackPanel Margin="24,0,24,16" Spacing="12" IsEnabled="{Binding !IsBusy}">
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="来源" />
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+              <TextBox Text="{Binding ConvertImageInputPath}" PlaceholderText="选择源图像文件或包含图像的目录" />
+              <Button Grid.Column="1" Classes="secondary" Content="文件…" Click="OnPickInputFile" />
+              <Button Grid.Column="2" Classes="secondary" Content="目录…" Click="OnPickInputFolder" />
+            </Grid>
+            <TextBlock Classes="hint" Text="支持 PNG/WebP/BMP/JPEG 及已支持的引擎私有图像格式。" />
           </StackPanel>
-          <StackPanel Grid.Column="1" Width="205" Spacing="5" IsVisible="{Binding HasConvertImageVariant}">
-            <TextBlock Classes="section" Text="变体（可选）" />
-            <TextBox Text="{Binding ConvertImageVariant}" PlaceholderText="{Binding ConvertImageVariantHint}" />
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="格式" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="5">
+                <TextBlock Classes="section" Text="图像编码器" />
+                <ComboBox ItemsSource="{Binding ImageEncoders}" SelectedItem="{Binding SelectedImageEncoder}"
+                          HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="media:IImageEncoder">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding DisplayName}" />
+                        <TextBlock Classes="muted" Text="{Binding DefaultExtension}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Width="205" Spacing="5" IsVisible="{Binding HasConvertImageVariant}">
+                <TextBlock Classes="section" Text="变体（可选）" />
+                <TextBox Text="{Binding ConvertImageVariant}" PlaceholderText="{Binding ConvertImageVariantHint}" />
+              </StackPanel>
+            </Grid>
+            <Expander Classes="flat" Header="高级（偏移坐标）" IsExpanded="False">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <StackPanel Spacing="5">
+                  <TextBlock Classes="section" Text="偏移 X（可选）" />
+                  <TextBox Text="{Binding ConvertImageOffsetX}" PlaceholderText="保留原偏移" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Spacing="5">
+                  <TextBlock Classes="section" Text="偏移 Y（可选）" />
+                  <TextBox Text="{Binding ConvertImageOffsetY}" PlaceholderText="保留原偏移" />
+                </StackPanel>
+              </Grid>
+            </Expander>
           </StackPanel>
-        </Grid>
-        <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-          <StackPanel Spacing="5">
-            <TextBlock Classes="section" Text="偏移 X（可选）" />
-            <TextBox Text="{Binding ConvertImageOffsetX}" PlaceholderText="保留原偏移" />
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="输出" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Text="{Binding ConvertImageOutputPath}" PlaceholderText="{Binding ConvertImageOutputHint}" />
+              <Button Grid.Column="1" Classes="secondary" Content="浏览…" Click="OnPickOutput" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="20">
+              <CheckBox Content="合并为多帧文件" IsChecked="{Binding ConvertImageMultiFrame}"
+                        IsEnabled="{Binding CanConvertImageMultiFrame}"
+                        IsVisible="{Binding ConvertImageIsDirectoryMode}" />
+              <CheckBox Content="压缩输出" IsChecked="{Binding ConvertImageCompress}"
+                        IsEnabled="{Binding SelectedImageEncoder.SupportsCompression}" />
+              <CheckBox Content="允许覆盖已有的输出文件" IsChecked="{Binding ConvertImageOverwrite}" />
+            </StackPanel>
           </StackPanel>
-          <StackPanel Grid.Column="1" Spacing="5">
-            <TextBlock Classes="section" Text="偏移 Y（可选）" />
-            <TextBox Text="{Binding ConvertImageOffsetY}" PlaceholderText="保留原偏移" />
-          </StackPanel>
-        </Grid>
-        <StackPanel Spacing="5">
-          <TextBlock Classes="section" Text="输出路径" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox Text="{Binding ConvertImageOutputPath}" PlaceholderText="{Binding ConvertImageOutputHint}" />
-            <Button Grid.Column="1" Classes="secondary" Content="浏览…" Click="OnPickOutput" />
-          </Grid>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="20">
-          <CheckBox Content="合并为多帧文件" IsChecked="{Binding ConvertImageMultiFrame}"
-                    IsEnabled="{Binding CanConvertImageMultiFrame}"
-                    IsVisible="{Binding ConvertImageIsDirectoryMode}" />
-          <CheckBox Content="压缩输出" IsChecked="{Binding ConvertImageCompress}"
-                    IsEnabled="{Binding SelectedImageEncoder.SupportsCompression}" />
-          <CheckBox Content="允许覆盖已有的输出文件" IsChecked="{Binding ConvertImageOverwrite}" />
-        </StackPanel>
+        </Border>
       </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Classes="result-banner" Margin="24,0,24,16"
+            IsVisible="{Binding StatusMessage, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}"
+            Classes.info="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Info}}"
+            Classes.success="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Success}}"
+            Classes.warning="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Warning}}"
+            Classes.danger="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Danger}}">
       <StackPanel Spacing="6">
         <ProgressBar Height="4" IsVisible="{Binding IsBusy}" Value="{Binding ProgressValue}"
                      IsIndeterminate="{Binding IsProgressIndeterminate}" />
-        <TextBlock Text="{Binding ConvertImageMessage}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"
-                   ToolTip.Tip="{Binding ConvertImageMessage}" />
-      </StackPanel>
-    </StackPanel>
-    <Border Classes="action-bar" Padding="20,10" Background="{DynamicResource GF.SurfaceSubtleBrush}"
-            BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,1,0,0">
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Classes="secondary" Content="关闭" Click="OnClose" IsVisible="{Binding !IsBusy}" IsCancel="True" />
-        <Button Classes="secondary" Content="取消转换" Command="{Binding CancelActiveOperationCommand}" IsVisible="{Binding IsBusy}" />
-        <Button Classes="primary" Content="开始转换" Command="{Binding ConvertImageCommand}" IsDefault="True" />
+        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" MaxLines="4"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusMessage}" />
       </StackPanel>
     </Border>
-  </StackPanel>
+    <Border Grid.Row="3" Classes="dialog-footer">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button Classes="secondary" MinWidth="88" Content="关闭" Click="OnClose" IsVisible="{Binding !IsBusy}" IsCancel="True" />
+        <Button Classes="secondary" MinWidth="88" Content="取消转换" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" />
+        <Button x:Name="RunButton" Grid.Column="2" Classes="primary" MinWidth="88" Content="开始转换"
+                Command="{Binding ConvertImageCommand}" CommandParameter="{Binding}" IsDefault="True" />
+      </Grid>
+    </Border>
+  </Grid>
 </Window>

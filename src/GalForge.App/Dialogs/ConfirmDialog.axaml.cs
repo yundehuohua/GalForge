@@ -20,6 +20,9 @@ public sealed partial class ConfirmDialog : Window
         {
             ConfirmButton.Classes.Remove("primary");
             ConfirmButton.Classes.Add("danger-solid");
+            ConfirmButton.IsDefault = false;
+            CancelButton.IsDefault = true;
+            Opened += (_, _) => CancelButton.Focus();
         }
     }
 

@@ -1,91 +1,126 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:conv="using:GalForge.App.Converters"
         xmlns:vm="using:GalForge.App.ViewModels"
         xmlns:arch="using:GalForge.Core.Archives"
         x:Class="GalForge.App.Dialogs.RepackDialog"
-        x:DataType="vm:MainWindowViewModel"
-        Width="560" SizeToContent="Height" CanResize="False"
+        x:DataType="vm:RepackDialogViewModel"
+        Width="600" MaxHeight="680" SizeToContent="Height" CanResize="False"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource GF.SurfaceBrush}"
         Foreground="{DynamicResource GF.TextPrimaryBrush}"
         Title="打包封包">
-  <StackPanel>
-    <StackPanel Margin="20,18,20,14" Spacing="14">
-      <StackPanel Spacing="12" IsEnabled="{Binding !IsBusy}">
-        <StackPanel Spacing="5">
-          <TextBlock Classes="section" Text="源目录" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox Text="{Binding RepackInputDirectory}" PlaceholderText="选择要打包的文件夹" />
-            <Button Grid.Column="1" Classes="secondary" Content="浏览…" Click="OnPickSource" />
-          </Grid>
-          <TextBlock Classes="hint" Text="包含所有子目录，跳过符号链接和输出文件。" />
+  <Grid RowDefinitions="Auto,*,Auto,Auto">
+    <Border Classes="dialog-header">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+        <PathIcon Classes="i20 accent" Data="{StaticResource Icon.Pack}" VerticalAlignment="Center" />
+        <StackPanel Grid.Column="1" Spacing="4">
+          <TextBlock Classes="detail-title" Text="打包封包" />
+          <TextBlock Classes="secondary" Text="将目录中的文件打包为游戏资源封包。" TextWrapping="Wrap" />
         </StackPanel>
-        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-          <StackPanel Spacing="5">
-            <TextBlock Classes="section" Text="封包格式" />
-            <ComboBox x:Name="FormatComboBox" ItemsSource="{Binding ArchiveWriters}" SelectedItem="{Binding SelectedRepackWriter}"
-                      HorizontalAlignment="Stretch">
-              <ComboBox.ItemTemplate>
-                <DataTemplate x:DataType="arch:IArchiveWriter">
-                  <StackPanel Orientation="Horizontal" Spacing="8">
+      </Grid>
+    </Border>
+    <ScrollViewer Grid.Row="1">
+      <StackPanel Margin="24,0,24,16" Spacing="12" IsEnabled="{Binding !IsBusy}">
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="来源" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Text="{Binding RepackInputDirectory}" PlaceholderText="选择要打包的文件夹" />
+              <Button Grid.Column="1" Classes="secondary" Content="浏览…" Click="OnPickSource" />
+            </Grid>
+            <TextBlock Classes="hint" Text="包含所有子目录，跳过符号链接和输出文件。" />
+          </StackPanel>
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="格式与加密" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+              <StackPanel Spacing="5">
+                <TextBlock Classes="section" Text="封包格式" />
+                <ComboBox x:Name="FormatComboBox" ItemsSource="{Binding ArchiveWriters}" SelectedItem="{Binding SelectedRepackWriter}"
+                          HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="arch:IArchiveWriter">
+                      <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="{Binding DisplayName}" />
+                        <TextBlock Classes="muted" Text="{Binding DefaultExtension}" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Width="185" Spacing="5" IsVisible="{Binding HasRepackVariant}">
+                <TextBlock Classes="section" Text="版本（可选）" />
+                <TextBox Text="{Binding RepackVariant}" PlaceholderText="{Binding RepackVariantHint}" />
+              </StackPanel>
+            </Grid>
+            <StackPanel Spacing="6" IsVisible="{Binding HasRepackEncryption}">
+              <TextBlock Classes="section" Text="加密 / 方案（可选）" />
+              <ComboBox x:Name="SchemeComboBox" ItemsSource="{Binding RepackSchemeOptions}"
+                        SelectedItem="{Binding SelectedRepackScheme}" HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:RepackSchemeOption">
                     <TextBlock Text="{Binding DisplayName}" />
-                    <TextBlock Classes="muted" Text="{Binding DefaultExtension}" />
-                  </StackPanel>
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <ComboBox x:Name="KeyNameComboBox" ItemsSource="{Binding RepackEncryptionKeyNames}"
+                          SelectedItem="{Binding SelectedRepackKeyName}"
+                          IsVisible="{Binding HasMultipleRepackKeys}"
+                          MinWidth="150" Margin="0,0,8,0" />
+                <TextBox Grid.Column="1" x:Name="RepackKeyTextBox" Text="{Binding RepackKeyValue}"
+                         PlaceholderText="{Binding RepackKeyHint}" PasswordChar="•"
+                         RevealPassword="{Binding RevealRepackKey}" />
+                <ToggleButton Grid.Column="2" Classes="icon visibility" Margin="4,0,0,0"
+                              IsChecked="{Binding RevealRepackKey, Mode=TwoWay}"
+                              ToolTip.Tip="{Binding RevealRepackKeyLabel}" AutomationProperties.Name="{Binding RevealRepackKeyLabel}">
+                  <Panel>
+                    <PathIcon Classes="i16" Data="{StaticResource Icon.Eye}" IsVisible="{Binding !RevealRepackKey}" />
+                    <PathIcon Classes="i16" Data="{StaticResource Icon.EyeOff}" IsVisible="{Binding RevealRepackKey}" />
+                  </Panel>
+                </ToggleButton>
+              </Grid>
+            </StackPanel>
           </StackPanel>
-          <StackPanel Grid.Column="1" Width="185" Spacing="5" IsVisible="{Binding HasRepackVariant}">
-            <TextBlock Classes="section" Text="版本（可选）" />
-            <TextBox Text="{Binding RepackVariant}" PlaceholderText="{Binding RepackVariantHint}" />
+        </Border>
+        <Border Classes="card">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="输出" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+              <TextBox Text="{Binding RepackOutputPath}" PlaceholderText="选择保存位置或输入文件路径" />
+              <Button Grid.Column="1" Classes="secondary" Content="另存为…" Click="OnPickOutput" />
+            </Grid>
+            <StackPanel Orientation="Horizontal" Spacing="22">
+              <CheckBox Content="压缩文件" IsChecked="{Binding RepackCompress}"
+                        IsEnabled="{Binding SelectedRepackWriter.SupportsCompression}" />
+              <CheckBox Content="允许覆盖已有的输出文件" IsChecked="{Binding RepackOverwrite}" />
+            </StackPanel>
           </StackPanel>
-        </Grid>
-        <StackPanel Spacing="6" IsVisible="{Binding HasRepackEncryption}">
-          <TextBlock Classes="section" Text="加密 / 方案（可选）" />
-          <ComboBox x:Name="SchemeComboBox" ItemsSource="{Binding RepackSchemeOptions}"
-                    SelectedItem="{Binding SelectedRepackScheme}" HorizontalAlignment="Stretch">
-            <ComboBox.ItemTemplate>
-              <DataTemplate x:DataType="vm:RepackSchemeOption">
-                <TextBlock Text="{Binding DisplayName}" />
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-          <Grid ColumnDefinitions="Auto,*">
-            <ComboBox x:Name="KeyNameComboBox" ItemsSource="{Binding RepackEncryptionKeyNames}"
-                      SelectedItem="{Binding SelectedRepackKeyName}"
-                      IsVisible="{Binding HasMultipleRepackKeys}"
-                      MinWidth="150" Margin="0,0,8,0" />
-            <TextBox Grid.Column="1" x:Name="RepackKeyTextBox" Text="{Binding RepackKeyValue}"
-                     PlaceholderText="{Binding RepackKeyHint}" />
-          </Grid>
-        </StackPanel>
-        <StackPanel Spacing="5">
-          <TextBlock Classes="section" Text="输出封包" />
-          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-            <TextBox Text="{Binding RepackOutputPath}" PlaceholderText="选择保存位置或输入文件路径" />
-            <Button Grid.Column="1" Classes="secondary" Content="另存为…" Click="OnPickOutput" />
-          </Grid>
-        </StackPanel>
-        <StackPanel Orientation="Horizontal" Spacing="22">
-          <CheckBox Content="压缩文件" IsChecked="{Binding RepackCompress}"
-                    IsEnabled="{Binding SelectedRepackWriter.SupportsCompression}" />
-          <CheckBox Content="允许覆盖已有的输出文件" IsChecked="{Binding RepackOverwrite}" />
-        </StackPanel>
+        </Border>
       </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Classes="result-banner" Margin="24,0,24,16"
+            IsVisible="{Binding StatusMessage, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}"
+            Classes.info="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Info}}"
+            Classes.success="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Success}}"
+            Classes.warning="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Warning}}"
+            Classes.danger="{Binding StatusKind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:DialogStatusKind.Danger}}">
       <StackPanel Spacing="6">
         <ProgressBar Height="4" IsVisible="{Binding IsBusy}" Value="{Binding ProgressValue}"
                      IsIndeterminate="{Binding IsProgressIndeterminate}" />
-        <TextBlock Text="{Binding RepackMessage}" TextWrapping="Wrap" MaxLines="4" TextTrimming="CharacterEllipsis"
-                   ToolTip.Tip="{Binding RepackMessage}" />
-      </StackPanel>
-    </StackPanel>
-    <Border Classes="action-bar" Padding="20,10" Background="{DynamicResource GF.SurfaceSubtleBrush}"
-            BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,1,0,0">
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button Classes="secondary" Content="关闭" Click="OnClose" IsVisible="{Binding !IsBusy}" IsCancel="True" />
-        <Button Classes="secondary" Content="取消打包" Command="{Binding CancelActiveOperationCommand}" IsVisible="{Binding IsBusy}" />
-        <Button Classes="primary" Content="开始打包" Command="{Binding RepackCommand}" IsDefault="True" />
+        <TextBlock Text="{Binding StatusMessage}" TextWrapping="Wrap" MaxLines="4"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding StatusMessage}" />
       </StackPanel>
     </Border>
-  </StackPanel>
+    <Border Grid.Row="3" Classes="dialog-footer">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button Classes="secondary" MinWidth="88" Content="关闭" Click="OnClose" IsVisible="{Binding !IsBusy}" IsCancel="True" />
+        <Button Classes="secondary" MinWidth="88" Content="取消打包" Command="{Binding CancelCommand}" IsVisible="{Binding IsBusy}" />
+        <Button x:Name="RunButton" Grid.Column="2" Classes="primary" MinWidth="88" Content="开始打包"
+                Command="{Binding RepackCommand}" CommandParameter="{Binding}" IsDefault="True" />
+      </Grid>
+    </Border>
+  </Grid>
 </Window>

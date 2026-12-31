@@ -11,113 +11,132 @@
 
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Dark">
-          <SolidColorBrush x:Key="GF.BaseBrush" Color="#161719" />
-          <SolidColorBrush x:Key="GF.ChromeBrush" Color="#1B1C1F" />
-          <SolidColorBrush x:Key="GF.RailBrush" Color="#18191B" />
-          <SolidColorBrush x:Key="GF.SurfaceBrush" Color="#1E1F22" />
-          <SolidColorBrush x:Key="GF.SurfaceSubtleBrush" Color="#191A1C" />
-          <SolidColorBrush x:Key="GF.CanvasBrush" Color="#111213" />
-          <SolidColorBrush x:Key="GF.HoverBrush" Color="#2A2B2F" />
-          <SolidColorBrush x:Key="GF.SelectedBrush" Color="#34373E" />
-          <SolidColorBrush x:Key="GF.AccentHairlineBrush" Color="#D97636" />
-          <SolidColorBrush x:Key="GF.FocusRingBrush" Color="#D97636" />
-          <SolidColorBrush x:Key="GF.BorderSubtleBrush" Color="#26272B" />
-          <SolidColorBrush x:Key="GF.BorderBrush" Color="#303136" />
-          <SolidColorBrush x:Key="GF.BorderStrongBrush" Color="#45464D" />
-          <SolidColorBrush x:Key="GF.TextPrimaryBrush" Color="#E6E6E3" />
-          <SolidColorBrush x:Key="GF.TextSecondaryBrush" Color="#B4B5B8" />
-          <SolidColorBrush x:Key="GF.TextMutedBrush" Color="#93949A" />
-          <SolidColorBrush x:Key="GF.AccentBrush" Color="#D97636" />
-          <SolidColorBrush x:Key="GF.AccentHoverBrush" Color="#E58A4C" />
-          <SolidColorBrush x:Key="GF.AccentPressedBrush" Color="#BF652B" />
-          <SolidColorBrush x:Key="GF.OnAccentBrush" Color="#17120D" />
-          <SolidColorBrush x:Key="GF.AccentTextBrush" Color="#F0A267" />
-          <SolidColorBrush x:Key="GF.AccentSubtleBrush" Color="#3A2718" />
-          <SolidColorBrush x:Key="GF.SuccessFgBrush" Color="#7BC07F" />
-          <SolidColorBrush x:Key="GF.SuccessBgBrush" Color="#1E2A20" />
-          <SolidColorBrush x:Key="GF.WarningFgBrush" Color="#E3C15A" />
-          <SolidColorBrush x:Key="GF.WarningBgBrush" Color="#2D2817" />
-          <SolidColorBrush x:Key="GF.DangerFgBrush" Color="#F07C72" />
-          <SolidColorBrush x:Key="GF.DangerBgBrush" Color="#321D1C" />
-          <SolidColorBrush x:Key="GF.InfoFgBrush" Color="#7EB0E0" />
-          <SolidColorBrush x:Key="GF.InfoBgBrush" Color="#1B2530" />
-          <SolidColorBrush x:Key="GF.KindFolderBrush" Color="#C2A56E" />
-          <SolidColorBrush x:Key="GF.KindArchiveBrush" Color="#B48EAD" />
-          <SolidColorBrush x:Key="GF.KindImageBrush" Color="#6FA8A0" />
-          <SolidColorBrush x:Key="GF.KindAudioBrush" Color="#8FA6D6" />
-          <SolidColorBrush x:Key="GF.KindVideoBrush" Color="#D19162" />
-          <SolidColorBrush x:Key="GF.KindTextBrush" Color="#9A9CA3" />
-          <SolidColorBrush x:Key="GF.OverlayBrush" Color="#8C000000" />
-          <SolidColorBrush x:Key="GF.DropScrimBrush" Color="#B33A2718" />
-          <SolidColorBrush x:Key="GF.DangerScrimBrush" Color="#B3321D1C" />
-          <SolidColorBrush x:Key="GF.FloatingBarBrush" Color="#F01C1D20" />
+          <SolidColorBrush x:Key="GF.BaseBrush" Color="#0F1013" />
+          <SolidColorBrush x:Key="GF.ChromeBrush" Color="#131418" />
+          <SolidColorBrush x:Key="GF.RailBrush" Color="#131418" />
+          <SolidColorBrush x:Key="GF.SurfaceBrush" Color="#1A1B20" />
+          <SolidColorBrush x:Key="GF.SurfaceSubtleBrush" Color="#15161A" />
+          <SolidColorBrush x:Key="GF.CardBrush" Color="#22242A" />
+          <SolidColorBrush x:Key="GF.PopupBrush" Color="#2A2C33" />
+          <SolidColorBrush x:Key="GF.CanvasBrush" Color="#0B0C0E" />
+          <SolidColorBrush x:Key="GF.HoverBrush" Color="#282A31" />
+          <SolidColorBrush x:Key="GF.PressedBrush" Color="#30323A" />
+          <SolidColorBrush x:Key="GF.SelectedBrush" Color="#3A2A20" />
+          <SolidColorBrush x:Key="GF.SelectedInactiveBrush" Color="#2B2D34" />
+          <SolidColorBrush x:Key="GF.BorderSubtleBrush" Color="#25272D" />
+          <SolidColorBrush x:Key="GF.BorderBrush" Color="#32343C" />
+          <SolidColorBrush x:Key="GF.BorderStrongBrush" Color="#454852" />
+          <SolidColorBrush x:Key="GF.ControlBorderBrush" Color="#6B6F7B" />
+          <SolidColorBrush x:Key="GF.TextPrimaryBrush" Color="#ECECEF" />
+          <SolidColorBrush x:Key="GF.TextSecondaryBrush" Color="#B6B8C0" />
+          <SolidColorBrush x:Key="GF.TextMutedBrush" Color="#9396A1" />
+          <SolidColorBrush x:Key="GF.AccentBrush" Color="#E0813F" />
+          <SolidColorBrush x:Key="GF.AccentHoverBrush" Color="#EC9657" />
+          <SolidColorBrush x:Key="GF.AccentPressedBrush" Color="#C66A2C" />
+          <SolidColorBrush x:Key="GF.OnAccentBrush" Color="#1A0F07" />
+          <SolidColorBrush x:Key="GF.AccentTextBrush" Color="#F3A870" />
+          <SolidColorBrush x:Key="GF.AccentSubtleBrush" Color="#35241A" />
+          <SolidColorBrush x:Key="GF.AccentHairlineBrush" Color="#E0813F" />
+          <SolidColorBrush x:Key="GF.FocusRingBrush" Color="#F3A870" />
+          <SolidColorBrush x:Key="GF.SuccessFgBrush" Color="#6FCF97" />
+          <SolidColorBrush x:Key="GF.SuccessBgBrush" Color="#16271D" />
+          <SolidColorBrush x:Key="GF.WarningFgBrush" Color="#E5C063" />
+          <SolidColorBrush x:Key="GF.WarningBgBrush" Color="#2B2413" />
+          <SolidColorBrush x:Key="GF.DangerFgBrush" Color="#F28B82" />
+          <SolidColorBrush x:Key="GF.DangerBgBrush" Color="#331B1B" />
+          <SolidColorBrush x:Key="GF.InfoFgBrush" Color="#82B4EA" />
+          <SolidColorBrush x:Key="GF.InfoBgBrush" Color="#172433" />
+          <SolidColorBrush x:Key="GF.KindFolderBrush" Color="#D3B173" />
+          <SolidColorBrush x:Key="GF.KindArchiveBrush" Color="#C09AD0" />
+          <SolidColorBrush x:Key="GF.KindImageBrush" Color="#6FBFB2" />
+          <SolidColorBrush x:Key="GF.KindAudioBrush" Color="#8FACE6" />
+          <SolidColorBrush x:Key="GF.KindVideoBrush" Color="#E09A6A" />
+          <SolidColorBrush x:Key="GF.KindTextBrush" Color="#A3A7B3" />
+          <SolidColorBrush x:Key="GF.OverlayBrush" Color="#99000000" />
+          <SolidColorBrush x:Key="GF.DropScrimBrush" Color="#CC2A1D14" />
+          <SolidColorBrush x:Key="GF.DangerScrimBrush" Color="#CC331B1B" />
+          <SolidColorBrush x:Key="GF.FloatingBarBrush" Color="#F224262D" />
+          <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#282A31" />
+          <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#1A1B20" />
+          <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#6B6F7B" />
+          <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#F3A870" />
           <DrawingBrush x:Key="GF.CheckerboardBrush" TileMode="Tile" Stretch="None" SourceRect="0,0,16,16" DestinationRect="0,0,16,16">
             <DrawingBrush.Drawing>
               <DrawingGroup>
-                <GeometryDrawing Brush="#232427" Geometry="M0,0 H16 V16 H0 Z" />
-                <GeometryDrawing Brush="#2B2C30" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z" />
+                <GeometryDrawing Brush="#1E2025" Geometry="M0,0 H16 V16 H0 Z" />
+                <GeometryDrawing Brush="#272A30" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z" />
               </DrawingGroup>
             </DrawingBrush.Drawing>
           </DrawingBrush>
         </ResourceDictionary>
 
         <ResourceDictionary x:Key="Light">
-          <SolidColorBrush x:Key="GF.BaseBrush" Color="#E9E9E6" />
-          <SolidColorBrush x:Key="GF.ChromeBrush" Color="#F3F3F1" />
-          <SolidColorBrush x:Key="GF.RailBrush" Color="#EEEEEB" />
-          <SolidColorBrush x:Key="GF.SurfaceBrush" Color="#FCFCFB" />
-          <SolidColorBrush x:Key="GF.SurfaceSubtleBrush" Color="#F3F3F1" />
-          <SolidColorBrush x:Key="GF.CanvasBrush" Color="#E2E2DF" />
-          <SolidColorBrush x:Key="GF.HoverBrush" Color="#EFEFEC" />
-          <SolidColorBrush x:Key="GF.SelectedBrush" Color="#E0DFDB" />
-          <SolidColorBrush x:Key="GF.AccentHairlineBrush" Color="#B4531A" />
-          <SolidColorBrush x:Key="GF.FocusRingBrush" Color="#B4531A" />
-          <SolidColorBrush x:Key="GF.BorderSubtleBrush" Color="#EAEAE7" />
-          <SolidColorBrush x:Key="GF.BorderBrush" Color="#DCDCD8" />
-          <SolidColorBrush x:Key="GF.BorderStrongBrush" Color="#BEBEB9" />
-          <SolidColorBrush x:Key="GF.TextPrimaryBrush" Color="#1D1D1F" />
-          <SolidColorBrush x:Key="GF.TextSecondaryBrush" Color="#45464B" />
-          <SolidColorBrush x:Key="GF.TextMutedBrush" Color="#66676D" />
+          <SolidColorBrush x:Key="GF.BaseBrush" Color="#ECEDF0" />
+          <SolidColorBrush x:Key="GF.ChromeBrush" Color="#F6F7F9" />
+          <SolidColorBrush x:Key="GF.RailBrush" Color="#F6F7F9" />
+          <SolidColorBrush x:Key="GF.SurfaceBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="GF.SurfaceSubtleBrush" Color="#F6F7F9" />
+          <SolidColorBrush x:Key="GF.CardBrush" Color="#F7F8FA" />
+          <SolidColorBrush x:Key="GF.PopupBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="GF.CanvasBrush" Color="#E3E5E9" />
+          <SolidColorBrush x:Key="GF.HoverBrush" Color="#F0F1F4" />
+          <SolidColorBrush x:Key="GF.PressedBrush" Color="#E6E8EC" />
+          <SolidColorBrush x:Key="GF.SelectedBrush" Color="#FBEBDD" />
+          <SolidColorBrush x:Key="GF.SelectedInactiveBrush" Color="#E9EBEF" />
+          <SolidColorBrush x:Key="GF.BorderSubtleBrush" Color="#E8EAEE" />
+          <SolidColorBrush x:Key="GF.BorderBrush" Color="#D9DCE2" />
+          <SolidColorBrush x:Key="GF.BorderStrongBrush" Color="#BFC4CD" />
+          <SolidColorBrush x:Key="GF.ControlBorderBrush" Color="#878B96" />
+          <SolidColorBrush x:Key="GF.TextPrimaryBrush" Color="#1B1C20" />
+          <SolidColorBrush x:Key="GF.TextSecondaryBrush" Color="#474A52" />
+          <SolidColorBrush x:Key="GF.TextMutedBrush" Color="#646772" />
           <SolidColorBrush x:Key="GF.AccentBrush" Color="#B4531A" />
           <SolidColorBrush x:Key="GF.AccentHoverBrush" Color="#9F4614" />
           <SolidColorBrush x:Key="GF.AccentPressedBrush" Color="#873B10" />
           <SolidColorBrush x:Key="GF.OnAccentBrush" Color="#FFFFFF" />
           <SolidColorBrush x:Key="GF.AccentTextBrush" Color="#A04A14" />
-          <SolidColorBrush x:Key="GF.AccentSubtleBrush" Color="#F8E9DC" />
-          <SolidColorBrush x:Key="GF.SuccessFgBrush" Color="#2E7D32" />
-          <SolidColorBrush x:Key="GF.SuccessBgBrush" Color="#E7F3E8" />
-          <SolidColorBrush x:Key="GF.WarningFgBrush" Color="#824900" />
-          <SolidColorBrush x:Key="GF.WarningBgBrush" Color="#FBF1D9" />
+          <SolidColorBrush x:Key="GF.AccentSubtleBrush" Color="#FBEBDD" />
+          <SolidColorBrush x:Key="GF.AccentHairlineBrush" Color="#B4531A" />
+          <SolidColorBrush x:Key="GF.FocusRingBrush" Color="#B4531A" />
+          <SolidColorBrush x:Key="GF.SuccessFgBrush" Color="#23703A" />
+          <SolidColorBrush x:Key="GF.SuccessBgBrush" Color="#E6F4EA" />
+          <SolidColorBrush x:Key="GF.WarningFgBrush" Color="#7A4A00" />
+          <SolidColorBrush x:Key="GF.WarningBgBrush" Color="#FCF2DA" />
           <SolidColorBrush x:Key="GF.DangerFgBrush" Color="#B3261E" />
-          <SolidColorBrush x:Key="GF.DangerBgBrush" Color="#FBE7E5" />
-          <SolidColorBrush x:Key="GF.InfoFgBrush" Color="#1F5F99" />
-          <SolidColorBrush x:Key="GF.InfoBgBrush" Color="#E6EFF8" />
-          <SolidColorBrush x:Key="GF.KindFolderBrush" Color="#9A7330" />
-          <SolidColorBrush x:Key="GF.KindArchiveBrush" Color="#85607E" />
-          <SolidColorBrush x:Key="GF.KindImageBrush" Color="#3F7F76" />
-          <SolidColorBrush x:Key="GF.KindAudioBrush" Color="#4B68A6" />
+          <SolidColorBrush x:Key="GF.DangerBgBrush" Color="#FCE8E6" />
+          <SolidColorBrush x:Key="GF.InfoFgBrush" Color="#1D5C96" />
+          <SolidColorBrush x:Key="GF.InfoBgBrush" Color="#E6F0FA" />
+          <SolidColorBrush x:Key="GF.KindFolderBrush" Color="#8F6A24" />
+          <SolidColorBrush x:Key="GF.KindArchiveBrush" Color="#7F5592" />
+          <SolidColorBrush x:Key="GF.KindImageBrush" Color="#2F7A6F" />
+          <SolidColorBrush x:Key="GF.KindAudioBrush" Color="#3F62AC" />
           <SolidColorBrush x:Key="GF.KindVideoBrush" Color="#9A5425" />
-          <SolidColorBrush x:Key="GF.KindTextBrush" Color="#6B6D73" />
-          <SolidColorBrush x:Key="GF.OverlayBrush" Color="#59202020" />
-          <SolidColorBrush x:Key="GF.DropScrimBrush" Color="#B3F8E9DC" />
-          <SolidColorBrush x:Key="GF.DangerScrimBrush" Color="#B3FBE7E5" />
-          <SolidColorBrush x:Key="GF.FloatingBarBrush" Color="#F2FFFFFF" />
+          <SolidColorBrush x:Key="GF.KindTextBrush" Color="#626672" />
+          <SolidColorBrush x:Key="GF.OverlayBrush" Color="#66181A20" />
+          <SolidColorBrush x:Key="GF.DropScrimBrush" Color="#CCFBEBDD" />
+          <SolidColorBrush x:Key="GF.DangerScrimBrush" Color="#CCFCE8E6" />
+          <SolidColorBrush x:Key="GF.FloatingBarBrush" Color="#F7FFFFFF" />
+          <SolidColorBrush x:Key="TextControlBackgroundPointerOver" Color="#F0F1F4" />
+          <SolidColorBrush x:Key="TextControlBackgroundFocused" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="TextControlBorderBrushPointerOver" Color="#878B96" />
+          <SolidColorBrush x:Key="TextControlBorderBrushFocused" Color="#B4531A" />
           <DrawingBrush x:Key="GF.CheckerboardBrush" TileMode="Tile" Stretch="None" SourceRect="0,0,16,16" DestinationRect="0,0,16,16">
             <DrawingBrush.Drawing>
               <DrawingGroup>
                 <GeometryDrawing Brush="#FFFFFF" Geometry="M0,0 H16 V16 H0 Z" />
-                <GeometryDrawing Brush="#E6E6E6" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z" />
+                <GeometryDrawing Brush="#E9EBEF" Geometry="M0,0 H8 V8 H0 Z M8,8 H16 V16 H8 Z" />
               </DrawingGroup>
             </DrawingBrush.Drawing>
           </DrawingBrush>
         </ResourceDictionary>
       </ResourceDictionary.ThemeDictionaries>
 
-      <CornerRadius x:Key="GF.RadiusControl">4</CornerRadius>
-      <CornerRadius x:Key="GF.RadiusSubtle">3</CornerRadius>
-      <CornerRadius x:Key="GF.RadiusFloating">6</CornerRadius>
+      <CornerRadius x:Key="GF.RadiusSubtle">4</CornerRadius>
+      <CornerRadius x:Key="GF.RadiusControl">6</CornerRadius>
+      <CornerRadius x:Key="GF.RadiusCard">8</CornerRadius>
+      <CornerRadius x:Key="GF.RadiusFloating">10</CornerRadius>
       <CornerRadius x:Key="GF.RadiusBadge">9</CornerRadius>
-      <FontFamily x:Key="GF.UiFont">Segoe UI, Microsoft YaHei UI</FontFamily>
+      <FontFamily x:Key="GF.UiFont">Segoe UI, Microsoft YaHei UI, Yu Gothic UI</FontFamily>
       <FontFamily x:Key="GF.MonoFont">Cascadia Mono, Consolas, Microsoft YaHei UI</FontFamily>
     </ResourceDictionary>
   </Application.Resources>
@@ -125,8 +144,8 @@
   <Application.Styles>
     <FluentTheme DensityStyle="Compact">
       <FluentTheme.Palettes>
-        <ColorPaletteResources x:Key="Dark"  Accent="#D97636" RegionColor="#1E1F22" ErrorText="#F07C72" />
-        <ColorPaletteResources x:Key="Light" Accent="#B4531A" RegionColor="#FCFCFB" ErrorText="#B3261E" />
+        <ColorPaletteResources x:Key="Dark" Accent="#E0813F" RegionColor="#1A1B20" ErrorText="#F28B82" />
+        <ColorPaletteResources x:Key="Light" Accent="#B4531A" RegionColor="#FFFFFF" ErrorText="#B3261E" />
       </FluentTheme.Palettes>
     </FluentTheme>
     <StyleInclude Source="avares://GalForge.App/Themes/GalForgeStyles.axaml" />

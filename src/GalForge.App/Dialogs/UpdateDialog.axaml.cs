@@ -89,9 +89,9 @@ public sealed partial class UpdateDialog : Window
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { IsDownloadingUpdate: true } vm)
+        if (DataContext is MainWindowViewModel { IsUpdateBusy: true } vm)
         {
-            e.Cancel = true;
+            if (vm.IsDownloadingUpdate) e.Cancel = true;
             vm.CancelUpdateCommand.Execute(null);
         }
         base.OnClosing(e);

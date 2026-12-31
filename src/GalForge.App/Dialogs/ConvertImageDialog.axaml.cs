@@ -9,9 +9,20 @@ public sealed partial class ConvertImageDialog : Window
 {
     public ConvertImageDialog() => InitializeComponent();
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        if (DataContext is MainWindowViewModel main)
+        {
+            DataContext = main.ConvertImageDialogVm;
+            RunButton.SetCurrentValue(Button.CommandProperty, main.ConvertImageCommand);
+            return;
+        }
+        base.OnDataContextChanged(e);
+    }
+
     private async void OnPickInputFile(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm) return;
+        if (DataContext is not ConvertImageDialogViewModel vm) return;
         try
         {
             var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
@@ -25,12 +36,12 @@ public sealed partial class ConvertImageDialog : Window
                 vm.ConvertImageInputPath = path;
             }
         }
-        catch (Exception ex) { vm.ConvertImageMessage = $"无法选择文件 · {ex.Message}"; }
+        catch (Exception ex) { vm.SetStatus($"无法选择文件 · {ex.Message}", DialogStatusKind.Danger); }
     }
 
     private async void OnPickInputFolder(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm) return;
+        if (DataContext is not ConvertImageDialogViewModel vm) return;
         try
         {
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
@@ -44,12 +55,12 @@ public sealed partial class ConvertImageDialog : Window
                 vm.ConvertImageInputPath = path;
             }
         }
-        catch (Exception ex) { vm.ConvertImageMessage = $"无法选择目录 · {ex.Message}"; }
+        catch (Exception ex) { vm.SetStatus($"无法选择目录 · {ex.Message}", DialogStatusKind.Danger); }
     }
 
     private async void OnPickOutput(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm || vm.SelectedImageEncoder is not { } encoder) return;
+        if (DataContext is not ConvertImageDialogViewModel vm || vm.SelectedImageEncoder is not { } encoder) return;
         try
         {
             if (vm.ConvertImageOutputIsFile)
@@ -81,17 +92,21 @@ public sealed partial class ConvertImageDialog : Window
                     vm.ConvertImageOutputPath = path;
             }
         }
-        catch (Exception ex) { vm.ConvertImageMessage = $"无法选择输出位置 · {ex.Message}"; }
+        catch (Exception ex) { vm.SetStatus($"无法选择输出位置 · {ex.Message}", DialogStatusKind.Danger); }
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { IsBusy: true } vm)
+        if (DataContext is ConvertImageDialogViewModel { IsBusy: true } vm)
         {
             e.Cancel = true;
-            vm.CancelActiveOperationCommand.Execute(null);
+            vm.CancelCommand.Execute(null);
+        }
+        else if (DataContext is ConvertImageDialogViewModel idle)
+        {
+            idle.ConvertImageOverwrite = false;
         }
         base.OnClosing(e);
     }
