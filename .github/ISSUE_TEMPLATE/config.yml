@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 完整格式支持列表
+    url: https://github.com/yundehuohua/GalForge/blob/main/docs/FORMATS.md
+    about: 提交格式支持请求前，请先确认该格式是否已在支持矩阵中。
+  - name: 贡献指南
+    url: https://github.com/yundehuohua/GalForge/blob/main/CONTRIBUTING.md
+    about: 构建、测试与提交 Pull Request 的流程说明。
+  - name: 安全与隐私说明
+    url: https://github.com/yundehuohua/GalForge/blob/main/SECURITY.md
+    about: 安全漏洞请勿公开提交，请按此说明私下联系维护者。
