@@ -89,7 +89,7 @@ public sealed class ScriptWritebackTests
             Assert.Equal((ushort)(c ^ (targetXor ? 3 * 0x7087 : 0)), BinaryPrimitives.ReadUInt16LittleEndian(result.AsSpan(result.Length - 8 + i * 2)));
         string decoded = await Decode(decoder, result, ".ss");
         Assert.Contains("NAME\t新名字", decoded);
-        Assert.Contains("TEXT\tx\\n\\t\\", decoded);
+        Assert.Contains("TEXT\t" + @"x\n\t\\", decoded);
         Assert.Contains("こんにちは", decoded);
         byte[] shorter = await Encode(encoder, "[0000] A", result);
         Assert.Equal(raw.Length, Word(shorter, 20));
@@ -125,7 +125,7 @@ public sealed class ScriptWritebackTests
         byte[] raw = Scene(false, "こんにちは");
         var diagnostics = new ListDiagnosticSink();
         var context = new OperationContext { Diagnostics = diagnostics };
-        var result = await new SiglusSceneTextEncoder().EncodeAsync(@"[0003] x\n\t\\", raw, new("plain"), context);
+        var result = await new SiglusSceneTextEncoder().EncodeAsync("# escape: v2\n" + @"[0003] x\n\t\\", raw, new("plain"), context);
         Assert.True(result.IsSuccess);
         Assert.Equal(Encoding.Unicode.GetBytes("x\n\t\\"), result.Value[^8..]);
         Assert.Equal(DiagnosticCode.AmbiguousMatch, Assert.Single(diagnostics.Snapshot()).Code);
@@ -155,7 +155,7 @@ public sealed class ScriptWritebackTests
         Assert.Equal(0x55, result[^1]);
         Assert.Equal(0x55, result[28 + Word(result, 20) - 1]);
         string decoded = await Decode(decoder, result, ".bin");
-        Assert.Contains(value + "\\n\t\\", decoded);
+        Assert.Contains(value + @"\n\t\\", decoded);
         Assert.Contains("0001\ts", decoded);
         Assert.Contains("0002\t", decoded);
     }
@@ -252,20 +252,99 @@ public sealed class ScriptWritebackTests
         Assert.True(result.AsSpan().EndsWith("longer\0file\0debug\0"u8));
     }
 
-    [Fact]
-    public async Task EscudeTemplateDisambiguatesUnchangedLiteralBackslashes()
+    private static byte[] Messages(string message, int count = 1)
     {
-        var encoder = new EscudeMessageTextEncoder();
-        byte[] source = await Encode(encoder, "0000\t" + @"folder\\name\\test");
-        string decoded = await Decode(new EscudeTextDecoder(), source, ".001");
-        Assert.Contains(@"folder\name\test", decoded);
-        Assert.Equal(source, await Encode(encoder, decoded, source));
+        byte[] pool = Encoding.ASCII.GetBytes(message + "\0");
+        for (int i = 0; i < pool.Length; i++) pool[i] ^= 0x55;
+        return [.. "@mess:__"u8, .. I(count), .. I(pool.Length), .. new byte[count * 4], .. pool];
     }
 
-    private static byte[] NexasPool(bool legacy, bool wrapper)
+    [Theory]
+    [InlineData(@"folder\name\test", @"folder\\name\\test")]
+    [InlineData(@"a\\b\nc\td", @"a\\\\b\\nc\\td")]
+    [InlineData("a\\\r\nb\tc\rd", @"a\\\r\nb\tc\rd")]
+    public async Task EscudeRoundTripsEscapesWithOrWithoutTemplate(string plain, string escaped)
+    {
+        var encoder = new EscudeMessageTextEncoder();
+        byte[] source = Messages("before " + plain);
+        string decoded = await Decode(new EscudeTextDecoder(), source, ".001");
+        Assert.Contains("# escape: v2", decoded);
+        Assert.Contains("0000\tbefore " + escaped, decoded);
+        Assert.Equal(source, await Encode(encoder, decoded));
+        Assert.Equal(source, await Encode(encoder, decoded, source));
+        string edit = decoded.Replace("before", "after");
+        Assert.Equal(Messages("after " + plain), await Encode(encoder, edit));
+        Assert.Equal(Messages("after " + plain), await Encode(encoder, edit, source));
+    }
+
+    [Theory]
+    [InlineData(@"folder\name\test", @"folder\\name\\test")]
+    [InlineData(@"a\\b\nc\td", @"a\\\\b\\nc\\td")]
+    public async Task SiglusAndNexasPreserveLiteralBackslashesOnEditedRows(string plain, string escaped)
+    {
+        string prefix = new string('あ', 40);
+        byte[] scene = Scene(false, prefix + "before " + plain);
+        var siglus = new SiglusSceneTextEncoder();
+        string script = await Decode(new SiglusSceneTextDecoder(), scene, ".ss");
+        Assert.Contains("# escape: v2", script);
+        Assert.Contains("before " + escaped, script);
+        byte[] edited = await Encode(siglus, script.Replace("before", "after"), scene);
+        Assert.Equal(prefix + "after " + plain, Encoding.Unicode.GetString(edited,
+            Word(edited, 20) + Word(edited, 140) * 2, Word(edited, 144) * 2));
+
+        byte[] pool = NexasPool(false, false, "before " + plain);
+        var nexas = new NexasTextEncoder();
+        string lines = await Decode(new NexasTextDecoder(), pool, ".bin");
+        Assert.Contains("# escape: v2", lines);
+        Assert.Contains("before " + escaped, lines);
+        Assert.Equal(NexasPool(false, false, "after " + plain), await Encode(nexas, lines.Replace("before", "after"), pool));
+
+        foreach (var (encoder, raw, text) in new (ITextEncoder, byte[], string)[] { (siglus, scene, script), (nexas, pool, lines) })
+        {
+            string legacy = text.Replace("# escape: v2", "").Replace(escaped, plain);
+            Assert.Equal(await Encode(encoder, text, raw), await Encode(encoder, legacy, raw));
+            var result = await encoder.EncodeAsync(legacy.Replace("before", "after"), raw, new(), Default);
+            Assert.Equal(DiagnosticCode.MalformedData, result.Error?.Code);
+        }
+    }
+
+    [Theory]
+    [InlineData(@"folder\name\test")]
+    [InlineData(@"a\\b")]
+    [InlineData(@"a\rb")]
+    [InlineData(@"a\tb")]
+    public async Task EscudeRequiresUnchangedTemplateMatchForAmbiguousLegacyText(string literal)
+    {
+        var encoder = new EscudeMessageTextEncoder();
+        byte[] source = Messages("before " + literal);
+        string legacy = "0000\tbefore " + literal;
+        Assert.Equal(source, await Encode(encoder, legacy, source));
+        var edited = await encoder.EncodeAsync(legacy.Replace("before", "after"), source, new(), Default);
+        Assert.Equal(DiagnosticCode.MalformedData, edited.Error?.Code);
+        var standalone = await encoder.EncodeAsync(legacy, null, new(), Default);
+        Assert.Equal(DiagnosticCode.MalformedData, standalone.Error?.Code);
+    }
+
+    [Fact]
+    public async Task EscudeScansSharedOffsetsOnceAndBoundsOverlappingSuffixes()
+    {
+        const int count = 20000;
+        byte[] source = Messages(new string('A', 65536), count);
+        string text = string.Join('\n', Enumerable.Range(0, count).Select(i => $"{i:D4}\tx"));
+        var encoder = new EscudeMessageTextEncoder();
+        var context = new OperationContext { Limits = new ResourceLimits { MaxMemoryCacheBytes = 256 * 1024 } };
+        var repeated = await encoder.EncodeAsync(text, source, new(), context);
+        Assert.True(repeated.IsSuccess, repeated.Error?.Message);
+        Assert.Equal(16 + count * 6, repeated.Value.Length);
+        for (int i = 0; i < count; i++) Put(source, 16 + i * 4, i);
+        var overlapping = await encoder.EncodeAsync(text, source, new(), context);
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, overlapping.Error?.Code);
+    }
+
+    private static byte[] NexasPool(bool legacy, bool wrapper, string dialogue = "old text")
     {
         int start = legacy ? 32 : wrapper ? 68 : 36;
-        byte[] data = [.. new byte[start], .. "\0L_start\0old text\0"u8, 0xCC, 0xDD, 0xFF];
+        byte[] data = [.. new byte[start], .. "\0L_start\0"u8, .. Encoding.ASCII.GetBytes(dialogue), 0, 0xCC, 0xDD, 0xFF];
         if (legacy)
         {
             Put(data, 0, 3);
@@ -302,7 +381,7 @@ public sealed class ScriptWritebackTests
         Assert.Equal(raw[^3..], result[^3..]);
         string decoded = await Decode(decoder, result, ".bin");
         Assert.Contains("LABEL\tL_s", decoded);
-        Assert.Contains("TEXT\t" + value + "\\n\\t\\", decoded);
+        Assert.Contains("TEXT\t" + value + @"\n\t\\", decoded);
     }
 
     private static byte[] Inline()
@@ -404,6 +483,145 @@ public sealed class ScriptWritebackTests
     private sealed class Callback(Action<OperationProgress> report) : IProgress<OperationProgress>
     {
         public void Report(OperationProgress value) => report(value);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServiceNeverReplacesSourceOrTemplate(bool overwrite)
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("scene.txt"), template = folder.FilePath("scene.001");
+        byte[] original = Messages("original");
+        await File.WriteAllBytesAsync(template, original);
+        await File.WriteAllTextAsync(input, "0000\tedit");
+        foreach (var path in new[] { input, template })
+        {
+            string name = Path.GetFileName(path);
+            if (OperatingSystem.IsWindows()) name = name.ToUpperInvariant();
+            var result = await Service().EncodeFileAsync(input, folder.FilePath("unused/../" + name),
+                ".001", template, new(), overwrite, Default);
+            Assert.Equal(DiagnosticCode.PathValidationFailed, result.Error?.Code);
+        }
+        Assert.Equal(original, await File.ReadAllBytesAsync(template));
+        Assert.Equal("0000\tedit", await File.ReadAllTextAsync(input));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task BatchPreflightProtectsOtherItemsTemplatesBeforeFirstWrite(bool overwrite)
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("text"), templates = folder.FilePath("original");
+        string output = Path.Combine(templates, "nested");
+        Directory.CreateDirectory(Path.Combine(input, "nested"));
+        Directory.CreateDirectory(output);
+        foreach (string stem in new[] { "a", "b", "nested/b" })
+        {
+            await File.WriteAllTextAsync(Path.Combine(input, stem + ".txt"), "0000\tedit");
+            await File.WriteAllBytesAsync(Path.Combine(templates, stem + ".001"), Messages(stem));
+        }
+        var result = await Service().EncodeDirectoryAsync(input, output, ".001", templates, new(), overwrite, Default);
+        Assert.Equal(DiagnosticCode.PathValidationFailed, result.Error?.Code);
+        Assert.False(File.Exists(Path.Combine(output, "a.001")));
+        Assert.Equal(Messages("nested/b"), await File.ReadAllBytesAsync(Path.Combine(output, "b.001")));
+        Assert.False(Directory.Exists(Path.Combine(output, "nested")));
+    }
+
+    [Fact]
+    public async Task BatchPreflightProtectsOtherItemsSourceText()
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("text"), templates = folder.FilePath("original");
+        Directory.CreateDirectory(Path.Combine(input, "text"));
+        Directory.CreateDirectory(Path.Combine(templates, "text"));
+        const string json = """{"main":{"key":"test"}}""";
+        await File.WriteAllTextAsync(Path.Combine(input, "a.txt"), json);
+        await File.WriteAllTextAsync(Path.Combine(input, "text/a.txt.json"), json);
+        await File.WriteAllBytesAsync(Path.Combine(templates, "a"), []);
+        await File.WriteAllBytesAsync(Path.Combine(templates, "text/a.txt"), []);
+        var result = await Service().EncodeDirectoryAsync(input, folder.FilePath(""), ".bgi", templates, new(), true, Default);
+        Assert.Equal(DiagnosticCode.PathValidationFailed, result.Error?.Code);
+        Assert.False(File.Exists(folder.FilePath("a")));
+        Assert.Equal(json, await File.ReadAllTextAsync(Path.Combine(input, "a.txt")));
+    }
+
+    [Fact]
+    public async Task BgiBatchPrefersExactExtractedNamesAndRejectsAmbiguousFallbacks()
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("text"), templates = folder.FilePath("original"), output = folder.FilePath("output");
+        Directory.CreateDirectory(input);
+        Directory.CreateDirectory(templates);
+        byte[] bsi = await Encode(new BgiTextEncoder(), """{"main":{"key":"text"}}""");
+        byte[] scenario = BgiScript(true);
+        var decoder = new BgiTextDecoder();
+        await File.WriteAllTextAsync(Path.Combine(input, "sc._bsi.json"), await Decode(decoder, bsi, "._bsi"));
+        await File.WriteAllTextAsync(Path.Combine(input, "Scenario0000.txt"), await Decode(decoder, scenario, ""));
+        await File.WriteAllBytesAsync(Path.Combine(templates, "sc._bsi"), bsi);
+        await File.WriteAllBytesAsync(Path.Combine(templates, "Scenario0000"), scenario);
+        await File.WriteAllBytesAsync(Path.Combine(templates, "Scenario0000.bgi"), []);
+        var service = Service();
+        var result = await service.EncodeDirectoryAsync(input, output, "text.bgi", templates, new(), false, Default);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(2, result.Value.Count);
+        Assert.Equal(bsi, await File.ReadAllBytesAsync(Path.Combine(output, "sc._bsi")));
+        Assert.Equal(scenario, await File.ReadAllBytesAsync(Path.Combine(output, "Scenario0000")));
+        Assert.False(File.Exists(Path.Combine(output, "sc._bsi.bsi")));
+
+        await File.WriteAllTextAsync(Path.Combine(input, "other.json"), await Decode(decoder, bsi, ".bsi"));
+        await File.WriteAllBytesAsync(Path.Combine(templates, "other.bsi"), bsi);
+        await File.WriteAllBytesAsync(Path.Combine(templates, "other._bsi"), bsi);
+        var ambiguous = await service.EncodeDirectoryAsync(input, output, ".bgi", templates, new(), true, Default);
+        Assert.Equal(DiagnosticCode.AmbiguousMatch, ambiguous.Error?.Code);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ServiceBoundsReadsEvenWhenFileGrowsBeforeOpen(bool growTemplate)
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("text.txt"), template = folder.FilePath("template.001"), output = folder.FilePath("out.001");
+        await File.WriteAllTextAsync(input, "0000\tx");
+        await File.WriteAllBytesAsync(template, Messages("y"));
+        var context = new OperationContext
+        {
+            Limits = new ResourceLimits { MaxMemoryCacheBytes = 128 },
+            Progress = new Callback(p =>
+            {
+                if (p.Stage == "script.read") File.WriteAllBytes(growTemplate ? template : input, new byte[129]);
+                Assert.NotEqual("script.encode", p.Stage);
+            })
+        };
+        var result = await Service().EncodeFileAsync(input, output, ".001", template, new(), true, context);
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, result.Error?.Code);
+        Assert.False(File.Exists(output));
+    }
+
+    [Fact]
+    public async Task ServiceBudgetsCombinedBuffersAndCumulativeBatchOutput()
+    {
+        using var folder = new TestDirectory();
+        string input = folder.FilePath("text"), output = folder.FilePath("out"), template = folder.FilePath("original.001");
+        Directory.CreateDirectory(input);
+        await File.WriteAllTextAsync(Path.Combine(input, "a.txt"), "0000\tx");
+        await File.WriteAllTextAsync(Path.Combine(input, "b.txt"), "0000\ty");
+        await File.WriteAllBytesAsync(template, Messages("z"));
+        var service = Service();
+        // 6 UTF-8 bytes, 12 UTF-16 bytes, 22 template bytes and 22 output bytes.
+        var memory = new OperationContext { Limits = new ResourceLimits { MaxMemoryCacheBytes = 61 } };
+        var file = await service.EncodeFileAsync(Path.Combine(input, "a.txt"), Path.Combine(output, "a.001"),
+            ".001", template, new(), false, memory);
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, file.Error?.Code);
+        Assert.False(Directory.Exists(output));
+
+        var extraction = new OperationContext { Limits = new ResourceLimits { MaxExtractionBytes = 43 } };
+        var batch = await service.EncodeDirectoryAsync(input, output, ".001", null, new(), false, extraction);
+        Assert.Equal(DiagnosticCode.ResourceLimitExceeded, batch.Error?.Code);
+        Assert.Equal(Messages("x"), await File.ReadAllBytesAsync(Path.Combine(output, "a.001")));
+        Assert.False(File.Exists(Path.Combine(output, "b.001")));
     }
 
     [Fact]

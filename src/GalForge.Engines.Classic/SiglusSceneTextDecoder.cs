@@ -74,7 +74,8 @@ public sealed class SiglusSceneTextDecoder()
                 .Append(" strings, ")
                 .Append(names.Count.ToString(CultureInfo.InvariantCulture))
                 .Append(" names, scn ")
-                .Append(structure.ScnSize.ToString(CultureInfo.InvariantCulture)).AppendLine(" bytes");
+                .Append(structure.ScnSize.ToString(CultureInfo.InvariantCulture)).AppendLine(" bytes")
+                .AppendLine(ScriptEncoding.EscapeHeader);
             for (int i = 0; i < strings.Count; i++)
             {
                 string text = strings[i];
@@ -82,7 +83,7 @@ public sealed class SiglusSceneTextDecoder()
                 int offset = structure.StringListOffset + pairs[i].Offset * 2;
                 builder.Append(offset.ToString("X8", CultureInfo.InvariantCulture))
                     .Append(names.Contains(i) ? "\tNAME\t" : "\tTEXT\t")
-                    .AppendLine(Escape(text));
+                    .AppendLine(ScriptEncoding.Escape(text));
             }
 
             string multiplierText = multiplier == 0
@@ -217,7 +218,4 @@ public sealed class SiglusSceneTextDecoder()
         }
         return names;
     }
-
-    private static string Escape(string value) =>
-        value.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n").Replace("\t", "\\t");
 }

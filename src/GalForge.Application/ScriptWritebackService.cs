@@ -44,9 +44,15 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         encoder.RequiresOriginalTemplate || encoder.FormatId == "text.bgi" &&
         string.Equals(options.Variant, "v1", StringComparison.OrdinalIgnoreCase);
 
-    public async Task<Result<ScriptEncodeSummary>> EncodeFileAsync(string inputPath, string outputPath,
+    public Task<Result<ScriptEncodeSummary>> EncodeFileAsync(string inputPath, string outputPath,
         string formatIdOrExtension, string? originalTemplatePath, ScriptEncodeOptions options,
-        bool overwrite, OperationContext context)
+        bool overwrite, OperationContext context) =>
+        EncodeFileAsync(inputPath, outputPath, formatIdOrExtension, originalTemplatePath, options,
+            overwrite, context, context.Limits.MaxExtractionBytes);
+
+    private async Task<Result<ScriptEncodeSummary>> EncodeFileAsync(string inputPath, string outputPath,
+        string formatIdOrExtension, string? originalTemplatePath, ScriptEncodeOptions options,
+        bool overwrite, OperationContext context, long outputRemaining)
     {
         var token = context.CancellationToken;
         token.ThrowIfCancellationRequested();
@@ -61,14 +67,11 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         var output = SafePathValidator.ValidateRootPath(outputPath);
         if (!output.IsSuccess) return output.MapFailure<ScriptEncodeSummary>();
         string? directory = Path.GetDirectoryName(output.Value);
-        if (directory is null || Path.EndsInDirectorySeparator(outputPath) || Directory.Exists(output.Value) ||
-            PathComparer.Equals(source.Value, output.Value))
+        if (directory is null || Path.EndsInDirectorySeparator(outputPath) || Directory.Exists(output.Value))
             return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.PathValidationFailed, "Choose a separate output file.", outputPath);
         string fileName = Path.GetFileName(output.Value);
         var destination = SafePathValidator.ResolveSafeFullPath(directory, fileName);
         if (!destination.IsSuccess) return destination.MapFailure<ScriptEncodeSummary>();
-        if (!overwrite && File.Exists(destination.Value))
-            return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.CollisionDetected, "Output already exists.", outputPath);
 
         if (originalTemplatePath is not null)
         {
@@ -76,26 +79,48 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
             if (!check.IsSuccess) return check.MapFailure<ScriptEncodeSummary>();
             originalTemplatePath = check.Value;
         }
+        if (PathComparer.Equals(destination.Value, source.Value) || PathComparer.Equals(destination.Value, originalTemplatePath))
+            return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.PathValidationFailed,
+                "Output would overwrite the input text or original template.", destination.Value);
+        if (!overwrite && File.Exists(destination.Value))
+            return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.CollisionDetected, "Output already exists.", outputPath);
         if (originalTemplatePath is null ? NeedsTemplate(encoder, options) : !File.Exists(originalTemplatePath))
             return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.MissingCompanion, "Original template not found.", originalTemplatePath);
 
         try
         {
-            long budget = Math.Min(Array.MaxLength, Math.Min(context.Limits.MaxMemoryCacheBytes, context.Limits.MaxExtractionBytes));
-            if (new FileInfo(source.Value).Length > budget ||
-                originalTemplatePath is not null && new FileInfo(originalTemplatePath).Length > budget)
-                return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.ResourceLimitExceeded, "Script input exceeds the size limit.");
-
             context.Progress?.Report(new("script.read", 0, 1, Path.GetFileName(source.Value)));
-            byte[] input = await File.ReadAllBytesAsync(source.Value, token).ConfigureAwait(false);
-            string text = Utf8.GetString(input.AsSpan(input.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? 3 : 0));
+            long memory = context.Limits.MaxMemoryCacheBytes;
+            long fileLimit = Math.Min(Array.MaxLength, context.Limits.MaxExtractionBytes);
+            var input = await ReadBoundedAsync(source.Value, Math.Min(memory, fileLimit), token).ConfigureAwait(false);
+            if (!input.IsSuccess) return input.MapFailure<ScriptEncodeSummary>();
+            int skip = input.Value.AsSpan().StartsWith(Encoding.UTF8.Preamble) ? 3 : 0;
+            memory -= input.Value.LongLength + 2L * Utf8.GetCharCount(input.Value.AsSpan(skip));
+            if (memory < 0)
+                return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.ResourceLimitExceeded,
+                    "Decoded script exceeds the working memory limit.", source.Value);
+            string text = Utf8.GetString(input.Value.AsSpan(skip));
             ReadOnlyMemory<byte>? template = null;
             if (originalTemplatePath is not null)
-                template = await File.ReadAllBytesAsync(originalTemplatePath, token).ConfigureAwait(false);
+            {
+                var original = await ReadBoundedAsync(originalTemplatePath, Math.Min(memory, fileLimit), token).ConfigureAwait(false);
+                if (!original.IsSuccess) return original.MapFailure<ScriptEncodeSummary>();
+                template = original.Value;
+                memory -= original.Value.LongLength;
+            }
 
             context.Progress?.Report(new("script.encode", 0, 1, encoder.FormatId));
-            var encoded = await encoder.EncodeAsync(text, template, options, context).ConfigureAwait(false);
+            var encodingContext = new OperationContext
+            {
+                Limits = context.Limits with { MaxMemoryCacheBytes = memory },
+                CancellationToken = token, Progress = context.Progress, Diagnostics = context.Diagnostics,
+                CompanionResolver = context.CompanionResolver, Keys = context.Keys, TempDirectory = context.TempDirectory
+            };
+            var encoded = await encoder.EncodeAsync(text, template, options, encodingContext).ConfigureAwait(false);
             if (!encoded.IsSuccess) return Result<ScriptEncodeSummary>.Fail(encoded.Error! with { Source = source.Value });
+            if (encoded.Value.LongLength > Math.Min(memory, outputRemaining))
+                return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.ResourceLimitExceeded,
+                    "Script output exceeds the remaining memory or extraction limit.", destination.Value);
             int count = CountEntries(text, encoder);
             using var stream = new PayloadStream(encoded.Value, fileName, context.Progress);
             var write = await _writer.WriteStreamAtomicAsync(directory, fileName, stream, context, overwrite).ConfigureAwait(false);
@@ -115,6 +140,20 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         {
             return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.IoError, ex.Message, inputPath);
         }
+    }
+
+    private static async Task<Result<byte[]>> ReadBoundedAsync(string path, long limit, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 1, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        long length = stream.Length;
+        if (length > limit)
+            return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Script input exceeds the remaining size limit.", path);
+        byte[] bytes = new byte[(int)length];
+        await stream.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        if (stream.Length != length)
+            return Result<byte[]>.Fail(DiagnosticCode.ResourceLimitExceeded, "Script input changed size during the read.", path);
+        return Result<byte[]>.Ok(bytes);
     }
 
     private sealed class PayloadStream(byte[] bytes, string name, IProgress<OperationProgress>? progress)
@@ -187,7 +226,7 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                 }
             };
             var plan = new List<(string Relative, string Input, string Output, string? Template)>();
-            var seen = new HashSet<string>(PathComparer);
+            var protectedPaths = new HashSet<string>(PathComparer);
             foreach (string input in files)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -202,7 +241,9 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                 string? template = null;
                 if (originalTemplateDir is not null)
                 {
+                    bool exactFirst = encoder.FormatId == "text.bgi" && !hasExtension;
                     IEnumerable<string> names = hasExtension ? [stem] : encoder.SupportedExtensions.Select(ext => stem + ext);
+                    if (exactFirst) names = names.Prepend(stem);
                     foreach (string candidate in names)
                     {
                         var check = SafePathValidator.ResolveSafeFullPath(originalTemplateDir, candidate);
@@ -212,27 +253,40 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                             return BatchResult.Fail(DiagnosticCode.AmbiguousMatch, "Multiple original templates match.", relative.Value);
                         template = check.Value;
                         name = candidate;
+                        if (candidate == stem) break;
                     }
                     if (template is null)
                         return BatchResult.Fail(DiagnosticCode.MissingCompanion, "No matching original template.", relative.Value);
                 }
                 var dest = SafePathValidator.ResolveSafeFullPath(target, name);
                 if (!dest.IsSuccess) return BatchResult.Fail(dest.Error!);
-                if (!seen.Add(dest.Value) || !overwrite && File.Exists(dest.Value) || Directory.Exists(dest.Value))
-                    return BatchResult.Fail(DiagnosticCode.CollisionDetected, "Duplicate or existing output path.", dest.Value);
+                protectedPaths.Add(input);
+                if (template is not null) protectedPaths.Add(template);
                 plan.Add((relative.Value, input, dest.Value, template));
                 context.Progress?.Report(new("script.scan", plan.Count, CurrentItem: relative.Value));
             }
             if (plan.Count == 0) return BatchResult.Fail(DiagnosticCode.MalformedData, "No script text files found.", root);
+            var seen = new HashSet<string>(PathComparer);
+            foreach (var item in plan)
+            {
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (protectedPaths.Contains(item.Output))
+                    return BatchResult.Fail(DiagnosticCode.PathValidationFailed,
+                        "Batch output would overwrite an input text or original template.", item.Output);
+                if (!seen.Add(item.Output) || !overwrite && File.Exists(item.Output) || Directory.Exists(item.Output))
+                    return BatchResult.Fail(DiagnosticCode.CollisionDetected, "Duplicate or existing output path.", item.Output);
+            }
             plan.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Relative, b.Relative));
             var summaries = new List<ScriptEncodeSummary>(plan.Count);
             var fileContext = context.WithProgress(null);
+            long outputRemaining = context.Limits.MaxExtractionBytes;
             foreach (var item in plan)
             {
                 context.Progress?.Report(new("script.batch", summaries.Count, plan.Count, item.Relative));
                 var result = await EncodeFileAsync(item.Input, item.Output, encoder.FormatId, item.Template,
-                    options, overwrite, fileContext).ConfigureAwait(false);
+                    options, overwrite, fileContext, outputRemaining).ConfigureAwait(false);
                 if (!result.IsSuccess) return BatchResult.Fail(result.Error!);
+                outputRemaining -= result.Value.OutputBytes;
                 summaries.Add(result.Value);
             }
             context.Progress?.Report(new("script.batch", plan.Count, plan.Count));
