@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Application;
+using GalForge.Cli;
 using GalForge.Core.Archives;
 using GalForge.Core.Catalog;
 using GalForge.Core.Media;
@@ -28,6 +29,19 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 }
 
 string command = args[0].ToLowerInvariant();
+if (command == "encode-script")
+{
+    using var encodeSp = GalForgeServices.BuildServiceProvider();
+    return await EncodeScriptCommand.RunAsync(args[1..], encodeSp.GetRequiredService<ScriptWritebackService>());
+}
+if (command == "schemes" && SchemePackCommand.CanHandle(args))
+{
+    using var packSp = GalForgeServices.BuildServiceProvider();
+    var packCatalog = packSp.GetRequiredService<ISchemeCatalog>();
+    await packCatalog.ReloadAsync();
+    return SchemePackCommand.Run(args, packSp.GetRequiredService<ISchemePackCatalog>());
+}
+
 var parsed = CliArgs.Parse(args[1..]);
 if (parsed.Errors.Count > 0)
 {
@@ -1065,6 +1079,10 @@ static void PrintHelp()
 
         Commands:
           schemes                                           List built-in engine format schemes
+          schemes --list-packs [--json]                     List installed community scheme packs
+          schemes --import-pack <file> [--overwrite] [--json]
+                                                            Import a declarative community scheme pack
+          schemes --remove-pack <packId> [--json]           Remove an installed community scheme pack
           detect <path> [--json]                            Inspect a game folder or archive
           list <path> [--json] [--key k=v]                  List files/entries via VFS
           extract <path> --output <dir> [options]           Extract files safely
@@ -1073,6 +1091,9 @@ static void PrintHelp()
                                                             Pack a directory into an archive
           convert-image --list-formats [--json]             List writable proprietary image formats
           convert-image <input> --output <out> [options]    Convert image(s) to a proprietary engine format
+          encode-script --list-formats [--json]             List writable script encoders
+          encode-script <input> <output> --format <id> [options]
+                                                            Write translated script text back to engine script format
           runtime-key <game-folder> --exe <path> --format <id> --key-name <name>
                                                             Launch/attach, instrument archive reads, and scan memory for keys
           compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants

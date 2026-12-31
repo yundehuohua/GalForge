@@ -27,7 +27,15 @@ public static class GalForgeServices
     {
         EnsureCodePagesRegistered();
 
-        services.AddSingleton<ISchemeCatalog, JsonSchemeCatalog>();
+        services.AddSingleton<JsonSchemeCatalog>(_ =>
+        {
+            var catalog = new JsonSchemeCatalog();
+            catalog.EngineSchemesChanged += ExternalSchemeOverlay.ApplyPacks;
+            ExternalSchemeOverlay.ApplyPacks(catalog.GetInstalledEngineSchemes());
+            return catalog;
+        });
+        services.AddSingleton<ISchemeCatalog>(sp => sp.GetRequiredService<JsonSchemeCatalog>());
+        services.AddSingleton<ISchemePackCatalog>(sp => sp.GetRequiredService<JsonSchemeCatalog>());
         services.AddSingleton<IRuntimeKeyExtractor, RuntimeKeyExtractor>();
         services.AddSingleton<IExtractionService, AtomicFileExtractionService>();
         services.AddSingleton<IExternalToolRunner, ExternalToolRunner>();
@@ -48,6 +56,7 @@ public static class GalForgeServices
             ClassicWriterRegistration.Register(w => registry.AddArchiveWriter(w));
             ModernWriterRegistration.Register(w => registry.AddArchiveWriter(w));
             ClassicImageEncoderRegistration.Register(e => registry.AddImageEncoder(e));
+            ClassicScriptEncoderRegistration.Register(e => registry.AddTextEncoder(e));
             return registry;
         });
         services.AddSingleton<EngineDetector>();
@@ -55,6 +64,8 @@ public static class GalForgeServices
         services.AddSingleton<ExtractionOrchestrator>();
         services.AddSingleton<ArchiveRepackService>();
         services.AddSingleton<ImageConversionService>();
+        services.AddSingleton<ScriptWritebackService>(sp =>
+            new ScriptWritebackService(sp.GetRequiredService<FormatRegistry>().TextEncoders));
         return services;
     }
 

@@ -405,6 +405,15 @@ public sealed partial class MainWindow : Window
             await new ConvertImageDialog { DataContext = vm }.ShowDialog(this);
         }, "图像回转");
 
+    private async void OnEncodeScriptClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanOpenRoot: true } vm) return;
+            vm.EncodeScriptOverwrite = false;
+            vm.EncodeScriptMessage = string.Empty;
+            await new EncodeScriptDialog { DataContext = vm }.ShowDialog(this);
+        }, "脚本回写");
+
     private async void OnOpenUpdateDialogClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {
@@ -709,6 +718,22 @@ public sealed partial class MainWindow : Window
             }
         }, "导入密钥 JSON");
 
+    private async void OnImportSchemePackClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is null) return;
+            var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+            {
+                Title = "导入社区方案包 JSON",
+                AllowMultiple = false,
+                FileTypeFilter = [new FilePickerFileType("JSON") { Patterns = ["*.json"] }]
+            });
+            if (files.Count > 0 && files[0].TryGetLocalPath() is { } local)
+            {
+                await Vm.ImportSchemePackAsync(local, overwrite: false);
+            }
+        }, "导入社区方案包");
+
     private async void OnExportKeyOverridesJsonClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {
@@ -828,4 +853,14 @@ public sealed partial class MainWindow : Window
             await Clipboard.SetTextAsync(text);
             vm.StatusText = "已复制选中诊断日志";
         }, "复制日志");
+
+    private async void OnCopySanitizedDiagnosticReportClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { } vm || Clipboard is null) return;
+            string report = await vm.BuildSanitizedDiagnosticReportAsync();
+            if (string.IsNullOrEmpty(report)) return;
+            await Clipboard.SetTextAsync(report);
+            vm.StatusText = "已复制脱敏诊断报告到剪贴板";
+        }, "复制脱敏报告");
 }

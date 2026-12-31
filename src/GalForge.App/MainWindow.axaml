@@ -23,7 +23,7 @@
 
     <!-- ===== Top Command Bar (38px, flat chrome) ===== -->
     <Border Grid.Row="0" Classes="command-bar" IsVisible="{Binding !IsInitializing}">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <PathIcon Classes="i16 secondary" Data="{StaticResource GF.LogoMark}" VerticalAlignment="Center" Margin="0,0,8,0"
                   ToolTip.Tip="GalForge" />
         <Border Grid.Column="1" Classes="vsep" Margin="0,0,8,0" IsVisible="{Binding HasOpenedRoot}" />
@@ -53,15 +53,23 @@
         </Button>
 
         <Button Grid.Column="5" Classes="ghost small" Click="OnConvertImageClick" IsEnabled="{Binding CanOpenRoot}"
-                Margin="0,0,8,0" ToolTip.Tip="将图像转换为游戏引擎私有图像格式">
+                Margin="0,0,4,0" ToolTip.Tip="将图像转换为游戏引擎私有图像格式">
           <StackPanel Orientation="Horizontal" Spacing="4">
             <PathIcon Classes="i14 image" Data="{StaticResource Icon.Image}" VerticalAlignment="Center" />
             <TextBlock Text="图像回转…" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
 
+        <Button Grid.Column="6" Classes="ghost small" Click="OnEncodeScriptClick" IsEnabled="{Binding CanOpenRoot}"
+                Margin="0,0,8,0" ToolTip.Tip="将翻译或编辑后的脚本文本回写为引擎脚本格式">
+          <StackPanel Orientation="Horizontal" Spacing="4">
+            <PathIcon Classes="i14" Data="{StaticResource Icon.Log}" VerticalAlignment="Center" />
+            <TextBlock Text="脚本回写…" VerticalAlignment="Center" />
+          </StackPanel>
+        </Button>
+
         <!-- Current Root Path Dropdown (switches recent paths / returns to Start view) -->
-        <Button Grid.Column="6" Classes="ghost small" HorizontalAlignment="Left" VerticalAlignment="Center"
+        <Button Grid.Column="7" Classes="ghost small" HorizontalAlignment="Left" VerticalAlignment="Center"
                 IsVisible="{Binding HasOpenedRoot}" ToolTip.Tip="{Binding OpenedRootPath}">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <TextBlock Classes="mono muted" Text="{Binding RootLabel}" MaxWidth="380" TextTrimming="CharacterEllipsis" />
@@ -109,7 +117,7 @@
           </Button.Flyout>
         </Button>
 
-        <StackPanel Grid.Column="7" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+        <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
           <Button x:Name="UpdateBadgeButton" Classes="ghost small" Click="OnOpenUpdateDialogClick"
                   IsVisible="{Binding ShowTopBarUpdateBadge}"
                   ToolTip.Tip="发现新版本，点击查看更新说明并下载">
@@ -591,6 +599,7 @@
                           <Separator />
                           <MenuItem Header="在资源管理器中显示" Click="OnRevealSelectedInExplorerClick" IsEnabled="{Binding CanRevealSelectedInExplorer}" />
                           <MenuItem Header="复制路径" Click="OnCopySelectedPathClick" IsEnabled="{Binding HasSelection}" />
+                          <MenuItem Header="复制脱敏诊断报告" Click="OnCopySanitizedDiagnosticReportClick" />
                         </ContextMenu>
                       </ListBox.ContextMenu>
                       <ListBox.ItemTemplate>
@@ -1657,6 +1666,38 @@
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                   </StackPanel>
+
+                  <Border Classes="section-divider" />
+
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Classes="section" Text="社区方案包" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="link" Click="OnImportSchemePackClick" Content="导入方案包…" />
+                    </Grid>
+                    <TextBlock Classes="muted" Text="{Binding SchemePackStatusText}" TextWrapping="Wrap"
+                               IsVisible="{Binding SchemePackStatusText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                    <TextBlock Classes="muted" Text="尚未安装任何社区方案包。" IsVisible="{Binding !HasInstalledSchemePacks}" />
+                    <ItemsControl ItemsSource="{Binding InstalledSchemePacks}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="coreCat:SchemePackSummary">
+                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <StackPanel Spacing="2">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Classes="mono muted" Text="{Binding Version}" />
+                                </StackPanel>
+                                <TextBlock Classes="mono muted" Text="{Binding PackId}" />
+                              </StackPanel>
+                              <Button Grid.Column="1" Classes="danger ghost small" Content="卸载" VerticalAlignment="Center"
+                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveSchemePackCommand}"
+                                      CommandParameter="{Binding}" />
+                            </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
                 </StackPanel>
               </ScrollViewer>
             </DockPanel>
@@ -1732,7 +1773,7 @@
         <Grid RowDefinitions="Auto,*,1,156"
               IsVisible="{Binding SelectedTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=4}">
           <Border Grid.Row="0" Classes="toolbar-strip">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
               <ListBox Classes="segmented" SelectionMode="Single,AlwaysSelected"
                        SelectedIndex="{Binding DiagnosticsFilterIndex, Mode=TwoWay}" VerticalAlignment="Center">
                 <ListBoxItem Content="全部" />
@@ -1755,8 +1796,10 @@
                 </TextBox.InnerRightContent>
               </TextBox>
               <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding DiagnosticsResultCountText}" VerticalAlignment="Center" Margin="0,0,8,0" />
-              <Button Grid.Column="3" Classes="ghost small" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" Content="复制全部" />
-              <Button Grid.Column="4" Classes="ghost small" Command="{Binding ClearDiagnosticsCommand}" Content="清空" />
+              <Button Grid.Column="3" Classes="secondary small" Click="OnCopySanitizedDiagnosticReportClick" Margin="0,0,6,0"
+                      ToolTip.Tip="复制不含本机路径的脱敏诊断报告，可直接粘贴到 GitHub Issue" Content="复制脱敏报告" />
+              <Button Grid.Column="4" Classes="ghost small" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" Content="复制全部" />
+              <Button Grid.Column="5" Classes="ghost small" Command="{Binding ClearDiagnosticsCommand}" Content="清空" />
             </Grid>
           </Border>
 

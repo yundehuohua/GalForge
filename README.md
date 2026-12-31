@@ -13,7 +13,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](global.json)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#快速开始--quick-start)
 
-[立即下载 v1.2.2（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表](docs/FORMATS.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
+[立即下载 v1.2.2（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表与能力矩阵](docs/FORMATS.md) · [贡献指南](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
 
 </div>
 
@@ -23,8 +23,9 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **498 个归档/资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、13 个脚本/文本解码器、20 个归档回封写入器与 6 个图像回转编码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
-- **归档回封与图像回转**：支持 20 种归档格式回封（含 XP3 / CatSystem2 INT / ZIP / Siglus PCK / Escu:de / YU-RIS 加密回封与已保存方案带入）及 6 种经典图像格式回转编码（`TLG` / `HG-3` / `BGI CBG` / `AdvHD PNA` / `AdvHD WIP` / `Siglus G00`），提供 CLI `pack` / `convert-image` 与桌面端“打包封包…”/“图像回转…”弹窗，均支持原子写入与取消清理。
+- **广泛引擎覆盖与高速探测**：内置 **498 个归档/资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、13 个脚本/文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**，配合两级魔数/扩展名快派发索引，探针调用量下降约 **73%**、`ProbeAll` 吞吐提升 **2.60×**。
+- **归档回封、图像回转与脚本回写闭环**：支持 20 种归档格式回封（含 XP3 / CatSystem2 INT / ZIP / Siglus PCK / Escu:de / YU-RIS 加密回封与已保存方案带入）、6 种经典图像格式回转编码（`TLG` / `HG-3` / `BGI CBG` / `AdvHD PNA` / `AdvHD WIP` / `Siglus G00`），以及 5 类经典脚本回写编码（`Siglus .ss` / `CatSystem2 .cst` / `Escu:de @mess:__` / `BGI` / `NeXAS .bin`），提供 CLI `pack` / `convert-image` / `encode-script` 与桌面端对应弹窗，均支持原子写入与取消清理。
+- **社区方案包热导入与脱敏诊断**：支持在不重启、不重新编译的前提下导入声明式社区方案包（`schemes --import-pack` 与桌面端“社区方案包”列表，独立存放在 `scheme-packs/` 且不污染个人 `schemes.user.json`）；支持一键复制不含本机路径的脱敏诊断报告（前 64 字节十六进制 + 探测候选），可直接配合 GitHub Issue 模板反馈问题。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
 - **纯 C# 骨骼动画预览**：内置 MIT 纯托管 Live2D Cubism 3/4/5（`.moc3`）与 Spine 3.x/4.x（`.json`/`.skel`）渲染器，无需闭源第三方 SDK 即可实时播放/拖动时间轴或 CLI 渲染 PNG 帧序列。
@@ -99,6 +100,7 @@ dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self
 | **立绘合成工作台** | `GalForge.Studio`（GUI 页签 + CLI `compose`） | 直通 Alpha 合成、智能分组、撤销/重做、自动边缘对齐、批量差分导出、分层 PSD 写入 |
 | **归档回封（Repack）** | 20 个写入器：XP3、ZIP、Artemis PFS、BGI ARC、AdvHD ARC、CatSystem2 INT、NScripter NSA、Ren'Py RPA-3.0、Godot PCK v2、Escu:de、Majiro、SoftPal、YU-RIS、Yuka、Liar-soft、Silky's、GAMEDAT、HuneX、MAGES、Siglus | CLI `pack`（含 `--key`/`--scheme-dir` 加密回封）与桌面端“打包封包…”弹窗，支持原子写入与取消清理 |
 | **图像回转（Image Conversion）** | 6 个经典图像编码器：`TLG`（`tlg5`/`tlg0`）、`HG-3`（`std`/`png`）、`BGI CBG`、`AdvHD PNA`、`AdvHD WIP`、`Siglus G00` | CLI `convert-image` 与桌面端“图像回转…”弹窗，支持单图、目录批处理与多帧合并 |
+| **脚本回写（Script Writeback）** | 5 个经典脚本编码器：`SiglusEngine .ss`、`CatSystem2 .cst`、`Escu:de @mess:__`、`BGI / Ethornell`、`NeXAS .bin` | CLI `encode-script` 与桌面端“脚本回写…”弹窗，支持单文件、目录批处理与模板保留 |
 
 ---
 
@@ -131,6 +133,16 @@ dotnet run --project src/GalForge.Cli -c Release -- pack "unpacked_dir" --output
 dotnet run --project src/GalForge.Cli -c Release -- convert-image --list-formats
 dotnet run --project src/GalForge.Cli -c Release -- convert-image "hero.png" --output "hero.tlg" --variant tlg0 --offset-x 12 --offset-y 8
 dotnet run --project src/GalForge.Cli -c Release -- convert-image "layers_dir" --output "hero.pna" --multi-frame
+
+# 脚本回写 / Script Writeback
+dotnet run --project src/GalForge.Cli -c Release -- encode-script --list-formats
+dotnet run --project src/GalForge.Cli -c Release -- encode-script "scene.txt" "scene.ss" --format text.siglus.ss --original "orig.ss"
+dotnet run --project src/GalForge.Cli -c Release -- encode-script "dialog.txt" "dialog.cst" --format text.catsystem2.cst --encoding gbk --compress
+
+# 社区方案包管理 / Community Scheme Packs
+dotnet run --project src/GalForge.Cli -c Release -- schemes --list-packs
+dotnet run --project src/GalForge.Cli -c Release -- schemes --import-pack "community-pack.json"
+dotnet run --project src/GalForge.Cli -c Release -- schemes --remove-pack "sample-pack"
 ```
 
 ---
@@ -142,7 +154,7 @@ dotnet run --project src/GalForge.Cli -c Release -- convert-image "layers_dir" -
 - `src/GalForge.Engines.Classic` / `src/GalForge.Engines.Modern` — 经典与现代引擎实现
 - `src/GalForge.Studio` — 无头立绘合成、PSD、批量导出与自动对齐
 - `src/GalForge.Application` — `FormatRegistry`、`VirtualFileSystem`、`EngineDetector`、`ExtractionOrchestrator` 与 DI 注册
-- `src/GalForge.Cli` — 命令行工具（`schemes` / `detect` / `list` / `extract` / `pack` / `convert-image` / `runtime-key` / `compose` / `render-anim`）
+- `src/GalForge.Cli` — 命令行工具（`schemes` / `detect` / `list` / `extract` / `pack` / `convert-image` / `encode-script` / `runtime-key` / `compose` / `render-anim`，支持 `win-x64` / `linux-x64` / `osx-arm64` 自包含发布）
 - `src/GalForge.App` — Avalonia 12 桌面端（5 页签：资源解包、立绘合成、密钥与方案、外部工具、诊断日志）
 - `native/GalForge.Probe` & `native/Proxies` — x64/x86 原生探针与启动前系统 DLL 代理源码（构建脚本见 `scripts/`）
 - `docs/FORMATS.md` — 完整格式支持矩阵与技术说明

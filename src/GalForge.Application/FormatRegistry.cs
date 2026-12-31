@@ -20,6 +20,7 @@ public sealed class FormatRegistry
     private readonly List<IAudioDecoder> _audio = new();
     private readonly List<ISpriteMetadataReader> _spriteMetadata = new();
     private readonly List<ITextDecoder> _texts = new();
+    private readonly List<ITextEncoder> _textEncoders = new();
     private readonly List<ISkeletonAnimationProvider> _animations = new();
 
     public IReadOnlyList<IArchiveFormat> ArchiveFormats => _archives;
@@ -29,6 +30,7 @@ public sealed class FormatRegistry
     public IReadOnlyList<IAudioDecoder> AudioDecoders => _audio;
     public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => _spriteMetadata;
     public IReadOnlyList<ITextDecoder> TextDecoders => _texts;
+    public IReadOnlyList<ITextEncoder> TextEncoders => _textEncoders;
     public IReadOnlyList<ISkeletonAnimationProvider> AnimationProviders => _animations;
 
     public FormatRegistry AddArchiveFormat(IArchiveFormat format)
@@ -101,6 +103,28 @@ public sealed class FormatRegistry
     {
         ArgumentNullException.ThrowIfNull(decoder);
         return Add(_texts, decoder);
+    }
+
+    public FormatRegistry AddTextEncoder(ITextEncoder encoder)
+    {
+        ArgumentNullException.ThrowIfNull(encoder);
+        return Add(_textEncoders, encoder);
+    }
+
+    public ITextEncoder? FindTextEncoder(string formatIdOrExtension)
+    {
+        if (string.IsNullOrWhiteSpace(formatIdOrExtension)) return null;
+        var byId = _textEncoders.FirstOrDefault(e => e.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
+        if (byId is not null) return byId;
+        var matches = TextEncodersForExtension(formatIdOrExtension).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
+    public IEnumerable<ITextEncoder> TextEncodersForExtension(string extension)
+    {
+        if (string.IsNullOrWhiteSpace(extension)) return [];
+        string key = "." + extension.Trim().TrimStart('.');
+        return _textEncoders.Where(e => e.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
     }
 
     public FormatRegistry AddAnimationProvider(ISkeletonAnimationProvider provider)

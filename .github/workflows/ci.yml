@@ -117,8 +117,10 @@ jobs:
           cd "$(mktemp -d)"
           "$cli" --help
           "$cli" schemes --json > /dev/null
+          "$cli" schemes --list-packs --json > /dev/null
           "$cli" pack --list-formats --json > /dev/null
           "$cli" convert-image --list-formats --json > /dev/null
+          "$cli" encode-script --list-formats --json > /dev/null
 
   cli-macos:
     runs-on: macos-latest
@@ -152,5 +154,7 @@ jobs:
           cd "$(mktemp -d)"
           "$cli" --help
           "$cli" schemes --json > /dev/null
+          "$cli" schemes --list-packs --json > /dev/null
           "$cli" pack --list-formats --json > /dev/null
           "$cli" convert-image --list-formats --json > /dev/null
+          "$cli" encode-script --list-formats --json > /dev/null

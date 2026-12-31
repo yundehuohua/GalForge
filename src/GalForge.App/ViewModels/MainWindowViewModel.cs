@@ -317,6 +317,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         IRuntimeKeyExtractor runtimeKeyExtractor,
         ArchiveRepackService repackService,
         ImageConversionService imageConversionService,
+        ScriptWritebackService? scriptWritebackService = null,
         RecentPathsStore? recentStore = null,
         AppSettingsStore? settingsStore = null,
         AudioPreviewService? audioPlayer = null,
@@ -341,6 +342,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _diagSink = new ForwardingDiagnosticSink(this);
         SelectedRepackWriter = registry.ArchiveWriters.FirstOrDefault();
         SelectedImageEncoder = registry.ImageEncoders.FirstOrDefault();
+        if (scriptWritebackService is not null)
+            AttachScriptWritebackService(scriptWritebackService);
 
         _audioPlayer = audioPlayer ?? new AudioPreviewService();
         _audioTimer.Tick += UpdateAudioPosition;
@@ -413,6 +416,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await Task.WhenAll(LoadSettingsAsync(), catalog);
             if (IsClosing) return;
             RefreshCatalogCollections();
+            RefreshSchemePacks();
             if (AutoCheckUpdates && _updateService is not NullAppUpdateService)
                 _ = Track(RunAutoUpdateCheckAsync(ct));
         }
