@@ -7,7 +7,8 @@
     <Deterministic>true</Deterministic>
     <!-- Keep absolute checkout paths out of public Release assemblies and portable PDBs. -->
     <PathMap Condition="'$(Configuration)' == 'Release' and '$(PathMap)' == ''">$(MSBuildThisFileDirectory)=/_/</PathMap>
-    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors Condition="'$(ContinuousIntegrationBuild)' == 'true'">true</TreatWarningsAsErrors>
+    <TreatWarningsAsErrors Condition="'$(TreatWarningsAsErrors)' == ''">false</TreatWarningsAsErrors>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
     <NuGetAudit>true</NuGetAudit>
     <AllowUnsafeBlocks>false</AllowUnsafeBlocks>

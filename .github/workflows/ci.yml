@@ -35,10 +35,10 @@ jobs:
         run: dotnet restore GalForge.sln
 
       - name: Build (Release)
-        run: dotnet build GalForge.sln -c Release --no-restore -p:TreatWarningsAsErrors=true
+        run: dotnet build GalForge.sln -c Release --no-restore -p:ContinuousIntegrationBuild=true -p:TreatWarningsAsErrors=true
 
       - name: Test (Release)
-        run: dotnet test GalForge.sln -c Release --no-build --verbosity normal
+        run: dotnet test GalForge.sln -c Release --no-build --verbosity normal --logger "console;verbosity=normal" -p:ContinuousIntegrationBuild=true
 
       - name: Vulnerability Audit (fail on any finding)
         shell: pwsh
@@ -64,7 +64,7 @@ jobs:
           Write-Host "Zero vulnerable packages detected."
 
       - name: Publish App (win-x64 self-contained)
-        run: dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish-win-x64
+        run: dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self-contained true -o artifacts/publish-win-x64 -p:ContinuousIntegrationBuild=true
 
       - name: Check published desktop entry point
         shell: pwsh
@@ -124,11 +124,11 @@ jobs:
       - name: Test CLI-compatible suites (Release)
         run: |
           for proj in GalForge.Core.Tests GalForge.Studio.Tests GalForge.Engines.Tests GalForge.Integration.Tests; do
-            dotnet test "tests/$proj/$proj.csproj" -c Release --verbosity normal || exit 1
+            dotnet test "tests/$proj/$proj.csproj" -c Release --verbosity normal --logger "console;verbosity=normal" -p:ContinuousIntegrationBuild=true || exit 1
           done
 
       - name: Publish CLI (linux-x64 self-contained)
-        run: dotnet publish src/GalForge.Cli/GalForge.Cli.csproj -c Release -r linux-x64 --self-contained true -o artifacts/publish-linux-x64
+        run: dotnet publish src/GalForge.Cli/GalForge.Cli.csproj -c Release -r linux-x64 --self-contained true -o artifacts/publish-linux-x64 -p:ContinuousIntegrationBuild=true
 
       - name: CLI smoke checks (linux-x64)
         run: |
@@ -173,11 +173,11 @@ jobs:
       - name: Test CLI-compatible suites (Release)
         run: |
           for proj in GalForge.Core.Tests GalForge.Studio.Tests GalForge.Engines.Tests GalForge.Integration.Tests; do
-            dotnet test "tests/$proj/$proj.csproj" -c Release --verbosity normal || exit 1
+            dotnet test "tests/$proj/$proj.csproj" -c Release --verbosity normal --logger "console;verbosity=normal" -p:ContinuousIntegrationBuild=true || exit 1
           done
 
       - name: Publish CLI (osx-arm64 self-contained)
-        run: dotnet publish src/GalForge.Cli/GalForge.Cli.csproj -c Release -r osx-arm64 --self-contained true -o artifacts/publish-osx-arm64
+        run: dotnet publish src/GalForge.Cli/GalForge.Cli.csproj -c Release -r osx-arm64 --self-contained true -o artifacts/publish-osx-arm64 -p:ContinuousIntegrationBuild=true
 
       - name: CLI smoke checks (osx-arm64)
         run: |

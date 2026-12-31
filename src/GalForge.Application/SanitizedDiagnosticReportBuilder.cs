@@ -31,6 +31,11 @@ public static partial class SanitizedDiagnosticReportBuilder
 
     private const string RedactedPlaceholder = "<path>";
 
+    private static readonly string[] UserContextPrefixes =
+    [
+        "user=", "username=", "owner=", "author=", "home=", "account="
+    ];
+
     private static readonly string[] KnownUnixRoots =
     [
         "home", "Users", "users", "root", "tmp", "var", "opt", "mnt",
@@ -102,12 +107,30 @@ public static partial class SanitizedDiagnosticReportBuilder
     /// <summary>
     /// Replaces <c>file://</c> URIs, stack-trace file locations, quoted paths, absolute Windows/UNC/Unix paths,
     /// and multi-segment relative backslash paths with <c>&lt;path&gt;</c> or <c>&lt;path&gt;/&lt;file name&gt;</c>.
-    /// Preserves HTTP/HTTPS URLs and already-redacted tokens, so the operation is idempotent.
+    /// HTTP/HTTPS URLs keep their clean form while embedded credentials, query strings and fragments are
+    /// stripped, and any surviving current-user profile or identity token is scrubbed. Already-redacted
+    /// tokens are preserved, so the operation is idempotent.
     /// </summary>
-    public static string RedactPaths(string? text)
+    public static string RedactPaths(string? text) =>
+        RedactPaths(
+            text,
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            Environment.UserName);
+
+    /// <summary>
+    /// Redacts paths and URLs with explicit current-user values so callers and tests can scrub deterministic
+    /// profile and user names without reading the host environment.
+    /// </summary>
+    public static string RedactPaths(string? text, string? currentUserProfile, string? currentUserName)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
 
+        string redacted = RedactPathsCore(text);
+        return ScrubCurrentUserTokens(redacted, currentUserProfile, currentUserName);
+    }
+
+    private static string RedactPathsCore(string text)
+    {
         var matches = HttpUrlRegex().Matches(text);
         if (matches.Count == 0)
             return RedactSegment(text);
@@ -118,11 +141,183 @@ public static partial class SanitizedDiagnosticReportBuilder
         {
             if (match.Index > cursor)
                 sb.Append(RedactSegment(text[cursor..match.Index]));
-            sb.Append(match.Value);
+            sb.Append(SanitizeHttpUrl(match.Value));
             cursor = match.Index + match.Length;
         }
         if (cursor < text.Length)
             sb.Append(RedactSegment(text[cursor..]));
+        return sb.ToString();
+    }
+
+    private static string SanitizeHttpUrl(string url)
+    {
+        if (string.IsNullOrEmpty(url)) return url;
+
+        int end = url.Length;
+        while (end > 0 && url[end - 1] is '.' or ',' or ';' or ':' or '!' or '?' or ')' or ']' or '}')
+        {
+            if (!CanStripTrailingPunctuation(url, end))
+                break;
+            end--;
+        }
+        if (end == 0) return url;
+
+        string core = url[..end];
+        string trailing = url[end..];
+
+        if (!Uri.TryCreate(core, UriKind.Absolute, out Uri? uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            return url;
+
+        bool hasQueryOrFragment = core.Contains('?') || core.Contains('#');
+        if (uri.UserInfo.Length == 0 && !hasQueryOrFragment)
+            return url;
+
+        string host = uri.HostNameType == UriHostNameType.IPv6
+            ? "[" + uri.IdnHost.Trim('[', ']') + "]"
+            : uri.Host;
+        string authority = uri.IsDefaultPort ? host : $"{host}:{uri.Port}";
+        return $"{uri.Scheme}://{authority}{uri.AbsolutePath}{trailing}";
+    }
+
+    private static bool CanStripTrailingPunctuation(string url, int end)
+    {
+        if (url[end - 1] != ']')
+            return true;
+
+        int opens = 0;
+        int closes = 0;
+        for (int i = 0; i < end; i++)
+        {
+            if (url[i] == '[') opens++;
+            else if (url[i] == ']') closes++;
+        }
+        return closes > opens;
+    }
+
+    private static string ScrubCurrentUserTokens(string text, string? currentUserProfile, string? currentUserName)
+    {
+        string result = text;
+
+        if (!string.IsNullOrWhiteSpace(currentUserProfile))
+        {
+            string profile = currentUserProfile.Trim().TrimEnd('\\', '/');
+            if (profile.Length >= 3)
+            {
+                result = ReplaceIgnoreCase(result, profile, RedactedPlaceholder);
+                string forward = profile.Replace('\\', '/');
+                if (!string.Equals(forward, profile, StringComparison.Ordinal))
+                    result = ReplaceIgnoreCase(result, forward, RedactedPlaceholder);
+                string backward = profile.Replace('/', '\\');
+                if (!string.Equals(backward, profile, StringComparison.Ordinal) &&
+                    !string.Equals(backward, forward, StringComparison.Ordinal))
+                    result = ReplaceIgnoreCase(result, backward, RedactedPlaceholder);
+            }
+        }
+
+        string userName = currentUserName?.Trim() ?? string.Empty;
+        if (userName.Length >= 3)
+            result = ScrubUserName(result, userName);
+
+        return result;
+    }
+
+    private static string ScrubUserName(string text, string userName)
+    {
+        StringBuilder? sb = null;
+        int cursor = 0;
+        int searchFrom = 0;
+
+        while (searchFrom <= text.Length - userName.Length)
+        {
+            int index = text.IndexOf(userName, searchFrom, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) break;
+
+            int after = index + userName.Length;
+            if (IsUserNameContext(text, index, after))
+            {
+                sb ??= new StringBuilder(text.Length);
+                sb.Append(text, cursor, index - cursor);
+                sb.Append(RedactedPlaceholder);
+                cursor = after;
+            }
+            searchFrom = after;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, cursor, text.Length - cursor);
+        return sb.ToString();
+    }
+
+    private static bool IsUserNameContext(string text, int start, int after)
+    {
+        if (after < text.Length && !IsUserNameBoundary(text[after]))
+            return false;
+
+        if (HasUserContextPrefix(text, start))
+            return true;
+
+        bool precededBySeparator = start > 0 && text[start - 1] is '\\' or '/';
+        if (!precededBySeparator)
+            return false;
+
+        return after >= text.Length || text[after] is '\\' or '/' || IsUserNameBoundary(text[after]);
+    }
+
+    private static bool HasUserContextPrefix(string text, int start)
+    {
+        int prefixEnd = start;
+        if (prefixEnd > 0 && text[prefixEnd - 1] is '"' or '\'')
+            prefixEnd--;
+        if (prefixEnd == 0 || text[prefixEnd - 1] != '=')
+            return false;
+
+        foreach (string prefix in UserContextPrefixes)
+        {
+            int prefixStart = prefixEnd - prefix.Length;
+            if (prefixStart < 0)
+                continue;
+            if (!text.AsSpan(prefixStart, prefix.Length).Equals(prefix, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (prefixStart > 0 && IsAsciiWordChar(text[prefixStart - 1]))
+                continue;
+            return true;
+        }
+        return false;
+    }
+
+    private static bool IsAsciiWordChar(char ch) =>
+        char.IsAsciiLetterOrDigit(ch) || ch == '_';
+
+    private static bool IsUserNameBoundary(char ch) =>
+        char.IsWhiteSpace(ch) ||
+        ch is '"' or '\'' or '`' or '<' or '>' or '|' or ',' or ';' or ':' or '!' or '?' or ')' or ']' or '}' or
+            '(' or '[' or '{' or '\\' or '/' or '&' or '#' or '=' ||
+        ch is '，' or '。' or '；' or '：' or '（' or '）' or '【' or '】' or '《' or '》' or '「' or '」' or '『' or '』' or '、' or '！' or '？';
+
+    private static string ReplaceIgnoreCase(string text, string search, string replacement)
+    {
+        if (string.IsNullOrEmpty(search) || text.Length < search.Length)
+            return text;
+
+        StringBuilder? sb = null;
+        int cursor = 0;
+        while (cursor <= text.Length - search.Length)
+        {
+            int index = text.IndexOf(search, cursor, StringComparison.OrdinalIgnoreCase);
+            if (index < 0) break;
+            sb ??= new StringBuilder(text.Length);
+            sb.Append(text, cursor, index - cursor);
+            sb.Append(replacement);
+            cursor = index + search.Length;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, cursor, text.Length - cursor);
         return sb.ToString();
     }
 
@@ -1166,7 +1361,7 @@ public static partial class SanitizedDiagnosticReportBuilder
         return result.Length > 0 ? result : fallback;
     }
 
-    [GeneratedRegex(@"https?://[^\s""'<>|，。；：（）()【】\[\]]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"https?://(?:[^\s""'<>|，。；：（）()【】\[\]]|\[[0-9A-Fa-f]*:[0-9A-Fa-f:.]*\])+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex HttpUrlRegex();
 
     [GeneratedRegex(@"""(file://[^""\r\n]+)""|'(file://[^'\r\n]+)'|(file://[^\s""'<>|，。；：（）()【】\[\]{}]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
