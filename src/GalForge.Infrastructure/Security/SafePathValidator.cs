@@ -197,6 +197,30 @@ public static class SafePathValidator
         return collisions.OrderBy(static p => p, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
+    internal static bool IsMacOsSystemSymlink(string path)
+    {
+        if (!OperatingSystem.IsMacOS()) return false;
+        string? expectedName = path switch
+        {
+            "/var" => "var",
+            "/tmp" => "tmp",
+            "/etc" => "etc",
+            _ => null
+        };
+        if (expectedName is null) return false;
+        try
+        {
+            string? target = new DirectoryInfo(path).LinkTarget;
+            return target is not null &&
+                   (string.Equals(target, $"private/{expectedName}", StringComparison.Ordinal) ||
+                    string.Equals(target, $"/private/{expectedName}", StringComparison.Ordinal));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return false;
+        }
+    }
+
     private static Result CheckRootNoReparsePoint(string fullRoot)
     {
         string? root = Path.GetPathRoot(fullRoot);
@@ -211,7 +235,7 @@ public static class SafePathValidator
         {
             current = Path.Combine(current, part);
             if (!Directory.Exists(current) && !File.Exists(current)) break;
-            if (IsReparsePoint(current))
+            if (IsReparsePoint(current) && !IsMacOsSystemSymlink(current))
             {
                 return Result.Fail(
                     DiagnosticCode.PathValidationFailed,

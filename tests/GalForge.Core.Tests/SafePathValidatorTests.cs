@@ -58,9 +58,18 @@ public sealed class SafePathValidatorTests
     [Fact]
     public void HandlesDriveRootAndRejectsDeviceNamespaceRoot()
     {
-        var ok = SafePathValidator.ResolveSafeFullPath(@"C:\", "sub/file.png");
-        Assert.True(ok.IsSuccess);
-        Assert.Equal(@"C:\sub\file.png", ok.Value);
+        if (OperatingSystem.IsWindows())
+        {
+            var ok = SafePathValidator.ResolveSafeFullPath(@"C:\", "sub/file.png");
+            Assert.True(ok.IsSuccess);
+            Assert.Equal(@"C:\sub\file.png", ok.Value);
+        }
+        else
+        {
+            var ok = SafePathValidator.ResolveSafeFullPath("/", "sub/file.png");
+            Assert.True(ok.IsSuccess);
+            Assert.Equal("/sub/file.png", ok.Value);
+        }
 
         var dev = SafePathValidator.ResolveSafeFullPath(@"\\?\C:\temp", "file.png");
         Assert.False(dev.IsSuccess);

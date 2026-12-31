@@ -334,11 +334,9 @@ public sealed partial class JsonSchemePackStore
 
     private static void CheckPath(string path)
     {
-        // Check each component before accessing its children. On macOS the system temp
-        // directory itself can be reached via /var, which is a platform-managed alias.
+        // Check each component before accessing its children. On macOS, /var, /tmp, and /etc
+        // are SIP-protected system symlinks to /private/*; all other symlinks stay rejected.
         int start = Path.GetPathRoot(path)!.Length;
-        if (OperatingSystem.IsMacOS() && path.StartsWith(Path.GetTempPath(), StringComparison.Ordinal))
-            start = Path.TrimEndingDirectorySeparator(Path.GetTempPath()).Length;
 
         for (int i = start; i <= path.Length; i++)
         {
@@ -347,7 +345,8 @@ public sealed partial class JsonSchemePackStore
             string component = path[..i];
             try
             {
-                if ((File.GetAttributes(component) & FileAttributes.ReparsePoint) != 0)
+                if ((File.GetAttributes(component) & FileAttributes.ReparsePoint) != 0 &&
+                    !GalForge.Infrastructure.Security.SafePathValidator.IsMacOsSystemSymlink(component))
                     throw new InvalidDataException($"Scheme pack path contains a symbolic link or junction: {component}");
             }
             catch (FileNotFoundException) { return; }
