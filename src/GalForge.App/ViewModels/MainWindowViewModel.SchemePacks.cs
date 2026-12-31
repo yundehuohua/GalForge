@@ -1,10 +1,9 @@
 using System.Collections.ObjectModel;
-using System.Text.Json;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GalForge.Core.Catalog;
+using GalForge.Core.Operations;
 using GalForge.Core.Vfs;
-using GalForge.Engines.Classic;
 
 namespace GalForge.App.ViewModels;
 
@@ -16,20 +15,6 @@ public sealed partial class MainWindowViewModel
 
     private ISchemePackCatalog? PackCatalog => _catalog as ISchemePackCatalog;
 
-    private static void SyncExternalSchemeOverlay(IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> engineSchemes)
-    {
-        if (engineSchemes.Count == 0)
-            ExternalSchemeOverlay.Clear();
-        else
-            ExternalSchemeOverlay.ApplyPacks(engineSchemes);
-    }
-
-    private static void EnsurePackOverlaySubscription(ISchemePackCatalog packCatalog)
-    {
-        packCatalog.EngineSchemesChanged -= SyncExternalSchemeOverlay;
-        packCatalog.EngineSchemesChanged += SyncExternalSchemeOverlay;
-    }
-
     public void RefreshSchemePacks()
     {
         InstalledSchemePacks.Clear();
@@ -40,14 +25,12 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        EnsurePackOverlaySubscription(packCatalog);
         IReadOnlyList<SchemePackSummary> packs = packCatalog.GetInstalledPacks();
         foreach (SchemePackSummary pack in packs)
         {
             InstalledSchemePacks.Add(pack);
         }
         OnPropertyChanged(nameof(HasInstalledSchemePacks));
-        SyncExternalSchemeOverlay(packCatalog.GetInstalledEngineSchemes());
 
         SchemePackStatusText = packs.Count == 0
             ? "尚未安装外部社区方案包。"
@@ -64,9 +47,17 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        EnsurePackOverlaySubscription(packCatalog);
-        var res = await Task.Run(() => packCatalog.ImportPack(filePath, overwrite));
+        SchemePackCollision? collision = null;
+        var res = await Task.Run(() => packCatalog.ImportPack(filePath, overwrite, out collision));
         if (IsClosing) return;
+        if (!overwrite && res.Error?.Code == DiagnosticCode.CollisionDetected && collision is not null && InteractionService is not null)
+        {
+            string prompt = $"已安装「{collision.Installed.Name}」（{collision.Installed.PackId} v{collision.Installed.Version}）。" +
+                            $"确定使用「{collision.Incoming.Name}」v{collision.Incoming.Version} 覆盖吗？";
+            if (!await ConfirmAsync("更新社区方案包", prompt, "覆盖") || IsClosing) return;
+            res = await Task.Run(() => packCatalog.ImportPack(filePath, overwrite: true));
+            if (IsClosing) return;
+        }
         if (!res.IsSuccess)
         {
             AddDiagnostic(res.Error!);
@@ -77,14 +68,7 @@ public sealed partial class MainWindowViewModel
 
         RefreshSchemePacks();
         RefreshCatalogCollections();
-        if (_vfs is not null)
-        {
-            VfsNodeId? retryNode = _pendingKeyRetry ?? ActiveProtectionHint?.NodeId;
-            if (retryNode is { } invalidatedNode)
-            {
-                await _vfs.InvalidateArchiveAsync(invalidatedNode);
-            }
-        }
+        await InvalidatePackArchivesAsync();
 
         SchemePackSummary summary = res.Value.Summary;
         string action = res.Value.ReplacedExisting ? "已更新" : "已导入";
@@ -108,7 +92,6 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            EnsurePackOverlaySubscription(packCatalog);
             var res = await Task.Run(() => packCatalog.RemovePack(pack.PackId));
             if (IsClosing) return;
             if (!res.IsSuccess)
@@ -121,9 +104,49 @@ public sealed partial class MainWindowViewModel
 
             RefreshSchemePacks();
             RefreshCatalogCollections();
+            if (res.Value) await InvalidatePackArchivesAsync();
             SchemePackStatusText = res.Value
                 ? $"已移除社区方案包「{pack.Name}」（{pack.PackId}）。"
                 : $"未找到社区方案包「{pack.PackId}」。";
             StatusText = SchemePackStatusText;
         }, "移除社区方案包");
+
+    private async Task InvalidatePackArchivesAsync()
+    {
+        var vfs = _vfs;
+        if (vfs is null) return;
+        var ids = new HashSet<VfsNodeId>();
+        if (_pendingKeyRetry is { } retry) ids.Add(retry);
+        if (ActiveProtectionHint?.NodeId is { } hinted) ids.Add(hinted);
+        var current = _committedTreeNode;
+        VfsTreeNodeViewModel? refresh = null;
+        var pending = new Stack<VfsTreeNodeViewModel>(TreeRoots);
+        while (pending.TryPop(out var node))
+        {
+            if (node.IsArchive && node.IsLoaded)
+            {
+                // Invalidating an outer archive also closes its nested sessions.
+                ids.Add(node.Node.Id);
+                for (var ancestor = current; ancestor is not null; ancestor = ancestor.Parent)
+                    if (ancestor == node) refresh = node;
+                PruneHistoryDescendantsOf(node);
+                node.IsExpanded = false;
+                node.ResetForRetry();
+            }
+            else if (node.IsDirectory)
+            {
+                foreach (var child in node.Children) pending.Push(child);
+            }
+        }
+
+        foreach (var id in ids)
+        {
+            if (IsClosing || _vfs != vfs) return;
+            await vfs.InvalidateArchiveAsync(id);
+        }
+
+        if (refresh is null || IsClosing || _vfs != vfs || current != _committedTreeNode) return;
+        if (!await RequestNavigation(refresh, NavigationHistoryMode.None) && _vfs == vfs && current == _committedTreeNode)
+            ResetVisibleEntriesState("方案包已变更，请重新打开封包。");
+    }
 }

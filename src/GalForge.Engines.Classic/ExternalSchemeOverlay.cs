@@ -1,6 +1,8 @@
 using System.Buffers;
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
+using GalForge.Infrastructure.Catalog;
 
 namespace GalForge.Engines.Classic;
 
@@ -18,56 +20,127 @@ public static class ExternalSchemeOverlay
             new(StringComparer.OrdinalIgnoreCase);
     }
 
-    private static OverlaySnapshot _snapshot = OverlaySnapshot.Empty;
+    private sealed class OwnerState
+    {
+        public long Generation = long.MinValue;
+        public bool Detached;
+        public OverlaySnapshot Snapshot = OverlaySnapshot.Empty;
+    }
 
-    public static int ActiveTagCount => Volatile.Read(ref _snapshot).ExternalByTag.Count;
+    private sealed record Publication(long Generation, OverlaySnapshot Snapshot);
+    private static readonly object Gate = new();
+    private static readonly object LegacyOwner = new();
+    private static readonly ConditionalWeakTable<object, OwnerState> Owners = new();
+    private static readonly List<OwnerState> ActiveOwners = [];
+    private static volatile Publication _current = new(0, OverlaySnapshot.Empty);
+    private static long _legacyGeneration;
+
+    public static long Generation => _current.Generation;
+    public static int ActiveTagCount => _current.Snapshot.ExternalByTag.Count;
 
     public static void ApplyPacks(IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>? packEngineSchemes)
     {
-        if (packEngineSchemes is null || packEngineSchemes.Count == 0)
-        {
-            Clear();
-            return;
-        }
+        if (packEngineSchemes is JsonSchemeCatalog.EngineSchemeSnapshot snapshot)
+            ApplyPacks(snapshot.Owner, snapshot.Generation, snapshot);
+        else
+            ApplyPacks(LegacyOwner, Interlocked.Increment(ref _legacyGeneration), packEngineSchemes);
+    }
 
-        var byTag = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-        foreach (IReadOnlyDictionary<string, JsonElement> pack in packEngineSchemes)
+    public static void ApplyPacks(object owner, long generation,
+        IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>? packEngineSchemes)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (Gate)
         {
-            if (pack is null) continue;
-            foreach (var (rawKey, rawValue) in pack)
+            if (!Owners.TryGetValue(owner, out var state))
             {
-                if (string.IsNullOrWhiteSpace(rawKey)) continue;
-                if (rawValue.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
-
-                string key = rawKey.Trim();
-                if (string.Equals(key, "Schemes", StringComparison.OrdinalIgnoreCase) &&
-                    rawValue.ValueKind == JsonValueKind.Object)
+                state = new OwnerState();
+                Owners.Add(owner, state);
+                if (owner is JsonSchemeCatalog catalog)
                 {
-                    foreach (JsonProperty inner in rawValue.EnumerateObject())
+                    catalog.Disposed += DetachOwner;
+                    if (catalog.IsDisposed)
                     {
-                        if (string.IsNullOrWhiteSpace(inner.Name)) continue;
-                        if (inner.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
-                        AddOrMergeTag(byTag, inner.Name.Trim(), inner.Value);
+                        catalog.Disposed -= DetachOwner;
+                        state.Detached = true;
                     }
                 }
-                else
+            }
+            if (state.Detached || generation <= state.Generation) return;
+            var snapshot = BuildSnapshot(packEngineSchemes);
+            state.Generation = generation;
+            state.Snapshot = snapshot;
+            if (snapshot == OverlaySnapshot.Empty) ActiveOwners.Remove(state);
+            else if (!ActiveOwners.Contains(state)) ActiveOwners.Add(state);
+            PublishActive();
+        }
+    }
+
+    public static void DetachOwner(object owner)
+    {
+        ArgumentNullException.ThrowIfNull(owner);
+        lock (Gate)
+        {
+            var state = Owners.GetOrCreateValue(owner);
+            state.Detached = true;
+            state.Snapshot = OverlaySnapshot.Empty;
+            if (owner is JsonSchemeCatalog catalog) catalog.Disposed -= DetachOwner;
+            if (ActiveOwners.Remove(state)) PublishActive();
+        }
+    }
+
+    private static void PublishActive()
+    {
+        var snapshot = ActiveOwners.LastOrDefault()?.Snapshot ?? OverlaySnapshot.Empty;
+        if (snapshot != _current.Snapshot) _current = new(_current.Generation + 1, snapshot);
+    }
+
+    public static void Clear()
+    {
+        lock (Gate)
+        {
+            foreach (var state in ActiveOwners) state.Snapshot = OverlaySnapshot.Empty;
+            ActiveOwners.Clear();
+            PublishActive();
+        }
+    }
+
+    private static OverlaySnapshot BuildSnapshot(IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>? packs)
+    {
+        if (packs is not { Count: > 0 }) return OverlaySnapshot.Empty;
+        var groups = new Dictionary<string, List<JsonElement>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pack in packs)
+        {
+            if (pack is null) continue;
+            foreach (var (name, value) in pack)
+            {
+                if (string.IsNullOrWhiteSpace(name)) continue;
+                if (name.Trim().Equals("Schemes", StringComparison.OrdinalIgnoreCase) && value.ValueKind == JsonValueKind.Object)
                 {
-                    AddOrMergeTag(byTag, key, rawValue);
+                    foreach (var child in value.EnumerateObject()) Add(child.Name, child.Value);
                 }
+                else Add(name, value);
             }
         }
 
-        Volatile.Write(ref _snapshot, byTag.Count == 0 ? OverlaySnapshot.Empty : new OverlaySnapshot(byTag));
+        return groups.Count == 0 ? OverlaySnapshot.Empty : new OverlaySnapshot(
+            groups.ToDictionary(static p => p.Key, static p => Merge(p.Value), StringComparer.OrdinalIgnoreCase));
+
+        void Add(string name, JsonElement value)
+        {
+            if (string.IsNullOrWhiteSpace(name) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return;
+            string tag = name.Trim();
+            if (!groups.TryGetValue(tag, out var list)) groups.Add(tag, list = []);
+            list.Add(value);
+        }
     }
 
-    public static void Clear() => Volatile.Write(ref _snapshot, OverlaySnapshot.Empty);
-
     internal static bool TryGetOverlayScheme(string tag, out JsonElement element)
-        => Volatile.Read(ref _snapshot).ExternalByTag.TryGetValue(tag, out element);
+        => _current.Snapshot.ExternalByTag.TryGetValue(tag, out element);
 
     internal static bool TryGetMergedScheme(string tag, JsonElement? builtIn, out JsonElement merged)
     {
-        OverlaySnapshot snap = Volatile.Read(ref _snapshot);
+        OverlaySnapshot snap = _current.Snapshot;
         if (!snap.ExternalByTag.TryGetValue(tag, out JsonElement external))
         {
             if (builtIn.HasValue)
@@ -86,193 +159,87 @@ public static class ExternalSchemeOverlay
             return true;
         }
 
-        merged = snap.MergedCache.GetOrAdd(tag, _ => MergeToClonedElement(builtIn.Value, external));
+        merged = snap.MergedCache.GetOrAdd(tag, _ => Merge([builtIn.Value, external]));
         return true;
     }
 
-    // Lookup helper for external Kirikiri XP3 extra scheme definitions provided by community packs.
-    internal static IReadOnlyList<JsonElement> GetExternalXp3ExtraSchemeEntries()
+    private static JsonElement Merge(List<JsonElement> values)
     {
-        OverlaySnapshot snap = Volatile.Read(ref _snapshot);
-        var entries = new List<JsonElement>();
-        foreach (string tag in new[] { "Xp3ExtraSchemes", "XP3/Extra" })
-        {
-            if (!snap.ExternalByTag.TryGetValue(tag, out JsonElement el)) continue;
-            if (el.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in el.EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object) entries.Add(item);
-            }
-            else if (el.ValueKind == JsonValueKind.Object &&
-                     TryGetPropertyIgnoreCase(el, "Schemes", out JsonElement arr) &&
-                     arr.ValueKind == JsonValueKind.Array)
-            {
-                foreach (JsonElement item in arr.EnumerateArray())
-                    if (item.ValueKind == JsonValueKind.Object) entries.Add(item);
-            }
-        }
-        return entries;
-    }
-
-    // Lookup helper for external Lucifen known LPK file keys provided by community packs.
-    internal static IReadOnlyDictionary<string, IReadOnlyList<(uint Key1, uint Key2)>> GetExternalLucifenKnownKeys()
-    {
-        OverlaySnapshot snap = Volatile.Read(ref _snapshot);
-        var map = new Dictionary<string, List<(uint Key1, uint Key2)>>(StringComparer.OrdinalIgnoreCase);
-        foreach (string tag in new[] { "LucifenKnownKeys", "LPK/Lucifen" })
-        {
-            if (!snap.ExternalByTag.TryGetValue(tag, out JsonElement root) || root.ValueKind != JsonValueKind.Object)
-                continue;
-
-            JsonElement games = TryGetPropertyIgnoreCase(root, "games", out JsonElement nested) &&
-                                nested.ValueKind == JsonValueKind.Object
-                ? nested
-                : root;
-
-            foreach (JsonProperty game in games.EnumerateObject())
-            {
-                if (game.Value.ValueKind != JsonValueKind.Object) continue;
-                foreach (JsonProperty file in game.Value.EnumerateObject())
-                {
-                    if (file.Value.ValueKind != JsonValueKind.Array || file.Value.GetArrayLength() < 2) continue;
-                    if (!file.Value[0].TryGetUInt32(out uint key1) || !file.Value[1].TryGetUInt32(out uint key2))
-                        continue;
-                    if (!map.TryGetValue(file.Name, out var list))
-                        map[file.Name] = list = [];
-                    var pair = (key1, key2);
-                    if (!list.Contains(pair)) list.Add(pair);
-                }
-            }
-        }
-
-        return map.ToDictionary(
-            static kv => kv.Key,
-            static kv => (IReadOnlyList<(uint Key1, uint Key2)>)kv.Value,
-            StringComparer.OrdinalIgnoreCase);
-    }
-
-    private static void AddOrMergeTag(Dictionary<string, JsonElement> byTag, string tag, JsonElement value)
-    {
-        byTag[tag] = byTag.TryGetValue(tag, out JsonElement existing)
-            ? MergeToClonedElement(existing, value)
-            : value.Clone();
-    }
-
-    private static JsonElement MergeToClonedElement(JsonElement baseEl, JsonElement overlayEl)
-    {
+        if (values.Count == 1) return values[0].Clone();
         var buffer = new ArrayBufferWriter<byte>();
         using (var writer = new Utf8JsonWriter(buffer))
-        {
-            WriteMerged(writer, baseEl, overlayEl, propertyName: null, depth: 0);
-        }
-
-        using JsonDocument doc = JsonDocument.Parse(buffer.WrittenMemory, new JsonDocumentOptions { MaxDepth = MaxMergeDepth + 4 });
+            WriteMerged(writer, values, null, 0);
+        using var doc = JsonDocument.Parse(buffer.WrittenMemory, new JsonDocumentOptions { MaxDepth = MaxMergeDepth + 4 });
         return doc.RootElement.Clone();
     }
 
-    private static void WriteMerged(
-        Utf8JsonWriter writer,
-        JsonElement baseEl,
-        JsonElement overlayEl,
-        string? propertyName,
-        int depth)
+    // Resolve type changes in pack order, then write each surviving object or array just once.
+    private static void WriteMerged(Utf8JsonWriter writer, List<JsonElement> values, string? name, int depth)
     {
-        if (depth > MaxMergeDepth || overlayEl.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        bool candidates = depth == 1 &&
+            (string.Equals(name, "KnownSchemes", StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(name, "KnownKeys", StringComparison.OrdinalIgnoreCase));
+        int start = 0;
+        bool? numeric = null;
+        for (int i = 1; i < values.Count && depth <= MaxMergeDepth; i++)
         {
-            baseEl.WriteTo(writer);
-            return;
+            JsonElement next = values[i];
+            if (next.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
+            JsonElement first = values[start];
+            if (first.ValueKind == JsonValueKind.Object) break;
+            if (first.ValueKind == JsonValueKind.Array)
+            {
+                if (candidates) break;
+                if (next.ValueKind == JsonValueKind.Array)
+                {
+                    if (next.GetArrayLength() == 0) continue;
+                    numeric ??= ContainsNumber(first);
+                    if (!numeric.Value && !ContainsNumber(next)) continue;
+                }
+                else if (!IsBase64Payload(next)) continue;
+            }
+            start = i;
+            numeric = null;
         }
 
-        if (baseEl.ValueKind == JsonValueKind.Object && overlayEl.ValueKind == JsonValueKind.Object)
+        var head = values[start];
+        if (start == values.Count - 1 || depth > MaxMergeDepth)
         {
+            head.WriteTo(writer);
+            return;
+        }
+        if (head.ValueKind == JsonValueKind.Object)
+        {
+            var children = new Dictionary<string, List<JsonElement>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = start; i < values.Count; i++)
+            {
+                if (values[i].ValueKind != JsonValueKind.Object) continue;
+                foreach (var prop in values[i].EnumerateObject())
+                {
+                    if (i != start && prop.Value.ValueKind == JsonValueKind.Null) continue;
+                    if (!children.TryGetValue(prop.Name, out var list)) children.Add(prop.Name, list = []);
+                    list.Add(prop.Value);
+                }
+            }
             writer.WriteStartObject();
-            var consumed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var overlayProps = new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase);
-            foreach (JsonProperty prop in overlayEl.EnumerateObject())
+            foreach (var (property, parts) in children)
             {
-                overlayProps[prop.Name] = prop.Value;
+                writer.WritePropertyName(property);
+                WriteMerged(writer, parts, property, depth + 1);
             }
-
-            foreach (JsonProperty prop in baseEl.EnumerateObject())
-            {
-                writer.WritePropertyName(prop.Name);
-                if (overlayProps.TryGetValue(prop.Name, out JsonElement overlayChild))
-                {
-                    consumed.Add(prop.Name);
-                    WriteMerged(writer, prop.Value, overlayChild, prop.Name, depth + 1);
-                }
-                else
-                {
-                    prop.Value.WriteTo(writer);
-                }
-            }
-
-            foreach (JsonProperty prop in overlayEl.EnumerateObject())
-            {
-                if (consumed.Contains(prop.Name)) continue;
-                if (prop.Value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) continue;
-                writer.WritePropertyName(prop.Name);
-                prop.Value.WriteTo(writer);
-            }
-
             writer.WriteEndObject();
-            return;
         }
-
-        if (baseEl.ValueKind == JsonValueKind.Array && overlayEl.ValueKind == JsonValueKind.Array)
+        else if (head.ValueKind == JsonValueKind.Array)
         {
-            bool isCandidateCollection =
-                depth == 1 &&
-                (string.Equals(propertyName, "KnownSchemes", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(propertyName, "KnownKeys", StringComparison.OrdinalIgnoreCase));
-            bool hasNumbers = ContainsNumber(baseEl) || ContainsNumber(overlayEl);
-
-            if (isCandidateCollection || !hasNumbers)
+            writer.WriteStartArray();
+            for (int i = start; i < values.Count; i++)
             {
-                writer.WriteStartArray();
-                foreach (JsonElement item in baseEl.EnumerateArray())
-                    item.WriteTo(writer);
-                foreach (JsonElement item in overlayEl.EnumerateArray())
-                    item.WriteTo(writer);
-                writer.WriteEndArray();
+                if (values[i].ValueKind != JsonValueKind.Array) continue;
+                foreach (var item in values[i].EnumerateArray()) item.WriteTo(writer);
             }
-            else if (overlayEl.GetArrayLength() > 0)
-            {
-                overlayEl.WriteTo(writer);
-            }
-            else
-            {
-                baseEl.WriteTo(writer);
-            }
-
-            return;
+            writer.WriteEndArray();
         }
-
-        if (baseEl.ValueKind == JsonValueKind.Object)
-        {
-            baseEl.WriteTo(writer);
-            return;
-        }
-
-        if (baseEl.ValueKind == JsonValueKind.Array)
-        {
-            bool isCandidateCollection =
-                depth == 1 &&
-                (string.Equals(propertyName, "KnownSchemes", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(propertyName, "KnownKeys", StringComparison.OrdinalIgnoreCase));
-            if (!isCandidateCollection && IsBase64Payload(overlayEl))
-            {
-                overlayEl.WriteTo(writer);
-            }
-            else
-            {
-                baseEl.WriteTo(writer);
-            }
-
-            return;
-        }
-
-        overlayEl.WriteTo(writer);
+        else head.WriteTo(writer);
     }
 
     private static bool ContainsNumber(JsonElement array)
@@ -291,21 +258,5 @@ public static class ExternalSchemeOverlay
         return element.ValueKind == JsonValueKind.Object &&
                element.TryGetProperty("$b64", out JsonElement b64) &&
                b64.ValueKind == JsonValueKind.String;
-    }
-
-    private static bool TryGetPropertyIgnoreCase(JsonElement element, string propertyName, out JsonElement value)
-    {
-        if (element.TryGetProperty(propertyName, out value))
-            return true;
-        foreach (JsonProperty prop in element.EnumerateObject())
-        {
-            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
-            {
-                value = prop.Value;
-                return true;
-            }
-        }
-        value = default;
-        return false;
     }
 }

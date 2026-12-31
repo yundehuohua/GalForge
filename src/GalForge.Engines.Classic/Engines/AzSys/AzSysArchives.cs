@@ -315,7 +315,7 @@ public sealed class AzSysEncryptedArchiveFormat()
 {
     private readonly record struct Scheme(uint IndexKey, uint? ContentKey);
 
-    private static readonly Lazy<Scheme[]> Schemes = new(LoadSchemes);
+    private static readonly Wave6Schemes.SchemeCache<Scheme[]> Schemes = Wave6Schemes.CreateCache(LoadSchemes);
 
     private static Scheme[] LoadSchemes()
     {

@@ -1,5 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using GalForge.App.Collections;
 using GalForge.App.Presentation;
 using GalForge.Application;
 using GalForge.Core.Catalog;
@@ -10,6 +11,11 @@ namespace GalForge.App.ViewModels;
 
 public sealed partial class MainWindowViewModel
 {
+    public BulkObservableCollection<UserKeyOverride> PersonalUserOverrides { get; } = [];
+    public bool HasPersonalUserOverrides => PersonalUserOverrides.Count > 0;
+    public IReadOnlyList<UserKeyOverride> PackProvidedOverrides =>
+        (_catalog as ISchemeOverrideSources)?.PackProvidedOverrides ?? [];
+
     [ObservableProperty] private int _schemeFilterIndex;
     [ObservableProperty] private string _schemeResultCountText = string.Empty;
     public bool HasSchemeSearchQuery => !string.IsNullOrEmpty(SchemeSearchQuery);
@@ -569,10 +575,14 @@ public sealed partial class MainWindowViewModel
             }
         }, "保存密钥覆盖");
 
-    [RelayCommand]
+    private bool CanRemoveUserKeyOverride(UserKeyOverride? item) =>
+        item is not null && PersonalUserOverrides.Contains(item);
+
+    [RelayCommand(CanExecute = nameof(CanRemoveUserKeyOverride))]
     private Task RemoveUserKeyOverrideAsync(UserKeyOverride? item) =>
         item is null ? Task.CompletedTask : RunGuardedCommandAsync(async () =>
         {
+            if (!CanRemoveUserKeyOverride(item)) return;
             if (!await ConfirmAsync("移除密钥覆盖", $"确定移除「{item.Label}」的本地密钥覆盖吗？", "移除")) return;
             await _catalog.RemoveUserOverrideAsync(item.Id);
             RefreshCatalogCollections();
@@ -602,7 +612,11 @@ public sealed partial class MainWindowViewModel
     {
         BuiltInSchemes.ReplaceAll(_catalog.BuiltIn.Schemes);
         KeyedSchemes.ReplaceAll(_catalog.BuiltIn.Schemes.Where(s => s.Parameters.Count > 0));
+        PersonalUserOverrides.ReplaceAll((_catalog as ISchemeOverrideSources)?.PersonalUserOverrides ?? _catalog.UserOverrides);
         UserOverrides.ReplaceAll(_catalog.UserOverrides);
+        OnPropertyChanged(nameof(HasPersonalUserOverrides));
+        OnPropertyChanged(nameof(PackProvidedOverrides));
+        RemoveUserKeyOverrideCommand.NotifyCanExecuteChanged();
         RefreshRepackSchemeOptions();
         ApplySchemeFilter();
     }

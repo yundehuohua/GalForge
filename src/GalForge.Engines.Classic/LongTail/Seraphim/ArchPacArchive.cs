@@ -10,7 +10,7 @@ internal sealed class SeraphimArchPacArchive()
 
     private sealed record ArchEntry(string Path, long Offset, long Size, short DirIndex, short FileIndex);
 
-    private static readonly Lazy<List<ArchPacScheme>> KnownSchemes = new(LoadSchemes);
+    private static readonly Wave6Schemes.SchemeCache<List<ArchPacScheme>> KnownSchemes = Wave6Schemes.CreateCache(LoadSchemes);
 
     private static List<ArchPacScheme> LoadSchemes()
     {

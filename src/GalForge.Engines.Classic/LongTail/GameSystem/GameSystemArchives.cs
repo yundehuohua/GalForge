@@ -73,7 +73,7 @@ internal sealed class GameSystemCmpArchive()
     : ClassicFormat("archive.gamesystem.cmp", "GameSystem CMP", "GameSystem", ".cmp"), IArchiveFormat
 {
     private const uint PackSignature = 0x4B434150u; // "PACK"
-    private static readonly Lazy<List<byte[]>> KnownKeys = new(LoadKnownKeys);
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeys = Wave6Schemes.CreateCache(LoadKnownKeys);
 
     private static List<byte[]> LoadKnownKeys()
     {

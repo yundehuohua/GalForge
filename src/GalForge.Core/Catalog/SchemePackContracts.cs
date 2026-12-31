@@ -32,11 +32,24 @@ public sealed record SchemePackImportResult(
     SchemePackSummary Summary,
     bool ReplacedExisting);
 
+public sealed record SchemePackCollision(SchemePackSummary Installed, SchemePackSummary Incoming);
+
+public interface ISchemeOverrideSources
+{
+    IReadOnlyList<UserKeyOverride> PersonalUserOverrides { get; }
+    IReadOnlyList<UserKeyOverride> PackProvidedOverrides { get; }
+}
+
 public interface ISchemePackCatalog
 {
     IReadOnlyList<SchemePackSummary> GetInstalledPacks();
     IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> GetInstalledEngineSchemes();
     Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite = false);
+    Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite, out SchemePackCollision? collision)
+    {
+        collision = null;
+        return ImportPack(filePath, overwrite);
+    }
     Result<bool> RemovePack(string packId);
     void ReloadPacks();
     event Action<IReadOnlyList<IReadOnlyDictionary<string, JsonElement>>>? EngineSchemesChanged;

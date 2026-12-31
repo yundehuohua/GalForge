@@ -60,7 +60,7 @@ public sealed class BlackRainbowPakArchiveFormat()
 public sealed class BlackRainbowAdsArchiveFormat()
     : ClassicFormat("archive.blackrainbow.ads", "ADVDX ADS", "BlackRainbow", ".ads"), IArchiveFormat
 {
-    private static readonly Lazy<byte[][]> KnownKeys = new(LoadKnownKeys);
+    private static readonly Wave6Schemes.SchemeCache<byte[][]> KnownKeys = Wave6Schemes.CreateCache(LoadKnownKeys);
 
     private static byte[][] LoadKnownKeys()
     {

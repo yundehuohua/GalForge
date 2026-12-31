@@ -3,13 +3,41 @@ namespace GalForge.Infrastructure.IO;
 /// <summary>Read-only installation assets and per-user state have separate lifetimes.</summary>
 public static class GalForgePaths
 {
-    public static string UserDataDirectory => ResolveUserDataDirectory(
-        OperatingSystem.IsWindows(),
-        OperatingSystem.IsMacOS(),
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        Environment.GetEnvironmentVariable("XDG_DATA_HOME"),
-        Environment.GetEnvironmentVariable("HOME"),
-        Path.GetTempPath());
+    public static string UserDataDirectory
+    {
+        get
+        {
+            string? primary = PrimaryDirectory(
+                OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(),
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetEnvironmentVariable("XDG_DATA_HOME"),
+                Environment.GetEnvironmentVariable("HOME"));
+            if (primary is not null) return primary;
+
+            string fallback = PrivateTempPath(Path.GetTempPath(), Environment.UserName);
+            CreatePrivateDirectory(Path.GetDirectoryName(fallback)!);
+            CreatePrivateDirectory(fallback);
+            return fallback;
+        }
+    }
+
+    private static void CreatePrivateDirectory(string path)
+    {
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        var directory = OperatingSystem.IsWindows()
+            ? Directory.CreateDirectory(path)
+            : Directory.CreateDirectory(path, mode);
+        if ((directory.Attributes & FileAttributes.ReparsePoint) != 0 ||
+            (!OperatingSystem.IsWindows() && File.GetUnixFileMode(path) != mode))
+            throw new UnauthorizedAccessException("The temporary data directory is not private.");
+    }
+
+    private static string PrivateTempPath(string tempPath, string userName)
+    {
+        // Encode even domain-qualified names as a single, non-traversable path component.
+        string scope = Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes(userName));
+        return Path.Combine(tempPath, $"galforge-{scope}", "GalForge");
+    }
 
     /// <summary>
     /// Pure per-user data directory resolution. Headless Linux/macOS hosts may report an
@@ -22,13 +50,19 @@ public static class GalForgePaths
         string? localAppData,
         string? xdgDataHome,
         string? home,
-        string tempPath)
+        string tempPath,
+        string? userName = null)
+        => PrimaryDirectory(isWindows, isMacOS, localAppData, xdgDataHome, home)
+           ?? PrivateTempPath(tempPath, userName ?? Environment.UserName);
+
+    private static string? PrimaryDirectory(bool isWindows, bool isMacOS, string? localAppData,
+        string? xdgDataHome, string? home)
     {
         if (isWindows)
         {
             return HasText(localAppData)
                 ? Path.Combine(localAppData!, "GalForge")
-                : Path.Combine(tempPath, "GalForge");
+                : null;
         }
 
         if (isMacOS)
@@ -37,7 +71,7 @@ public static class GalForgePaths
                 return Path.Combine(localAppData!, "GalForge");
             if (HasText(home))
                 return Path.Combine(home!, "Library", "Application Support", "GalForge");
-            return Path.Combine(tempPath, "GalForge");
+            return null;
         }
 
         // XDG base directory spec: XDG_DATA_HOME must be absolute; relative values are ignored.
@@ -49,7 +83,7 @@ public static class GalForgePaths
             return Path.Combine(localAppData!, "GalForge");
         if (HasText(home))
             return Path.Combine(home!, ".local", "share", "GalForge");
-        return Path.Combine(tempPath, "GalForge");
+        return null;
     }
 
     private static bool HasText(string? value) => !string.IsNullOrWhiteSpace(value);

@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using GalForge.Core.Catalog;
 using GalForge.Core.Operations;
+using GalForge.Infrastructure.Catalog;
 
 namespace GalForge.Cli;
 
@@ -38,10 +39,59 @@ public static class SchemePackCommand
         ArgumentNullException.ThrowIfNull(stdout);
         ArgumentNullException.ThrowIfNull(stderr);
 
+        return RunCore(args, catalog, stdout, stderr, null, CancellationToken.None);
+    }
+
+    public static int RunStandalone(string[] args, string? schemePacksDir = null, CancellationToken cancellationToken = default)
+    {
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        void Cancel(object? sender, ConsoleCancelEventArgs e)
+        {
+            e.Cancel = true;
+            cancellation.Cancel();
+        }
+
+        Console.CancelKeyPress += Cancel;
+        try
+        {
+            return RunCore(args, null, Console.Out, Console.Error, schemePacksDir, cancellation.Token);
+        }
+        finally
+        {
+            Console.CancelKeyPress -= Cancel;
+        }
+    }
+
+    private static int RunCore(string[] args, ISchemePackCatalog? catalog, TextWriter stdout, TextWriter stderr,
+        string? schemePacksDir, CancellationToken cancellationToken)
+    {
+        bool asJson = args.Contains("--json", StringComparer.Ordinal);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Execute(args, catalog, stdout, stderr, schemePacksDir, cancellationToken, asJson);
+        }
+        catch (OperationCanceledException)
+        {
+            WriteError(DiagnosticMessage.Error(DiagnosticCode.Cancelled, "Cancelled."), asJson, stdout, stderr, false);
+            return 130;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or
+                                   InvalidDataException or JsonException or FormatException or NotSupportedException or InvalidOperationException)
+        {
+            var code = ex is JsonException or FormatException ? DiagnosticCode.MalformedData : DiagnosticCode.IoError;
+            WriteError(DiagnosticMessage.Error(code, ex.Message), asJson, stdout, stderr, false);
+            return 1;
+        }
+    }
+
+    private static int Execute(string[] args, ISchemePackCatalog? catalog, TextWriter stdout, TextWriter stderr,
+        string? schemePacksDir, CancellationToken cancellationToken, bool asJson)
+    {
         int start = args.Length > 0 && string.Equals(args[0], "schemes", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         bool listPacks = false;
         bool overwrite = false;
-        bool asJson = false;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
         string? importPath = null;
         string? removePackId = null;
         var errors = new List<string>();
@@ -49,6 +99,7 @@ public static class SchemePackCommand
         for (int i = start; i < args.Length; i++)
         {
             string a = args[i];
+            if (!seen.Add(a)) errors.Add($"Duplicate option '{a}'.");
             switch (a)
             {
                 case "--list-packs":
@@ -58,7 +109,6 @@ public static class SchemePackCommand
                     overwrite = true;
                     break;
                 case "--json":
-                    asJson = true;
                     break;
                 case "--import-pack":
                     if (TryTakeValue(args, a, ref i, errors, out string pathVal))
@@ -86,6 +136,9 @@ public static class SchemePackCommand
             errors.Add("Options --list-packs, --import-pack, and --remove-pack cannot be combined.");
         }
 
+        if (overwrite && importPath is null) errors.Add("--overwrite requires --import-pack.");
+        if (removePackId is not null && !JsonSchemePackStore.IsValidPackId(removePackId, out string? reason))
+            errors.Add(reason!);
         if (errors.Count > 0)
         {
             var err = DiagnosticMessage.Error(DiagnosticCode.MalformedData, string.Join(" ", errors));
@@ -93,9 +146,13 @@ public static class SchemePackCommand
             return 2;
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        JsonSchemePackStore? store = catalog is not null ? null :
+            schemePacksDir is null ? new JsonSchemePackStore() : JsonSchemePackStore.FromPacksDirectory(schemePacksDir);
         if (listPacks)
         {
-            IReadOnlyList<SchemePackSummary> packs = catalog.GetInstalledPacks();
+            IReadOnlyList<SchemePackSummary> packs = catalog?.GetInstalledPacks() ?? store!.GetInstalledPacks(cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             if (asJson)
             {
                 stdout.WriteLine(JsonSerializer.Serialize(new
@@ -123,7 +180,8 @@ public static class SchemePackCommand
 
         if (importPath is not null)
         {
-            Result<SchemePackImportResult> res = catalog.ImportPack(importPath, overwrite);
+            Result<SchemePackImportResult> res = catalog?.ImportPack(importPath, overwrite)
+                ?? store!.ImportPack(importPath, overwrite, cancellationToken);
             if (!res.IsSuccess)
             {
                 WriteError(res.Error!, asJson, stdout, stderr, includeUsage: false);
@@ -150,7 +208,8 @@ public static class SchemePackCommand
             return 0;
         }
 
-        Result<bool> removeRes = catalog.RemovePack(removePackId!);
+        Result<bool> removeRes = catalog?.RemovePack(removePackId!)
+            ?? store!.RemovePack(removePackId!, cancellationToken);
         if (!removeRes.IsSuccess)
         {
             WriteError(removeRes.Error!, asJson, stdout, stderr, includeUsage: false);
@@ -198,7 +257,7 @@ public static class SchemePackCommand
 
     private static bool TryTakeValue(string[] args, string option, ref int index, List<string> errors, out string value)
     {
-        if (index + 1 >= args.Length || args[index + 1].StartsWith("--", StringComparison.Ordinal))
+        if (index + 1 >= args.Length || string.IsNullOrWhiteSpace(args[index + 1]) || args[index + 1].StartsWith("--", StringComparison.Ordinal))
         {
             errors.Add($"{option} requires a value.");
             value = string.Empty;
