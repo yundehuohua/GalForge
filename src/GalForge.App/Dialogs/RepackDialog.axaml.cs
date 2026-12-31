@@ -9,9 +9,20 @@ public sealed partial class RepackDialog : Window
 {
     public RepackDialog() => InitializeComponent();
 
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        if (DataContext is MainWindowViewModel main)
+        {
+            DataContext = main.RepackDialogVm;
+            RunButton.SetCurrentValue(Button.CommandProperty, main.RepackCommand);
+            return;
+        }
+        base.OnDataContextChanged(e);
+    }
+
     private async void OnPickSource(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm) return;
+        if (DataContext is not RepackDialogViewModel vm) return;
         try
         {
             var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
@@ -21,12 +32,12 @@ public sealed partial class RepackDialog : Window
             if (folders.FirstOrDefault()?.TryGetLocalPath() is { } path)
                 vm.RepackInputDirectory = path;
         }
-        catch (Exception ex) { vm.RepackMessage = $"无法选择目录 · {ex.Message}"; }
+        catch (Exception ex) { vm.SetStatus($"无法选择目录 · {ex.Message}", DialogStatusKind.Danger); }
     }
 
     private async void OnPickOutput(object? sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainWindowViewModel vm || vm.SelectedRepackWriter is not { } writer) return;
+        if (DataContext is not RepackDialogViewModel vm || vm.SelectedRepackWriter is not { } writer) return;
         try
         {
             string name = Path.GetFileName(Path.TrimEndingDirectorySeparator(vm.RepackInputDirectory));
@@ -43,17 +54,22 @@ public sealed partial class RepackDialog : Window
             if (file?.TryGetLocalPath() is { } path)
                 vm.RepackOutputPath = path;
         }
-        catch (Exception ex) { vm.RepackMessage = $"无法选择输出文件 · {ex.Message}"; }
+        catch (Exception ex) { vm.SetStatus($"无法选择输出文件 · {ex.Message}", DialogStatusKind.Danger); }
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => Close();
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
-        if (DataContext is MainWindowViewModel { IsBusy: true } vm)
+        if (DataContext is RepackDialogViewModel { IsBusy: true } vm)
         {
             e.Cancel = true;
-            vm.CancelActiveOperationCommand.Execute(null);
+            vm.CancelCommand.Execute(null);
+        }
+        else if (DataContext is RepackDialogViewModel idle)
+        {
+            idle.RepackOverwrite = false;
+            idle.RevealRepackKey = false;
         }
         base.OnClosing(e);
     }

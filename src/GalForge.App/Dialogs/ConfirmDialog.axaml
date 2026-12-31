@@ -1,23 +1,25 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="GalForge.App.Dialogs.ConfirmDialog"
-        Width="420" SizeToContent="Height"
+        Width="440" MaxHeight="680" SizeToContent="Height"
         CanResize="False"
         ShowInTaskbar="False"
         WindowStartupLocation="CenterOwner"
         Background="{DynamicResource GF.SurfaceBrush}"
         Foreground="{DynamicResource GF.TextPrimaryBrush}"
         Title="确认操作">
-  <StackPanel>
-    <StackPanel Spacing="8" Margin="20,18,20,16">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Classes="dialog-header">
       <TextBlock x:Name="TitleText" Classes="detail-title" TextWrapping="Wrap" />
-      <TextBlock x:Name="MessageText" Classes="secondary" FontSize="12" LineHeight="18" TextWrapping="Wrap" />
-    </StackPanel>
-    <Border Classes="action-bar" Padding="20,8" Background="{DynamicResource GF.SurfaceSubtleBrush}" BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,1,0,0">
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button x:Name="CancelButton" Classes="secondary" Content="取消" Click="OnCancelClick" IsCancel="True" MinWidth="72" HorizontalContentAlignment="Center" />
-        <Button x:Name="ConfirmButton" Classes="primary" Content="确定" Click="OnConfirmClick" IsDefault="True" MinWidth="72" HorizontalContentAlignment="Center" />
-      </StackPanel>
     </Border>
-  </StackPanel>
+    <ScrollViewer Grid.Row="1">
+      <TextBlock x:Name="MessageText" Classes="body secondary" TextWrapping="Wrap" Margin="24,0,24,20" />
+    </ScrollViewer>
+    <Border Grid.Row="2" Classes="dialog-footer">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <Button x:Name="CancelButton" Classes="secondary" Content="取消" Click="OnCancelClick" IsCancel="True" MinWidth="88" />
+        <Button Grid.Column="2" x:Name="ConfirmButton" Classes="primary" Content="确定" Click="OnConfirmClick" IsDefault="True" MinWidth="88" />
+      </Grid>
+    </Border>
+  </Grid>
 </Window>

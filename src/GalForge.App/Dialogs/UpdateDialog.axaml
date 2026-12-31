@@ -4,13 +4,13 @@
         xmlns:conv="using:GalForge.App.Converters"
         x:Class="GalForge.App.Dialogs.UpdateDialog"
         x:DataType="vm:MainWindowViewModel"
-        Width="540" SizeToContent="Height" CanResize="False"
+        Width="600" MaxHeight="680" SizeToContent="Height" CanResize="False"
         ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
         Background="{DynamicResource GF.SurfaceBrush}"
         Foreground="{DynamicResource GF.TextPrimaryBrush}"
         Title="软件更新">
-  <StackPanel>
-    <StackPanel Margin="20,18,20,14" Spacing="14">
+  <Grid RowDefinitions="Auto,*,Auto">
+    <Border Classes="dialog-header">
       <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
         <StackPanel Spacing="3">
           <TextBlock Classes="detail-title" Text="GalForge 版本更新" />
@@ -31,70 +31,76 @@
                      Text="{Binding AvailableUpdatePublishedText}" />
         </StackPanel>
       </Grid>
-
-      <Border Classes="section-divider" />
-
-      <StackPanel Spacing="6" IsVisible="{Binding HasAvailableUpdateNotes}">
-        <TextBlock Classes="section" Text="更新内容" />
-        <ScrollViewer MaxHeight="200">
-          <ItemsControl x:Name="NotesList" ItemsSource="{Binding AvailableUpdateNotes}">
-            <ItemsControl.ItemTemplate>
-              <DataTemplate x:DataType="x:String">
-                <Grid ColumnDefinitions="14,*" Margin="0,0,0,4">
-                  <TextBlock Classes="muted" Text="•" VerticalAlignment="Top" />
-                  <TextBlock Grid.Column="1" Classes="body" Text="{Binding}" TextWrapping="Wrap" />
-                </Grid>
-              </DataTemplate>
-            </ItemsControl.ItemTemplate>
-          </ItemsControl>
-        </ScrollViewer>
-      </StackPanel>
-
-      <Border Classes="inline-banner warning" IsVisible="{Binding HasUpdateInPlaceWarning}">
-        <TextBlock Classes="warning-text" FontSize="12" Text="{Binding UpdateInPlaceHint}" TextWrapping="Wrap" />
-      </Border>
-
-      <StackPanel Spacing="6">
-        <ProgressBar Height="4" Minimum="0" Maximum="100"
-                     IsVisible="{Binding IsUpdateBusy}"
-                     Value="{Binding UpdateProgressValue}"
-                     IsIndeterminate="{Binding IsUpdateProgressIndeterminate}" />
-        <TextBlock FontSize="12" Text="{Binding UpdateStatusText}" TextWrapping="Wrap"
-                   Classes.success-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsTrue}}"
-                   Classes.danger-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsFalse}}"
-                   Classes.muted="{Binding UpdateStatusOk, Converter={x:Static ObjectConverters.IsNull}}" />
-      </StackPanel>
-
-      <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
-        <CheckBox Content="启动时自动检查更新" IsChecked="{Binding AutoCheckUpdates}" />
-        <Button Grid.Column="1" Classes="link" Click="OnOpenReleasePage" Content="前往 Release 页面" />
-      </Grid>
-    </StackPanel>
-
-    <Border Classes="action-bar" Padding="20,10" Background="{DynamicResource GF.SurfaceSubtleBrush}"
-            BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,1,0,0">
-      <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
-        <Button x:Name="SkipUpdateButton" Classes="ghost" Content="跳过此版本"
-                Command="{Binding SkipAvailableUpdateCommand}"
-                IsVisible="{Binding ShowSkipUpdateButton}" />
-        <Button x:Name="CheckUpdatesButton" Classes="secondary" Content="重新检查"
-                Command="{Binding CheckForUpdatesCommand}"
-                IsVisible="{Binding !IsUpdateBusy}" />
-        <Button Classes="secondary" Content="取消"
-                Command="{Binding CancelUpdateCommand}"
-                IsVisible="{Binding IsUpdateBusy}" />
-        <Button x:Name="OpenPreparedFolderButton" Classes="primary" Content="打开更新包目录"
-                Click="OnOpenPreparedFolder"
-                IsVisible="{Binding ShowOpenPreparedFolderButton}" />
-        <Button x:Name="DownloadUpdateButton" Classes="primary" Content="下载并校验更新"
-                Command="{Binding DownloadUpdateCommand}"
-                IsVisible="{Binding ShowDownloadUpdateButton}" />
-        <Button x:Name="ApplyUpdateButton" Classes="primary" Content="立即重启并更新"
-                Command="{Binding ApplyPreparedUpdateCommand}"
-                IsVisible="{Binding ShowApplyUpdateButton}" />
-        <Button Classes="secondary" Content="关闭" Click="OnClose"
-                IsVisible="{Binding !IsDownloadingUpdate}" IsCancel="True" />
-      </StackPanel>
     </Border>
-  </StackPanel>
+    <ScrollViewer Grid.Row="1">
+      <StackPanel Margin="24,0,24,16" Spacing="12">
+        <Border Classes="card" IsVisible="{Binding HasAvailableUpdateNotes}">
+          <StackPanel Spacing="8">
+            <TextBlock Classes="h3" Text="更新内容" />
+            <ItemsControl x:Name="NotesList" ItemsSource="{Binding AvailableUpdateNotes}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="x:String">
+                  <Grid ColumnDefinitions="14,*" Margin="0,0,0,4">
+                    <TextBlock Classes="muted" Text="•" VerticalAlignment="Top" />
+                    <TextBlock Grid.Column="1" Classes="body" Text="{Binding}" TextWrapping="Wrap" />
+                  </Grid>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </Border>
+        <Border Classes="inline-banner warning" IsVisible="{Binding HasUpdateInPlaceWarning}">
+          <TextBlock Classes="warning-text" FontSize="12" Text="{Binding UpdateInPlaceHint}" TextWrapping="Wrap" />
+        </Border>
+
+        <Border Classes="card">
+          <StackPanel Spacing="10">
+            <StackPanel Spacing="6">
+              <ProgressBar Height="4" Minimum="0" Maximum="100"
+                           IsVisible="{Binding IsUpdateBusy}"
+                           Value="{Binding UpdateProgressValue}"
+                           IsIndeterminate="{Binding IsUpdateProgressIndeterminate}" />
+              <TextBlock FontSize="12" Text="{Binding UpdateStatusText}" TextWrapping="Wrap"
+                         Classes.success-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsTrue}}"
+                         Classes.danger-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsFalse}}"
+                         Classes.muted="{Binding UpdateStatusOk, Converter={x:Static ObjectConverters.IsNull}}" />
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,Auto" Margin="0,2,0,0">
+              <CheckBox Content="启动时自动检查更新" IsChecked="{Binding AutoCheckUpdates}" />
+              <Button Grid.Column="1" Classes="link" Click="OnOpenReleasePage" Content="前往 Release 页面" />
+            </Grid>
+          </StackPanel>
+        </Border>
+      </StackPanel>
+    </ScrollViewer>
+    <Border Grid.Row="2" Classes="dialog-footer">
+      <Grid ColumnDefinitions="Auto,*,Auto">
+        <StackPanel Orientation="Horizontal" Spacing="8">
+          <Button x:Name="SkipUpdateButton" Classes="ghost" Content="跳过此版本"
+                  Command="{Binding SkipAvailableUpdateCommand}"
+                  IsVisible="{Binding ShowSkipUpdateButton}" />
+          <Button x:Name="CheckUpdatesButton" Classes="secondary" Content="重新检查"
+                  Command="{Binding CheckForUpdatesCommand}"
+                  IsVisible="{Binding !IsUpdateBusy}" />
+          <Button Classes="secondary" Content="取消"
+                  Command="{Binding CancelUpdateCommand}"
+                  IsVisible="{Binding IsUpdateBusy}" />
+          <Button x:Name="CloseButton" Classes="secondary" Content="关闭" Click="OnClose"
+                  IsVisible="{Binding !IsUpdateBusy}" IsCancel="True" />
+        </StackPanel>
+        <Panel Grid.Column="2">
+          <Button x:Name="OpenPreparedFolderButton" Classes="primary" Content="打开更新包目录"
+                  Click="OnOpenPreparedFolder"
+                  IsVisible="{Binding ShowOpenPreparedFolderButton}" />
+          <Button x:Name="DownloadUpdateButton" Classes="primary" Content="下载并校验更新"
+                  Command="{Binding DownloadUpdateCommand}"
+                  IsVisible="{Binding ShowDownloadUpdateButton}" />
+          <Button x:Name="ApplyUpdateButton" Classes="primary" Content="立即重启并更新"
+                  Command="{Binding ApplyPreparedUpdateCommand}"
+                  IsVisible="{Binding ShowApplyUpdateButton}" />
+        </Panel>
+      </Grid>
+    </Border>
+  </Grid>
 </Window>

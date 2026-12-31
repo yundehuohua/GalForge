@@ -31,6 +31,7 @@ public static class GfConverters
     });
     public static readonly IValueConverter SeverityIcon = new FuncValueConverter<DiagnosticSeverity, Geometry?>(s =>
         Icon(s switch { DiagnosticSeverity.Error => "Icon.Error", DiagnosticSeverity.Warning => "Icon.Warning", _ => "Icon.Info" }));
+    public static readonly IValueConverter OpacityPercent = new OpacityPercentConverter();
     public static readonly IValueConverter Percent = new PercentConverter();
     public static readonly IValueConverter ZoomToTransform = new FuncValueConverter<double, ITransform>(z => new ScaleTransform(z, z));
     public static readonly IValueConverter HasItems = new FuncValueConverter<object?, bool>(v =>
@@ -89,6 +90,19 @@ public static class GfConverters
             if (d < int.MinValue || d > int.MaxValue) return BindingOperations.DoNothing;
             return (int)Math.Round(d, MidpointRounding.AwayFromZero);
         }
+    }
+
+    private sealed class OpacityPercentConverter : IValueConverter
+    {
+        public object Convert(object? value, Type t, object? p, CultureInfo c) =>
+            value is double opacity && double.IsFinite(opacity)
+                ? (decimal)Math.Clamp(opacity, 0d, 1d) * 100m
+                : BindingOperations.DoNothing;
+
+        public object ConvertBack(object? value, Type t, object? p, CultureInfo c) =>
+            value is decimal percent
+                ? (double)(Math.Clamp(percent, 0m, 100m) / 100m)
+                : BindingOperations.DoNothing;
     }
 
     private sealed class PercentConverter : IValueConverter
