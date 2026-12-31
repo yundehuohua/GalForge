@@ -93,9 +93,20 @@ public sealed partial class JsonSchemePackStore
         => Scan(null, cancellationToken).Packs.Select(static p => p.Summary).ToArray();
 
     internal IReadOnlyList<LoadedSchemePack> LoadAll(CancellationToken cancellationToken = default)
+        => LoadAllWithDiagnostics(cancellationToken).Packs;
+
+    internal (LoadedSchemePack[] Packs, SkippedSchemePack[] Skipped) LoadAllWithDiagnostics(
+        CancellationToken cancellationToken = default)
     {
-        try { return Scan(null, cancellationToken).Packs; }
-        catch (Exception ex) when (IsFileError(ex)) { return []; }
+        try
+        {
+            var scan = Scan(null, cancellationToken);
+            return (scan.Packs, scan.Skipped.ToArray());
+        }
+        catch (Exception ex) when (IsFileError(ex))
+        {
+            return ([], [new(PacksDirectory, Path.GetFileName(PacksDirectory), FileErrorCode(ex), ex.Message)]);
+        }
     }
 
     public Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite = false)
@@ -106,9 +117,9 @@ public sealed partial class JsonSchemePackStore
 
     internal Result<SchemePackImportResult> ImportPack(
         string filePath, bool overwrite, out SchemePackCollision? collision,
-        out LoadedSchemePack[] installed, CancellationToken cancellationToken = default)
+        out (LoadedSchemePack[] Packs, SkippedSchemePack[] Skipped)? installed, CancellationToken cancellationToken = default)
     {
-        installed = [];
+        installed = null;
         collision = null;
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(filePath))
@@ -145,6 +156,7 @@ public sealed partial class JsonSchemePackStore
             using (var stream = new FileStream(candidate, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 temp = candidate;
+                GalForgePaths.SetPrivateFilePermissions(candidate);
                 stream.Write(bytes);
             }
 
@@ -161,21 +173,30 @@ public sealed partial class JsonSchemePackStore
                 return AlreadyInstalled(id, source);
             }
 
-            // Both paths come from directory enumeration. Keep exactly the physical entry we replaced.
-            foreach (string path in scan.Matches)
+            // The move has committed. Verify before removing duplicates and refresh the
+            // caller's snapshot even if a later operation fails.
+            try
             {
-                if (!string.Equals(path, target, StringComparison.Ordinal)) DeleteChecked(path);
+                CheckPath(target);
+                using var committed = File.OpenRead(target);
+                if (committed.Length != bytes.Length || !MatchesContent(committed, bytes))
+                    throw new IOException("Installed scheme pack verification failed.");
+
+                foreach (string path in scan.Matches)
+                {
+                    if (!string.Equals(path, target, StringComparison.Ordinal)) DeleteChecked(path);
+                }
+            }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                installed = LoadAllWithDiagnostics();
+                return Result<SchemePackImportResult>.Fail(FileErrorCode(ex),
+                    $"Scheme pack was moved to '{target}', but verification or duplicate cleanup failed: {ex.Message}", target);
             }
 
-            // Verify the committed bytes against the validated input without deserializing it again.
-            CheckPath(target);
-            using var committed = File.OpenRead(target);
-            if (committed.Length != bytes.Length || !MatchesContent(committed, bytes))
-                return Result<SchemePackImportResult>.Fail(DiagnosticCode.IoError, "Installed scheme pack verification failed.", target);
-
             var saved = summary! with { FilePath = target };
-            installed = scan.Packs.Append(new LoadedSchemePack(doc, saved))
-                .OrderBy(static p => p.Document.PackId, StringComparer.OrdinalIgnoreCase).ToArray();
+            installed = (scan.Packs.Append(new LoadedSchemePack(doc, saved))
+                .OrderBy(static p => p.Document.PackId, StringComparer.OrdinalIgnoreCase).ToArray(), scan.Skipped.ToArray());
             return Result<SchemePackImportResult>.Ok(new(saved, replacing));
         }
         catch (Exception ex) when (IsFileError(ex))
@@ -187,7 +208,10 @@ public sealed partial class JsonSchemePackStore
             if (temp is not null)
             {
                 try { DeleteChecked(temp); }
-                catch (Exception ex) when (IsFileError(ex)) { }
+                catch (Exception ex) when (IsFileError(ex))
+                {
+                    System.Diagnostics.Trace.TraceWarning("Cannot remove temporary scheme pack '{0}': {1}", temp, ex.Message);
+                }
             }
         }
     }
@@ -214,9 +238,10 @@ public sealed partial class JsonSchemePackStore
     public Result<bool> RemovePack(string packId, CancellationToken cancellationToken)
         => RemovePack(packId, out _, cancellationToken);
 
-    internal Result<bool> RemovePack(string packId, out LoadedSchemePack[] installed, CancellationToken cancellationToken = default)
+    internal Result<bool> RemovePack(string packId,
+        out (LoadedSchemePack[] Packs, SkippedSchemePack[] Skipped)? installed, CancellationToken cancellationToken = default)
     {
-        installed = [];
+        installed = null;
         cancellationToken.ThrowIfCancellationRequested();
         if (!IsValidPackId(packId, out string? reason))
             return Result<bool>.Fail(DiagnosticCode.PathValidationFailed, reason!, packId);
@@ -229,7 +254,7 @@ public sealed partial class JsonSchemePackStore
             var scan = Scan(packId, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             foreach (string path in scan.Matches) DeleteChecked(path);
-            installed = scan.Packs;
+            if (scan.Matches.Count != 0) installed = (scan.Packs, scan.Skipped.ToArray());
             return Result<bool>.Ok(scan.Matches.Count != 0);
         }
         catch (Exception ex) when (IsFileError(ex))
@@ -238,26 +263,32 @@ public sealed partial class JsonSchemePackStore
         }
     }
 
-    private sealed record ScanResult(LoadedSchemePack[] Packs, List<string> Matches, SchemePackSummary? Existing, long OtherBytes);
+    private sealed record ScanResult(LoadedSchemePack[] Packs, List<string> Matches, SchemePackSummary? Existing, long OtherBytes,
+        List<SkippedSchemePack> Skipped);
 
     private ScanResult Scan(string? changingId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         CheckPath(PacksDirectory);
         if (File.Exists(PacksDirectory)) throw new IOException("The scheme pack path is not a directory.");
-        if (!Directory.Exists(PacksDirectory)) return new([], [], null, 0);
+        if (!Directory.Exists(PacksDirectory)) return new([], [], null, 0, []);
         var files = Directory.EnumerateFiles(PacksDirectory)
             .Where(static p => Path.GetExtension(p).Equals(".json", StringComparison.OrdinalIgnoreCase))
             .Order(StringComparer.OrdinalIgnoreCase).ThenBy(static p => p, StringComparer.Ordinal);
         var byId = new Dictionary<string, LoadedSchemePack>(StringComparer.OrdinalIgnoreCase);
         var matches = new List<string>();
+        var skipped = new List<SkippedSchemePack>();
         SchemePackSummary? existing = null;
         long total = 0;
         foreach (string file in files)
         {
             cancellationToken.ThrowIfCancellationRequested();
             bool namedTarget = string.Equals(Path.GetFileNameWithoutExtension(file), changingId, StringComparison.OrdinalIgnoreCase);
-            if (changingId is null && total >= MaxInstalledBytes) break;
+            if (changingId is null && total >= MaxInstalledBytes)
+            {
+                SkipOverBudget(file);
+                continue;
+            }
             if (namedTarget) CheckPath(file);
             SchemePackDocument? doc;
             SchemePackSummary? summary;
@@ -270,12 +301,18 @@ public sealed partial class JsonSchemePackStore
             {
                 // A malformed or unreadable pack must not prevent loading its neighbors.
                 if (namedTarget) throw new InvalidDataException("Cannot validate the installed scheme pack.", ex);
+                skipped.Add(new(file, Path.GetFileName(file),
+                    IsFileError(ex) ? FileErrorCode(ex) : DiagnosticCode.MalformedData, ex.Message));
                 continue;
             }
 
             if (doc is null || summary is null)
             {
-                if (!namedTarget) continue;
+                if (!namedTarget)
+                {
+                    skipped.Add(new(file, Path.GetFileName(file), error!.Code, error.Message));
+                    continue;
+                }
                 if (error?.Code == DiagnosticCode.IoError) throw new IOException(error.Message);
                 // Allow repairing a malformed regular file under its canonical name.
                 CheckPath(file);
@@ -290,17 +327,25 @@ public sealed partial class JsonSchemePackStore
             }
             total += summary.FileBytes;
             if (total <= MaxInstalledBytes) byId[doc.PackId] = new(doc, summary);
+            else SkipOverBudget(file);
         }
 
         return new(byId.Values.OrderBy(static p => p.Document.PackId, StringComparer.OrdinalIgnoreCase).ToArray(),
-            matches, existing, total);
+            matches, existing, total, skipped);
+
+        void SkipOverBudget(string file) => skipped.Add(new(file, Path.GetFileName(file),
+            DiagnosticCode.ResourceLimitExceeded, "Installed scheme packs exceed the 32 MiB limit."));
     }
 
     private FileStream AcquireLock(CancellationToken cancellationToken)
+        => AcquireDirectoryLock(PacksDirectory, ".store.lock", cancellationToken);
+
+    internal static FileStream AcquireDirectoryLock(string directory, string lockName, CancellationToken cancellationToken)
     {
-        CheckPath(PacksDirectory);
-        Directory.CreateDirectory(PacksDirectory);
-        string path = Path.Combine(PacksDirectory, ".store.lock");
+        cancellationToken.ThrowIfCancellationRequested();
+        CheckPath(directory);
+        GalForgePaths.EnsurePrivateDirectory(directory);
+        string path = Path.Combine(directory, lockName);
         long deadline = Environment.TickCount64 + 5000;
         while (true)
         {
@@ -332,7 +377,7 @@ public sealed partial class JsonSchemePackStore
         ex is InvalidDataException or ArgumentException or NotSupportedException
             ? DiagnosticCode.PathValidationFailed : DiagnosticCode.IoError;
 
-    private static void CheckPath(string path)
+    internal static void CheckPath(string path)
     {
         // Check each component before accessing its children. On macOS, /var, /tmp, and /etc
         // are SIP-protected system symlinks to /private/*; all other symlinks stay rejected.
@@ -347,7 +392,7 @@ public sealed partial class JsonSchemePackStore
             {
                 if ((File.GetAttributes(component) & FileAttributes.ReparsePoint) != 0 &&
                     !GalForge.Infrastructure.Security.SafePathValidator.IsMacOsSystemSymlink(component))
-                    throw new InvalidDataException($"Scheme pack path contains a symbolic link or junction: {component}");
+                    throw new InvalidDataException($"Catalog path contains a symbolic link or junction: {component}");
             }
             catch (FileNotFoundException) { return; }
             catch (DirectoryNotFoundException) { return; }
@@ -398,7 +443,7 @@ public sealed partial class JsonSchemePackStore
                 return false;
             }
 
-            ValidatePropertyNames(jsonDoc.RootElement);
+            ValidatePropertyNames(jsonDoc.RootElement, isRoot: true);
             parsed = jsonDoc.RootElement.Deserialize<SchemePackDocument>(JsonOptions);
         }
         catch (Exception ex) when (ex is JsonException or ArgumentException or FormatException or InvalidOperationException or InvalidDataException)
@@ -554,11 +599,12 @@ public sealed partial class JsonSchemePackStore
         return true;
     }
 
-    private static void ValidatePropertyNames(JsonElement element)
+    // JsonDocument.Parse already caps the depth of this traversal at 32.
+    private static void ValidatePropertyNames(JsonElement element, bool isRoot = false, bool inEngineSchemes = false)
     {
         if (element.ValueKind == JsonValueKind.Array)
         {
-            foreach (var item in element.EnumerateArray()) ValidatePropertyNames(item);
+            foreach (var item in element.EnumerateArray()) ValidatePropertyNames(item, inEngineSchemes: inEngineSchemes);
         }
         else if (element.ValueKind == JsonValueKind.Object)
         {
@@ -566,7 +612,29 @@ public sealed partial class JsonSchemePackStore
             foreach (var property in element.EnumerateObject())
             {
                 if (!names.Add(property.Name)) throw new JsonException($"Duplicate property '{property.Name}'.");
-                ValidatePropertyNames(property.Value);
+                if (inEngineSchemes) ValidateBytePayload(property);
+                ValidatePropertyNames(property.Value, inEngineSchemes: inEngineSchemes ||
+                    (isRoot && property.Name.Equals("engineSchemes", StringComparison.OrdinalIgnoreCase)));
+            }
+        }
+    }
+
+    private static void ValidateBytePayload(JsonProperty property)
+    {
+        if (property.NameEquals("$b64"))
+        {
+            string? text = property.Value.ValueKind == JsonValueKind.String ? property.Value.GetString() : null;
+            if (text is null || !Convert.TryFromBase64String(text, new byte[text.Length / 4 * 3], out _))
+                throw new JsonException("Invalid $b64 engine scheme payload.");
+        }
+        // Other numeric arrays can contain full-width words or lists of candidates.
+        else if (property.Value.ValueKind == JsonValueKind.Array &&
+                 property.Name.EndsWith("bytes", StringComparison.OrdinalIgnoreCase))
+        {
+            foreach (var item in property.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetByte(out _))
+                    throw new JsonException($"Invalid byte in engine scheme '{property.Name}'.");
             }
         }
     }

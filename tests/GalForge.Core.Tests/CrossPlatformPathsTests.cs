@@ -253,6 +253,37 @@ public sealed class CrossPlatformPathsTests
         Assert.DoesNotContain("..", path);
     }
 
+    [Fact]
+    public void PrivateStateTightensExistingDirectoryAndFileModes()
+    {
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            string directory = Path.Combine(root.FullName, "private");
+            string file = Path.Combine(directory, "state.json");
+            GalForgePaths.EnsurePrivateDirectory(directory);
+            Assert.True(Directory.Exists(directory));
+            const UnixFileMode owner = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(owner | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+                File.SetUnixFileMode(directory, owner | UnixFileMode.UserExecute | UnixFileMode.OtherRead);
+            }
+            GalForgePaths.EnsurePrivateDirectory(directory);
+            File.WriteAllText(file, "data");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(file, owner | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
+            GalForgePaths.SetPrivateFilePermissions(file);
+            Assert.Equal("data", File.ReadAllText(file));
+            if (!OperatingSystem.IsWindows())
+            {
+                Assert.Equal(owner | UnixFileMode.UserExecute, File.GetUnixFileMode(directory));
+                Assert.Equal(owner, File.GetUnixFileMode(file));
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     // ---- Live environment sanity ----
 
     [Fact]

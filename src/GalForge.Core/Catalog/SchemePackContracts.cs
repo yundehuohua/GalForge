@@ -34,15 +34,27 @@ public sealed record SchemePackImportResult(
 
 public sealed record SchemePackCollision(SchemePackSummary Installed, SchemePackSummary Incoming);
 
+public sealed record SkippedSchemePack(string FilePath, string FileName, DiagnosticCode Code, string Reason);
+
+public sealed record PackOverrideEntry(UserKeyOverride Override, string PackId, string PackName);
+
+public interface ISchemeCatalogHealth
+{
+    string? UserOverridesLoadError { get; }
+    string? CorruptUserOverridesBackupPath { get; }
+}
+
 public interface ISchemeOverrideSources
 {
     IReadOnlyList<UserKeyOverride> PersonalUserOverrides { get; }
     IReadOnlyList<UserKeyOverride> PackProvidedOverrides { get; }
+    IReadOnlyList<PackOverrideEntry> PackProvidedOverrideEntries => [];
 }
 
 public interface ISchemePackCatalog
 {
     IReadOnlyList<SchemePackSummary> GetInstalledPacks();
+    IReadOnlyList<SkippedSchemePack> GetSkippedPacks() => [];
     IReadOnlyList<IReadOnlyDictionary<string, JsonElement>> GetInstalledEngineSchemes();
     Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite = false);
     Result<SchemePackImportResult> ImportPack(string filePath, bool overwrite, out SchemePackCollision? collision)

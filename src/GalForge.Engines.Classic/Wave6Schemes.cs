@@ -16,6 +16,8 @@ internal static class Wave6Schemes
         {
             get
             {
+                // Nested lookups during a retry must neither use nor publish overlay entries.
+                if (ExternalSchemeOverlay.SuppressForCurrentThread) return factory();
                 Entry? entry = _entry;
                 if (entry?.Generation == ExternalSchemeOverlay.Generation)
                     return entry.Value;
@@ -26,7 +28,17 @@ internal static class Wave6Schemes
                     {
                         long generation = ExternalSchemeOverlay.Generation;
                         if (_entry?.Generation == generation) return _entry.Value;
-                        T value = factory();
+                        T value;
+                        try { value = factory(); }
+                        catch (Exception ex) when (ex is FormatException or JsonException or InvalidOperationException or ArgumentException)
+                        {
+                            bool overlayActive = ExternalSchemeOverlay.ActiveTagCount > 0;
+                            if (generation != ExternalSchemeOverlay.Generation) continue;
+                            if (!overlayActive) throw;
+                            System.Diagnostics.Trace.TraceWarning("Invalid external scheme, using built-in data: {0}", ex.Message);
+                            using (ExternalSchemeOverlay.BeginSuppressOverlay())
+                                value = factory();
+                        }
                         if (generation != ExternalSchemeOverlay.Generation) continue;
                         _entry = new Entry(generation, value);
                         return value;
@@ -78,18 +90,28 @@ internal static class Wave6Schemes
 
     internal static byte[]? DecodeBase64(JsonElement element)
     {
-        if (element.ValueKind == JsonValueKind.Object &&
-            element.TryGetProperty("$b64", out var b64) &&
-            b64.ValueKind == JsonValueKind.String)
-            return Convert.FromBase64String(b64.GetString()!);
+        if (element.ValueKind == JsonValueKind.Object && element.TryGetProperty("$b64", out var b64))
+        {
+            if (b64.ValueKind != JsonValueKind.String) return null;
+            element = b64;
+        }
         if (element.ValueKind == JsonValueKind.String)
-            return Convert.FromBase64String(element.GetString()!);
+        {
+            string text = element.GetString()!;
+            var buffer = new byte[text.Length / 4 * 3];
+            if (!Convert.TryFromBase64String(text, buffer, out int written)) return null;
+            return written == buffer.Length ? buffer : buffer[..written];
+        }
         if (element.ValueKind == JsonValueKind.Array)
         {
             var bytes = new byte[element.GetArrayLength()];
             int i = 0;
             foreach (var item in element.EnumerateArray())
-                bytes[i++] = (byte)item.GetInt32();
+            {
+                if (item.ValueKind != JsonValueKind.Number || !item.TryGetInt32(out int v) || v is < 0 or > 255)
+                    return null;
+                bytes[i++] = (byte)v;
+            }
             return bytes;
         }
         return null;
@@ -151,10 +173,11 @@ internal static class Wave6Schemes
         int i = 0;
         foreach (var item in element.EnumerateArray())
         {
+            if (item.ValueKind != JsonValueKind.Number) continue;
             if (item.TryGetUInt32(out uint u)) arr[i++] = u;
-            else arr[i++] = unchecked((uint)item.GetInt64());
+            else if (item.TryGetInt32(out int signed)) arr[i++] = unchecked((uint)signed);
         }
-        return arr;
+        return i == arr.Length ? arr : arr[..i];
     }
 
     internal static byte[]? GetBytesProperty(string tag, string propertyName)
