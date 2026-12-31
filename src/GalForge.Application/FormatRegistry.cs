@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.ObjectModel;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using GalForge.Core.Archives;
@@ -13,30 +14,34 @@ namespace GalForge.Application;
 
 public sealed class FormatRegistry
 {
-    private readonly List<IArchiveFormat> _archives = new();
+    private readonly List<(IArchiveFormat Probe, int Ordinal)> _archives = new();
     private readonly List<IArchiveWriter> _writers = new();
-    private readonly List<IImageDecoder> _images = new();
+    private readonly List<(IImageDecoder Probe, int Ordinal)> _images = new();
     private readonly List<IImageEncoder> _imageEncoders = new();
-    private readonly List<IAudioDecoder> _audio = new();
-    private readonly List<ISpriteMetadataReader> _spriteMetadata = new();
-    private readonly List<ITextDecoder> _texts = new();
+    private readonly List<(IAudioDecoder Probe, int Ordinal)> _audio = new();
+    private readonly List<(ISpriteMetadataReader Probe, int Ordinal)> _spriteMetadata = new();
+    private readonly List<(ITextDecoder Probe, int Ordinal)> _texts = new();
     private readonly List<ITextEncoder> _textEncoders = new();
-    private readonly List<ISkeletonAnimationProvider> _animations = new();
+    private readonly List<(ISkeletonAnimationProvider Probe, int Ordinal)> _animations = new();
 
-    public IReadOnlyList<IArchiveFormat> ArchiveFormats => _archives;
-    public IReadOnlyList<IArchiveWriter> ArchiveWriters => _writers;
-    public IReadOnlyList<IImageDecoder> ImageDecoders => _images;
-    public IReadOnlyList<IImageEncoder> ImageEncoders => _imageEncoders;
-    public IReadOnlyList<IAudioDecoder> AudioDecoders => _audio;
-    public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => _spriteMetadata;
-    public IReadOnlyList<ITextDecoder> TextDecoders => _texts;
-    public IReadOnlyList<ITextEncoder> TextEncoders => _textEncoders;
-    public IReadOnlyList<ISkeletonAnimationProvider> AnimationProviders => _animations;
+    private readonly Lock _gate = new();
+    private int _nextOrdinal;
+    private volatile Snapshot? _current;
+
+    public IReadOnlyList<IArchiveFormat> ArchiveFormats => Current.Archives.ReadOnlyItems;
+    public IReadOnlyList<IArchiveWriter> ArchiveWriters => Current.ReadOnlyWriters;
+    public IReadOnlyList<IImageDecoder> ImageDecoders => Current.Images.ReadOnlyItems;
+    public IReadOnlyList<IImageEncoder> ImageEncoders => Current.ReadOnlyImageEncoders;
+    public IReadOnlyList<IAudioDecoder> AudioDecoders => Current.Audio.ReadOnlyItems;
+    public IReadOnlyList<ISpriteMetadataReader> SpriteMetadataReaders => Current.SpriteMetadata.ReadOnlyItems;
+    public IReadOnlyList<ITextDecoder> TextDecoders => Current.Texts.ReadOnlyItems;
+    public IReadOnlyList<ITextEncoder> TextEncoders => Current.ReadOnlyTextEncoders;
+    public IReadOnlyList<ISkeletonAnimationProvider> AnimationProviders => Current.Animations.ReadOnlyItems;
 
     public FormatRegistry AddArchiveFormat(IArchiveFormat format)
     {
         ArgumentNullException.ThrowIfNull(format);
-        return Add(_archives, format);
+        return AddProbe(_archives, format);
     }
 
     public FormatRegistry AddArchiveWriter(IArchiveWriter writer)
@@ -47,22 +52,26 @@ public sealed class FormatRegistry
 
     public IArchiveWriter? FindArchiveWriter(string formatIdOrExtension)
     {
-        var byId = _writers.FirstOrDefault(w => w.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
-        if (byId is not null) return byId;
-        var matches = WritersForExtension(formatIdOrExtension).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+        if (string.IsNullOrWhiteSpace(formatIdOrExtension)) return null;
+        var writers = Current.Writers;
+        foreach (var writer in writers)
+        {
+            if (writer.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase))
+                return writer;
+        }
+        return FindSingleByExtension(writers, formatIdOrExtension, static w => w.SupportedExtensions);
     }
 
     internal IEnumerable<IArchiveWriter> WritersForExtension(string extension)
     {
-        string key = "." + extension.TrimStart('.');
-        return _writers.Where(w => w.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
+        if (string.IsNullOrWhiteSpace(extension)) return [];
+        return FilterByExtension(Current.Writers, extension, static w => w.SupportedExtensions);
     }
 
     public FormatRegistry AddImageDecoder(IImageDecoder decoder)
     {
         ArgumentNullException.ThrowIfNull(decoder);
-        return Add(_images, decoder);
+        return AddProbe(_images, decoder);
     }
 
     public FormatRegistry AddImageEncoder(IImageEncoder encoder)
@@ -74,35 +83,37 @@ public sealed class FormatRegistry
     public IImageEncoder? FindImageEncoder(string formatIdOrExtension)
     {
         if (string.IsNullOrWhiteSpace(formatIdOrExtension)) return null;
-        var byId = _imageEncoders.FirstOrDefault(e => e.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
-        if (byId is not null) return byId;
-        var matches = EncodersForExtension(formatIdOrExtension).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+        var encoders = Current.ImageEncoders;
+        foreach (var encoder in encoders)
+        {
+            if (encoder.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase))
+                return encoder;
+        }
+        return FindSingleByExtension(encoders, formatIdOrExtension, static e => e.SupportedExtensions);
     }
 
     public IEnumerable<IImageEncoder> EncodersForExtension(string extension)
     {
         if (string.IsNullOrWhiteSpace(extension)) return [];
-        string key = "." + extension.Trim().TrimStart('.');
-        return _imageEncoders.Where(e => e.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
+        return FilterByExtension(Current.ImageEncoders, extension, static e => e.SupportedExtensions);
     }
 
     public FormatRegistry AddAudioDecoder(IAudioDecoder decoder)
     {
         ArgumentNullException.ThrowIfNull(decoder);
-        return Add(_audio, decoder);
+        return AddProbe(_audio, decoder);
     }
 
     public FormatRegistry AddSpriteMetadataReader(ISpriteMetadataReader reader)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        return Add(_spriteMetadata, reader);
+        return AddProbe(_spriteMetadata, reader);
     }
 
     public FormatRegistry AddTextDecoder(ITextDecoder decoder)
     {
         ArgumentNullException.ThrowIfNull(decoder);
-        return Add(_texts, decoder);
+        return AddProbe(_texts, decoder);
     }
 
     public FormatRegistry AddTextEncoder(ITextEncoder encoder)
@@ -114,29 +125,26 @@ public sealed class FormatRegistry
     public ITextEncoder? FindTextEncoder(string formatIdOrExtension)
     {
         if (string.IsNullOrWhiteSpace(formatIdOrExtension)) return null;
-        var byId = _textEncoders.FirstOrDefault(e => e.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase));
-        if (byId is not null) return byId;
-        var matches = TextEncodersForExtension(formatIdOrExtension).Take(2).ToArray();
-        return matches.Length == 1 ? matches[0] : null;
+        var encoders = Current.TextEncoders;
+        foreach (var encoder in encoders)
+        {
+            if (encoder.FormatId.Equals(formatIdOrExtension, StringComparison.OrdinalIgnoreCase))
+                return encoder;
+        }
+        return FindSingleByExtension(encoders, formatIdOrExtension, static e => e.SupportedExtensions);
     }
 
     public IEnumerable<ITextEncoder> TextEncodersForExtension(string extension)
     {
         if (string.IsNullOrWhiteSpace(extension)) return [];
-        string key = "." + extension.Trim().TrimStart('.');
-        return _textEncoders.Where(e => e.SupportedExtensions.Contains(key, StringComparer.OrdinalIgnoreCase));
+        return FilterByExtension(Current.TextEncoders, extension, static e => e.SupportedExtensions);
     }
 
     public FormatRegistry AddAnimationProvider(ISkeletonAnimationProvider provider)
     {
         ArgumentNullException.ThrowIfNull(provider);
-        return Add(_animations, provider);
+        return AddProbe(_animations, provider);
     }
-
-    // A snapshot is one registration version. Readers retain it for an entire pass, including
-    // all six categories in ProbeAll. Each category builds its index on first use.
-    private readonly Lock _gate = new();
-    private volatile Snapshot? _current;
 
     private FormatRegistry Add<T>(List<T> list, T item)
     {
@@ -148,6 +156,55 @@ public sealed class FormatRegistry
         return this;
     }
 
+    private FormatRegistry AddProbe<T>(List<(T Probe, int Ordinal)> list, T item) where T : class, IFormatProbe
+    {
+        lock (_gate)
+        {
+            list.Add((item, _nextOrdinal++));
+            _current = null;
+        }
+        return this;
+    }
+
+    private static T? FindSingleByExtension<T>(
+        T[] items,
+        string extension,
+        Func<T, IReadOnlyList<string>> getExtensions) where T : class
+    {
+        string key = NormalizeExtensionKey(extension);
+        T? found = null;
+        foreach (var item in items)
+        {
+            if (!ContainsExtension(getExtensions(item), key)) continue;
+            if (found is not null) return null;
+            found = item;
+        }
+        return found;
+    }
+
+    private static IEnumerable<T> FilterByExtension<T>(
+        T[] items,
+        string extension,
+        Func<T, IReadOnlyList<string>> getExtensions) where T : class
+    {
+        string key = NormalizeExtensionKey(extension);
+        return items.Where(item => ContainsExtension(getExtensions(item), key));
+    }
+
+    private static string NormalizeExtensionKey(string extension) => "." + extension.Trim().TrimStart('.');
+
+    private static bool ContainsExtension(IReadOnlyList<string> extensions, string key)
+    {
+        for (int i = 0; i < extensions.Count; i++)
+        {
+            if (extensions[i].Equals(key, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    // A snapshot is one registration version. Readers retain it for an entire pass, including
+    // all categories in ProbeAll and all public list properties.
     private Snapshot Current
     {
         get
@@ -157,20 +214,60 @@ public sealed class FormatRegistry
         }
     }
 
-    private sealed class Snapshot(FormatRegistry registry)
+    private sealed class Snapshot
     {
-        public ProbeList<IArchiveFormat> Archives { get; } = new(registry._archives.ToArray());
-        public ProbeList<IImageDecoder> Images { get; } = new(registry._images.ToArray());
-        public ProbeList<IAudioDecoder> Audio { get; } = new(registry._audio.ToArray());
-        public ProbeList<ISpriteMetadataReader> SpriteMetadata { get; } = new(registry._spriteMetadata.ToArray());
-        public ProbeList<ITextDecoder> Texts { get; } = new(registry._texts.ToArray());
-        public ProbeList<ISkeletonAnimationProvider> Animations { get; } = new(registry._animations.ToArray());
+        public ProbeList<IArchiveFormat> Archives { get; }
+        public ProbeList<IImageDecoder> Images { get; }
+        public ProbeList<IAudioDecoder> Audio { get; }
+        public ProbeList<ISpriteMetadataReader> SpriteMetadata { get; }
+        public ProbeList<ITextDecoder> Texts { get; }
+        public ProbeList<ISkeletonAnimationProvider> Animations { get; }
+
+        public IArchiveWriter[] Writers { get; }
+        public ReadOnlyCollection<IArchiveWriter> ReadOnlyWriters { get; }
+        public IImageEncoder[] ImageEncoders { get; }
+        public ReadOnlyCollection<IImageEncoder> ReadOnlyImageEncoders { get; }
+        public ITextEncoder[] TextEncoders { get; }
+        public ReadOnlyCollection<ITextEncoder> ReadOnlyTextEncoders { get; }
+
+        public Snapshot(FormatRegistry registry)
+        {
+            Archives = new(registry._archives);
+            Images = new(registry._images);
+            Audio = new(registry._audio);
+            SpriteMetadata = new(registry._spriteMetadata);
+            Texts = new(registry._texts);
+            Animations = new(registry._animations);
+
+            Writers = registry._writers.ToArray();
+            ReadOnlyWriters = Array.AsReadOnly(Writers);
+            ImageEncoders = registry._imageEncoders.ToArray();
+            ReadOnlyImageEncoders = Array.AsReadOnly(ImageEncoders);
+            TextEncoders = registry._textEncoders.ToArray();
+            ReadOnlyTextEncoders = Array.AsReadOnly(TextEncoders);
+        }
     }
 
-    private sealed class ProbeList<T>(T[] items) where T : class, IFormatProbe
+    private sealed class ProbeList<T> where T : class, IFormatProbe
     {
-        public T[] Items { get; } = items;
-        public Lazy<DispatchIndex> Index { get; } = new(() => new DispatchIndex(items));
+        public T[] Items { get; }
+        public int[] Ordinals { get; }
+        public ReadOnlyCollection<T> ReadOnlyItems { get; }
+        public Lazy<DispatchIndex> Index { get; }
+
+        public ProbeList(List<(T Probe, int Ordinal)> entries)
+        {
+            int count = entries.Count;
+            Items = new T[count];
+            Ordinals = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                Items[i] = entries[i].Probe;
+                Ordinals[i] = entries[i].Ordinal;
+            }
+            ReadOnlyItems = Array.AsReadOnly(Items);
+            Index = new(() => new DispatchIndex(Items));
+        }
     }
 
     public (IArchiveFormat Format, FormatProbeResult Probe)? MatchArchive(
@@ -238,18 +335,18 @@ public sealed class FormatRegistry
         var snapshot = Current;
         using var prefix = ProbeSource.Wrap(source, limits);
         source = prefix ?? source;
-        var key = linear ? null : DispatchKey.Read(virtualName, source, limits);
-        var matches = new List<(IFormatProbe, FormatProbeResult)>();
+        DispatchKey key = default;
+        bool hasKey = !linear && DispatchKey.TryRead(virtualName, source, limits, out key);
+        var collector = new MatchCollector();
         int count = 0;
-        Scan(snapshot.Archives, virtualName, source, limits, key, matches, ref count);
-        Scan(snapshot.Images, virtualName, source, limits, key, matches, ref count);
-        Scan(snapshot.Audio, virtualName, source, limits, key, matches, ref count);
-        Scan(snapshot.SpriteMetadata, virtualName, source, limits, key, matches, ref count);
-        Scan(snapshot.Texts, virtualName, source, limits, key, matches, ref count);
-        Scan(snapshot.Animations, virtualName, source, limits, key, matches, ref count);
+        ScanAll(snapshot.Archives, virtualName, source, limits, hasKey, key, ref collector, ref count);
+        ScanAll(snapshot.Images, virtualName, source, limits, hasKey, key, ref collector, ref count);
+        ScanAll(snapshot.Audio, virtualName, source, limits, hasKey, key, ref collector, ref count);
+        ScanAll(snapshot.SpriteMetadata, virtualName, source, limits, hasKey, key, ref collector, ref count);
+        ScanAll(snapshot.Texts, virtualName, source, limits, hasKey, key, ref collector, ref count);
+        ScanAll(snapshot.Animations, virtualName, source, limits, hasKey, key, ref collector, ref count);
         calls = count;
-        matches.Sort(static (a, b) => b.Item2.Confidence.CompareTo(a.Item2.Confidence));
-        return matches;
+        return collector.ToSortedArray();
     }
 
     private static (T Probe, FormatProbeResult Result)? MatchBest<T>(
@@ -258,28 +355,37 @@ public sealed class FormatRegistry
     {
         using var prefix = probes.Items.Length > 1 ? ProbeSource.Wrap(source, limits) : null;
         source = prefix ?? source;
-        var key = linear || probes.Items.Length == 0 ? null : DispatchKey.Read(name, source, limits);
-        int calls = 0;
-        return Scan(probes, name, source, limits, key, null, ref calls);
+        DispatchKey key = default;
+        bool hasKey = !linear && probes.Items.Length > 0 && DispatchKey.TryRead(name, source, limits, out key);
+        return ScanBest(probes, name, source, limits, hasKey, key);
     }
 
-    private static (T Probe, FormatProbeResult Result)? Scan<T>(
-        ProbeList<T> probes, string name, IBinarySource source, ResourceLimits limits, DispatchKey? key,
-        List<(IFormatProbe, FormatProbeResult)>? matches, ref int calls) where T : class, IFormatProbe
+    private static (T Probe, FormatProbeResult Result)? ScanBest<T>(
+        ProbeList<T> probes, string name, IBinarySource source, ResourceLimits limits, bool hasKey, DispatchKey key)
+        where T : class, IFormatProbe
     {
         T? best = null;
         FormatProbeResult? bestResult = null;
-        if (key is null)
+        var items = probes.Items;
+
+        if (!hasKey)
         {
-            calls += probes.Items.Length;
-            foreach (T probe in probes.Items) Visit(probe);
+            for (int i = 0; i < items.Length; i++)
+            {
+                if (TryProbe(items[i], name, source, limits, out var res) &&
+                    (bestResult is null || res.Confidence > bestResult.Confidence))
+                {
+                    best = items[i];
+                    bestResult = res;
+                }
+            }
         }
         else
         {
             var index = probes.Index.Value;
             int size = index.Fallback.Length;
             Span<ulong> bits = size <= 128 ? stackalloc ulong[size] : new ulong[size];
-            index.Select(key.Value, bits);
+            index.Select(key, bits);
             // A bit per registration deduplicates overlapping buckets. Low bits come first
             // so equal confidences resolve exactly as in a linear scan.
             for (int i = 0; i < bits.Length; i++)
@@ -287,110 +393,247 @@ public sealed class FormatRegistry
                 for (ulong word = bits[i]; word != 0; word &= word - 1)
                 {
                     int slot = i * 64 + BitOperations.TrailingZeroCount(word);
-                    if (key.Value.Length < index.MinLengths[slot]) continue;
-                    calls++;
-                    Visit(probes.Items[slot]);
+                    if (key.Length < index.MinLengths[slot]) continue;
+                    if (TryProbe(items[slot], name, source, limits, out var res) &&
+                        (bestResult is null || res.Confidence > bestResult.Confidence))
+                    {
+                        best = items[slot];
+                        bestResult = res;
+                    }
                 }
             }
         }
+
         return best is not null && bestResult is not null ? (best, bestResult) : null;
+    }
 
-        void Visit(T probe)
+    private static void ScanAll<T>(
+        ProbeList<T> probes,
+        string name,
+        IBinarySource source,
+        ResourceLimits limits,
+        bool hasKey,
+        DispatchKey key,
+        ref MatchCollector collector,
+        ref int calls) where T : class, IFormatProbe
+    {
+        var items = probes.Items;
+        var ordinals = probes.Ordinals;
+
+        if (!hasKey)
         {
-            FormatProbeResult res;
-            try
+            calls += items.Length;
+            for (int i = 0; i < items.Length; i++)
             {
-                res = probe.Probe(name, source, limits);
+                if (TryProbe(items[i], name, source, limits, out var res))
+                    collector.Add(items[i], res, ordinals[i]);
             }
-            catch
+        }
+        else
+        {
+            var index = probes.Index.Value;
+            int size = index.Fallback.Length;
+            Span<ulong> bits = size <= 128 ? stackalloc ulong[size] : new ulong[size];
+            index.Select(key, bits);
+            for (int i = 0; i < bits.Length; i++)
             {
-                // Keep probing other candidates when a single probe rejects malformed data.
-                return;
-            }
-
-            if (!res.IsMatch) return;
-            if (matches is not null) matches.Add((probe, res));
-            else if (bestResult is null || res.Confidence > bestResult.Confidence)
-            {
-                best = probe;
-                bestResult = res;
+                for (ulong word = bits[i]; word != 0; word &= word - 1)
+                {
+                    int slot = i * 64 + BitOperations.TrailingZeroCount(word);
+                    if (key.Length < index.MinLengths[slot]) continue;
+                    calls++;
+                    if (TryProbe(items[slot], name, source, limits, out var res))
+                        collector.Add(items[slot], res, ordinals[slot]);
+                }
             }
         }
     }
 
-    private readonly record struct DispatchKey(long Length, uint Header, string Extension)
+    private static bool TryProbe<T>(
+        T probe,
+        string name,
+        IBinarySource source,
+        ResourceLimits limits,
+        out FormatProbeResult result) where T : class, IFormatProbe
     {
-        public static DispatchKey? Read(string name, IBinarySource source, ResourceLimits limits)
+        try
+        {
+            result = probe.Probe(name, source, limits);
+            return result.IsMatch;
+        }
+        catch
+        {
+            // Keep probing other candidates when a single probe rejects malformed data.
+            result = null!;
+            return false;
+        }
+    }
+
+    private struct MatchCollector
+    {
+        private int _count;
+        private (IFormatProbe Probe, FormatProbeResult Result, int Ordinal) _first;
+        private (IFormatProbe Probe, FormatProbeResult Result, int Ordinal) _second;
+        private List<(IFormatProbe Probe, FormatProbeResult Result, int Ordinal)>? _list;
+
+        public void Add(IFormatProbe probe, FormatProbeResult result, int ordinal)
+        {
+            var entry = (probe, result, ordinal);
+            if (_count == 0)
+            {
+                _first = entry;
+            }
+            else if (_count == 1)
+            {
+                _second = entry;
+            }
+            else
+            {
+                if (_list is null)
+                {
+                    _list = new(8) { _first, _second };
+                }
+                _list.Add(entry);
+            }
+            _count++;
+        }
+
+        public readonly (IFormatProbe Probe, FormatProbeResult Result)[] ToSortedArray()
+        {
+            if (_count == 0)
+                return [];
+            if (_count == 1)
+                return [(_first.Probe, _first.Result)];
+            if (_count == 2)
+            {
+                return CompareMatches(_first, _second) <= 0
+                    ? [(_first.Probe, _first.Result), (_second.Probe, _second.Result)]
+                    : [(_second.Probe, _second.Result), (_first.Probe, _first.Result)];
+            }
+
+            var list = _list!;
+            list.Sort(static (a, b) => CompareMatches(a, b));
+            var result = new (IFormatProbe Probe, FormatProbeResult Result)[list.Count];
+            for (int i = 0; i < list.Count; i++)
+                result[i] = (list[i].Probe, list[i].Result);
+            return result;
+        }
+
+        private static int CompareMatches(
+            (IFormatProbe Probe, FormatProbeResult Result, int Ordinal) a,
+            (IFormatProbe Probe, FormatProbeResult Result, int Ordinal) b)
+        {
+            int cmp = b.Result.Confidence.CompareTo(a.Result.Confidence);
+            return cmp != 0 ? cmp : a.Ordinal.CompareTo(b.Ordinal);
+        }
+    }
+
+    private readonly ref struct DispatchKey(long length, uint header, ReadOnlySpan<char> extension)
+    {
+        public readonly long Length = length;
+        public readonly uint Header = header;
+        public readonly ReadOnlySpan<char> Extension = extension;
+
+        public static bool TryRead(string name, IBinarySource source, ResourceLimits limits, out DispatchKey key)
         {
             try
             {
                 long length = source.Length;
                 int count = (int)Math.Min(4, length);
-                if (count > limits.MaxProbeBytes) return null;
+                if (count > limits.MaxProbeBytes)
+                {
+                    key = default;
+                    return false;
+                }
                 Span<byte> header = stackalloc byte[4];
                 header.Clear();
                 if (count > 0) source.ReadExactlyAt(0, header[..count]);
-                return new(length, BinaryPrimitives.ReadUInt32LittleEndian(header), Path.GetExtension(name).ToLowerInvariant());
+                key = new DispatchKey(
+                    length,
+                    BinaryPrimitives.ReadUInt32LittleEndian(header),
+                    Path.GetExtension(name.AsSpan()));
+                return true;
             }
             catch
             {
                 // An optional header read can fail even when a shorter or unrelated probe succeeds.
-                return null;
+                key = default;
+                return false;
             }
         }
     }
 
     private sealed class DispatchIndex
     {
-        private readonly Dictionary<uint, List<int>> _dwords = new();
-        private readonly Dictionary<ushort, List<int>> _words = new();
-        private readonly Dictionary<string, List<int>> _extensions = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<uint, int[]> _dwords;
+        private readonly Dictionary<ushort, int[]> _words;
+        private readonly Dictionary<string, int[]> _extensions;
         public ulong[] Fallback { get; }
         public long[] MinLengths { get; }
 
         public DispatchIndex(IFormatProbe[] probes)
         {
+            var dwords = new Dictionary<uint, List<int>>();
+            var words = new Dictionary<ushort, List<int>>();
+            var extensions = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+
             Fallback = new ulong[(probes.Length + 63) / 64];
             MinLengths = new long[probes.Length];
             for (int i = 0; i < probes.Length; i++)
             {
                 var hints = (probes[i] as IFormatProbeHints)?.ProbeHints ?? FormatProbeHints.None;
                 MinLengths[i] = hints.MinLength;
-                if (hints.MagicDwordsLE is { } dwords)
-                    foreach (var magic in dwords) AddBucket(_dwords, magic, i);
-                if (hints.MagicWordsLE is { } words)
-                    foreach (var magic in words) AddBucket(_words, magic, i);
+                if (hints.MagicDwordsLE is { } magicDwords)
+                    foreach (var magic in magicDwords) AddBucket(dwords, magic, i);
+                if (hints.MagicWordsLE is { } magicWords)
+                    foreach (var magic in magicWords) AddBucket(words, magic, i);
 
                 if (hints.RequiresKnownExtension)
                 {
-                    var extensions = probes[i].KnownExtensions;
-                    if (extensions.Count == 0) Mark(Fallback, i);
-                    foreach (var extension in extensions)
+                    var knownExtensions = probes[i].KnownExtensions;
+                    if (knownExtensions.Count == 0) Mark(Fallback, i);
+                    foreach (var extension in knownExtensions)
                     {
                         string suffix = extension.TrimStart('.');
                         if (suffix.Length == 0) Mark(Fallback, i);
-                        else AddBucket(_extensions, "." + suffix.ToLowerInvariant(), i);
+                        else AddBucket(extensions, "." + suffix, i);
                     }
                 }
                 else if (hints.MagicDwordsLE is not { Count: > 0 } && hints.MagicWordsLE is not { Count: > 0 })
                     Mark(Fallback, i);
             }
+
+            _dwords = Freeze(dwords);
+            _words = Freeze(words);
+            _extensions = Freeze(extensions, StringComparer.OrdinalIgnoreCase);
         }
 
         private static void AddBucket<TKey>(Dictionary<TKey, List<int>> buckets, TKey key, int slot) where TKey : notnull
         {
             if (!buckets.TryGetValue(key, out var bucket)) buckets[key] = bucket = [];
-            bucket.Add(slot);
+            if (bucket.Count == 0 || bucket[^1] != slot)
+                bucket.Add(slot);
+        }
+
+        private static Dictionary<TKey, int[]> Freeze<TKey>(
+            Dictionary<TKey, List<int>> source,
+            IEqualityComparer<TKey>? comparer = null) where TKey : notnull
+        {
+            var frozen = new Dictionary<TKey, int[]>(source.Count, comparer);
+            foreach (var (key, list) in source)
+                frozen[key] = [.. list];
+            return frozen;
         }
 
         public void Select(DispatchKey key, Span<ulong> bits)
         {
             Fallback.CopyTo(bits);
-            if (key.Length >= 4 && _dwords.TryGetValue(key.Header, out var dwords))
+            if (key.Length >= 4 && _dwords.Count > 0 && _dwords.TryGetValue(key.Header, out var dwords))
                 foreach (int slot in dwords) Mark(bits, slot);
-            if (key.Length >= 2 && _words.TryGetValue((ushort)key.Header, out var words))
+            if (key.Length >= 2 && _words.Count > 0 && _words.TryGetValue((ushort)key.Header, out var words))
                 foreach (int slot in words) Mark(bits, slot);
-            if (_extensions.TryGetValue(key.Extension, out var extensions))
+            if (!key.Extension.IsEmpty && _extensions.Count > 0 &&
+                _extensions.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(key.Extension, out var extensions))
                 foreach (int slot in extensions) Mark(bits, slot);
         }
 

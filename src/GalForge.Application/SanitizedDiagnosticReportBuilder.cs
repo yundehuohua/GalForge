@@ -15,15 +15,51 @@ namespace GalForge.Application;
 /// <summary>
 /// Builds a concise Markdown report that can be pasted into a public issue. It contains only
 /// safe metadata: version, OS, bare file name, byte length, a bounded header hex dump, format
-/// probe candidates and redacted diagnostics. Absolute paths are reduced to bare file names.
+/// probe candidates and redacted diagnostics. Paths are reduced to <c>&lt;path&gt;</c> or
+/// <c>&lt;path&gt;/&lt;file name&gt;</c> so usernames, drive letters and directories never survive.
 /// </summary>
 public static partial class SanitizedDiagnosticReportBuilder
 {
     /// <summary>Maximum number of header bytes included in the hex dump.</summary>
     public const int MaxHeaderBytes = 64;
-    private const int MaxProbeCandidates = 10;
-    private const int MaxDiagnosticMessages = 20;
+    /// <summary>Maximum number of format probe candidates and detected engines included in a report.</summary>
+    public const int MaxProbeCandidates = 10;
+    /// <summary>Maximum number of diagnostic messages included in a report.</summary>
+    public const int MaxDiagnosticMessages = 20;
     private const int MaxMessageChars = 500;
+    private const int MaxSpacesPerInteriorSegment = 4;
+
+    private const string RedactedPlaceholder = "<path>";
+
+    private static readonly string[] KnownUnixRoots =
+    [
+        "home", "Users", "users", "root", "tmp", "var", "opt", "mnt",
+        "media", "srv", "Volumes", "private", "etc", "usr"
+    ];
+
+    private static readonly HashSet<string> UnixHomeParents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "home", "Users", "Volumes", "media", "mnt"
+    };
+
+    private static readonly HashSet<string> WindowsHomeParents = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Users", "Documents and Settings"
+    };
+
+    private static readonly HashSet<string> EnglishConnectors = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "and", "or", "for", "to", "in", "at", "of", "with", "from", "by"
+    };
+
+    private enum PathKind
+    {
+        WindowsDrive,
+        Unc,
+        Unix,
+        RelativeBackslash,
+        RelativeForwardSlash
+    }
 
     public sealed record Input
     {
@@ -39,38 +75,908 @@ public static partial class SanitizedDiagnosticReportBuilder
 
     public sealed record Candidate(string FormatId, string DisplayName, string EngineFamily, string ProbeKind, double Confidence);
 
-    /// <summary>Reduces any path spelling to its bare file name; handles both separators on every platform.</summary>
+    /// <summary>Reduces any path spelling to its safe bare file name; directory-only or ambiguous paths yield empty.</summary>
     public static string BareFileName(string? nameOrPath)
     {
         if (string.IsNullOrWhiteSpace(nameOrPath)) return string.Empty;
-        string trimmed = nameOrPath.Trim();
+        string trimmed = StripMatchingOuterQuotes(nameOrPath.Trim());
+        if (trimmed.Length == 0) return string.Empty;
+
+        if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+        {
+            string redacted = RedactFileUri(trimmed);
+            return ExtractRetainedFileName(redacted);
+        }
+
+        if (TryClassifyWholePath(trimmed, allowRelativeForwardSlash: false, out var kind))
+        {
+            string redacted = FormatRedactedPath(trimmed, kind);
+            return ExtractRetainedFileName(redacted);
+        }
+
         int cut = trimmed.LastIndexOfAny(['/', '\\']);
         string bare = cut >= 0 ? trimmed[(cut + 1)..].Trim() : trimmed;
         return bare is "." or ".." ? string.Empty : bare;
     }
 
     /// <summary>
-    /// Replaces Windows drive paths, UNC shares and Unix user directories with
-    /// <c>&lt;path&gt;/&lt;file name&gt;</c> so usernames, drive letters and directory segments never survive.
-    /// Already-redacted tokens are preserved, so the operation is idempotent.
+    /// Replaces <c>file://</c> URIs, stack-trace file locations, quoted paths, absolute Windows/UNC/Unix paths,
+    /// and multi-segment relative backslash paths with <c>&lt;path&gt;</c> or <c>&lt;path&gt;/&lt;file name&gt;</c>.
+    /// Preserves HTTP/HTTPS URLs and already-redacted tokens, so the operation is idempotent.
     /// </summary>
     public static string RedactPaths(string? text)
     {
         if (string.IsNullOrEmpty(text)) return string.Empty;
-        string result = UncPathRegex().Replace(text, RedactMatch);
-        result = DrivePathRegex().Replace(result, RedactMatch);
-        // Catch backslash remainders left by directory names containing spaces ("Program Files\Game\...").
-        result = RelativeWindowsPathRegex().Replace(result, RedactMatch);
-        result = UnixPathRegex().Replace(result, RedactMatch);
+
+        var matches = HttpUrlRegex().Matches(text);
+        if (matches.Count == 0)
+            return RedactSegment(text);
+
+        var sb = new StringBuilder(text.Length);
+        int cursor = 0;
+        foreach (Match match in matches)
+        {
+            if (match.Index > cursor)
+                sb.Append(RedactSegment(text[cursor..match.Index]));
+            sb.Append(match.Value);
+            cursor = match.Index + match.Length;
+        }
+        if (cursor < text.Length)
+            sb.Append(RedactSegment(text[cursor..]));
+        return sb.ToString();
+    }
+
+    private static string RedactSegment(string text)
+    {
+        string result = RedactFileUris(text);
+        result = RedactStackTraceLocations(result);
+        result = RedactQuotedPaths(result);
+        result = RedactUnquotedAbsolutePaths(result);
+        result = RedactUnquotedRelativeBackslashPaths(result);
         return result;
     }
 
-    private static string RedactMatch(Match m)
+    private static string RedactFileUris(string text)
     {
-        // A path ending in a separator names a directory, not a file: keep no segment at all.
-        if (m.Value.EndsWith('\\') || m.Value.EndsWith('/')) return "<path>";
-        string bare = BareFileName(m.Value);
-        return bare.Length > 0 ? "<path>/" + bare : "<path>";
+        if (!text.Contains("file://", StringComparison.OrdinalIgnoreCase))
+            return text;
+
+        return FileUriRegex().Replace(text, static match =>
+        {
+            if (match.Groups[1].Success)
+                return "\"" + RedactFileUri(match.Groups[1].Value) + "\"";
+            if (match.Groups[2].Success)
+                return "'" + RedactFileUri(match.Groups[2].Value) + "'";
+
+            string raw = match.Groups[3].Value;
+            int end = raw.Length;
+            while (end > 0 && raw[end - 1] is '.' or ',' or ';' or ':' or '!' or '?')
+                end--;
+            string uri = raw[..end];
+            string trailing = raw[end..];
+            return RedactFileUri(uri) + trailing;
+        });
+    }
+
+    private static string RedactFileUri(string uri)
+    {
+        if (!uri.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            return RedactedPlaceholder;
+
+        string rest = uri["file://".Length..];
+        int cut = rest.IndexOfAny(['?', '#']);
+        if (cut >= 0) rest = rest[..cut];
+
+        if (rest.StartsWith("localhost/", StringComparison.OrdinalIgnoreCase))
+            rest = rest["localhost".Length..];
+
+        if (rest.Length == 0 || rest == "/")
+            return RedactedPlaceholder;
+
+        if (TryNormalizeFileUriWindowsDrive(rest, out string drivePath))
+            return FormatRedactedPath(drivePath, PathKind.WindowsDrive, isFileUri: true);
+
+        if (rest.StartsWith('/'))
+            return FormatRedactedPath(rest, PathKind.Unix, isFileUri: true);
+
+        int slash = rest.IndexOf('/');
+        if (slash > 0)
+            return FormatRedactedPath(@"\\" + rest.Replace('/', '\\'), PathKind.Unc, isFileUri: true);
+
+        return RedactedPlaceholder;
+    }
+
+    private static bool TryNormalizeFileUriWindowsDrive(string rest, out string drivePath)
+    {
+        int start = rest.StartsWith('/') ? 1 : 0;
+        if (start + 2 < rest.Length && char.IsAsciiLetter(rest[start]))
+        {
+            if (rest[start + 1] == ':' && rest[start + 2] is '/' or '\\')
+            {
+                drivePath = rest[start..];
+                return true;
+            }
+            if (start + 4 < rest.Length &&
+                rest.AsSpan(start + 1, 3).Equals("%3A", StringComparison.OrdinalIgnoreCase) &&
+                rest[start + 4] is '/' or '\\')
+            {
+                drivePath = string.Concat(rest.AsSpan(start, 1), ":", rest.AsSpan(start + 4));
+                return true;
+            }
+        }
+        drivePath = string.Empty;
+        return false;
+    }
+
+    private static string RedactStackTraceLocations(string text)
+    {
+        if (!text.Contains(":line", StringComparison.OrdinalIgnoreCase) &&
+            !text.Contains(":行号", StringComparison.Ordinal))
+            return text;
+
+        var matches = StackTraceLineMarkerRegex().Matches(text);
+        if (matches.Count == 0)
+            return text;
+
+        StringBuilder? sb = null;
+        int cursor = 0;
+
+        foreach (Match match in matches)
+        {
+            int prevBreak = match.Index > cursor
+                ? text.AsSpan(cursor, match.Index - cursor).LastIndexOfAny('\r', '\n')
+                : -1;
+            int searchStart = prevBreak >= 0 ? cursor + prevBreak + 1 : cursor;
+            ReadOnlySpan<char> linePrefix = text.AsSpan(searchStart, match.Index - searchStart);
+
+            int pathStart = FindStackTracePathStart(linePrefix, searchStart);
+            if (pathStart < 0 || pathStart >= match.Index)
+                continue;
+
+            string candidate = text[pathStart..match.Index];
+            if (candidate.Length == 0 || IsRedactedToken(candidate))
+                continue;
+
+            if (!TryClassifyStackTracePath(candidate, out var kind))
+                continue;
+
+            sb ??= new StringBuilder(text.Length);
+            sb.Append(text, cursor, pathStart - cursor);
+            sb.Append(FormatRedactedPath(candidate, kind));
+            sb.Append(match.Value);
+            cursor = match.Index + match.Length;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, cursor, text.Length - cursor);
+        return sb.ToString();
+    }
+
+    private static int FindStackTracePathStart(ReadOnlySpan<char> linePrefix, int searchStart)
+    {
+        int best = -1;
+
+        int inSpaced = linePrefix.LastIndexOf(" in ", StringComparison.OrdinalIgnoreCase);
+        if (inSpaced >= 0)
+            best = Math.Max(best, SkipHorizontalWhitespace(linePrefix, inSpaced + 4));
+
+        if (linePrefix.StartsWith("in ", StringComparison.OrdinalIgnoreCase))
+            best = Math.Max(best, SkipHorizontalWhitespace(linePrefix, 3));
+
+        int zhIdx = linePrefix.LastIndexOf("位置", StringComparison.Ordinal);
+        if (zhIdx >= 0 && zhIdx + 2 < linePrefix.Length && IsHorizontalWhitespace(linePrefix[zhIdx + 2]))
+            best = Math.Max(best, SkipHorizontalWhitespace(linePrefix, zhIdx + 2));
+
+        return best >= 0 ? searchStart + best : -1;
+    }
+
+    private static bool TryClassifyStackTracePath(string candidate, out PathKind kind)
+    {
+        if (candidate.Length >= 3 && char.IsAsciiLetter(candidate[0]) && candidate[1] == ':' && candidate[2] is '\\' or '/')
+        {
+            kind = PathKind.WindowsDrive;
+            return true;
+        }
+        if (candidate.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            kind = PathKind.Unc;
+            return true;
+        }
+        if (candidate.StartsWith('/'))
+        {
+            kind = PathKind.Unix;
+            return true;
+        }
+        if (candidate.Contains('\\'))
+        {
+            kind = PathKind.RelativeBackslash;
+            return true;
+        }
+        kind = default;
+        return false;
+    }
+
+    private static string RedactQuotedPaths(string text)
+    {
+        if (!text.Contains('"') && !text.Contains('\''))
+            return text;
+
+        StringBuilder? sb = null;
+        int i = 0;
+        int lastCopied = 0;
+
+        while (i < text.Length)
+        {
+            char quote = text[i];
+            bool isOpeningQuote = quote == '"' ||
+                                  (quote == '\'' && (i == 0 || !char.IsAsciiLetter(text[i - 1])));
+            if (!isOpeningQuote)
+            {
+                i++;
+                continue;
+            }
+
+            int close = text.IndexOfAny([quote, '\r', '\n'], i + 1);
+            if (close > i + 1 && text[close] == quote)
+            {
+                string inner = text[(i + 1)..close];
+                if (!IsRedactedToken(inner) &&
+                    inner.IndexOfAny(['<', '>', '|']) < 0 &&
+                    TryClassifyWholePath(inner, allowRelativeForwardSlash: false, out var kind))
+                {
+                    sb ??= new StringBuilder(text.Length);
+                    sb.Append(text, lastCopied, i - lastCopied);
+                    sb.Append(quote);
+                    sb.Append(FormatRedactedPath(inner, kind));
+                    sb.Append(quote);
+                    i = close + 1;
+                    lastCopied = i;
+                    continue;
+                }
+            }
+
+            i++;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, lastCopied, text.Length - lastCopied);
+        return sb.ToString();
+    }
+
+    private static string RedactUnquotedAbsolutePaths(string text)
+    {
+        if (!text.Contains('\\') && !text.Contains('/'))
+            return text;
+
+        StringBuilder? sb = null;
+        int i = 0;
+        int lastCopied = 0;
+
+        while (i < text.Length)
+        {
+            if (TrySkipRedactedToken(text, i, out int afterRedacted))
+            {
+                i = afterRedacted;
+                continue;
+            }
+
+            if (TryGetUncShareStart(text, i, out int shareStart))
+            {
+                int end = ScanUnquotedPathEnd(text, shareStart, isUnix: false, allowForwardSlash: true, allowBackslash: true);
+                AppendReplacement(text, ref sb, ref lastCopied, i, end, PathKind.Unc);
+                i = end;
+                continue;
+            }
+
+            if (LooksLikeWindowsDriveAt(text, i) && (i == 0 || !char.IsAsciiLetterOrDigit(text[i - 1])))
+            {
+                int end = ScanUnquotedPathEnd(text, i + 3, isUnix: false, allowForwardSlash: true, allowBackslash: true);
+                AppendReplacement(text, ref sb, ref lastCopied, i, end, PathKind.WindowsDrive);
+                i = end;
+                continue;
+            }
+
+            if (text[i] == '/' &&
+                (i == 0 || !IsUnixPrefixBlocker(text[i - 1])) &&
+                TryGetKnownUnixRootAfterSlash(text, i, out int contentStart))
+            {
+                int end = ScanUnquotedPathEnd(text, contentStart, isUnix: true, allowForwardSlash: true, allowBackslash: false);
+                AppendReplacement(text, ref sb, ref lastCopied, i, end, PathKind.Unix);
+                i = end;
+                continue;
+            }
+
+            i++;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, lastCopied, text.Length - lastCopied);
+        return sb.ToString();
+    }
+
+    private static string RedactUnquotedRelativeBackslashPaths(string text)
+    {
+        if (!text.Contains('\\'))
+            return text;
+
+        StringBuilder? sb = null;
+        int i = 0;
+        int lastCopied = 0;
+
+        while (i < text.Length)
+        {
+            if (TrySkipRedactedToken(text, i, out int afterRedacted))
+            {
+                i = afterRedacted;
+                continue;
+            }
+
+            if ((i == 0 || IsRelativePathBoundary(text[i - 1])) && IsRelativeSegmentStart(text[i]))
+            {
+                int pos = i;
+                while (pos < text.Length &&
+                       text[pos] != '\\' &&
+                       text[pos] != '/' &&
+                       text[pos] != ':' &&
+                       text[pos] != ' ' &&
+                       text[pos] is not ('(' or ')') &&
+                       !IsHardStop(text[pos], isUnix: false, allowBackslash: true))
+                {
+                    pos++;
+                }
+
+                if (pos > i &&
+                    pos < text.Length &&
+                    text[pos] == '\\' &&
+                    (pos + 1 >= text.Length || text[pos + 1] != '\\'))
+                {
+                    int end = ScanUnquotedPathEnd(text, pos + 1, isUnix: false, allowForwardSlash: false, allowBackslash: true);
+                    ReadOnlySpan<char> slice = text.AsSpan(i, end - i);
+                    int backslashes = CountChar(slice, '\\');
+                    int lastSlash = slice.LastIndexOf('\\');
+                    ReadOnlySpan<char> tail = lastSlash >= 0 ? slice[(lastSlash + 1)..] : [];
+                    if (backslashes >= 2 || (backslashes == 1 && IsSafeRetainedFileName(tail)))
+                    {
+                        AppendReplacement(text, ref sb, ref lastCopied, i, end, PathKind.RelativeBackslash);
+                        i = end;
+                        continue;
+                    }
+                }
+            }
+
+            i++;
+        }
+
+        if (sb is null)
+            return text;
+
+        sb.Append(text, lastCopied, text.Length - lastCopied);
+        return sb.ToString();
+    }
+
+    private static void AppendReplacement(
+        string text,
+        ref StringBuilder? sb,
+        ref int lastCopied,
+        int start,
+        int end,
+        PathKind kind)
+    {
+        sb ??= new StringBuilder(text.Length);
+        sb.Append(text, lastCopied, start - lastCopied);
+        sb.Append(FormatRedactedPath(text[start..end], kind));
+        lastCopied = end;
+    }
+
+    private static int ScanUnquotedPathEnd(
+        string text,
+        int start,
+        bool isUnix,
+        bool allowForwardSlash,
+        bool allowBackslash)
+    {
+        int i = start;
+        int lastEnd = start;
+        int spaceCountInSegment = 0;
+        int currentTokenStart = start;
+
+        while (i < text.Length)
+        {
+            char ch = text[i];
+            if (IsHardStop(ch, isUnix, allowBackslash))
+                break;
+
+            if (IsAllowedSeparator(ch, allowForwardSlash, allowBackslash))
+            {
+                if (i + 1 < text.Length && IsAllowedSeparator(text[i + 1], allowForwardSlash, allowBackslash))
+                    break;
+                i++;
+                lastEnd = i;
+                currentTokenStart = i;
+                spaceCountInSegment = 0;
+                continue;
+            }
+
+            if (ch == ' ')
+            {
+                ReadOnlySpan<char> currentToken = text.AsSpan(currentTokenStart, i - currentTokenStart);
+                if (EndsWithLikelyFileExtension(currentToken) || spaceCountInSegment >= MaxSpacesPerInteriorSegment)
+                    break;
+
+                int probe = i + 1;
+                while (probe < text.Length && text[probe] == ' ')
+                    probe++;
+                if (probe >= text.Length)
+                    break;
+
+                if (LooksLikeWindowsDriveAt(text, probe) ||
+                    TryGetUncShareStart(text, probe, out _) ||
+                    TryGetKnownUnixRootAfterSlash(text, probe, out _))
+                    break;
+
+                int nextSep = FindNextInteriorSeparator(
+                    text, probe, isUnix, allowForwardSlash, allowBackslash, spaceCountInSegment + 1, out int spacesAhead);
+                if (nextSep < 0)
+                    break;
+
+                spaceCountInSegment = spacesAhead - 1;
+                i = nextSep;
+                lastEnd = i;
+                currentTokenStart = probe;
+                continue;
+            }
+
+            if (ch is '(' or ')')
+            {
+                if (isUnix || EndsWithLikelyFileExtension(text.AsSpan(currentTokenStart, i - currentTokenStart)))
+                    break;
+                int sep = FindNextSeparatorForWindowsParen(text, i, allowForwardSlash, allowBackslash);
+                if (sep < 0)
+                    break;
+                i = sep;
+                lastEnd = i;
+                continue;
+            }
+
+            if ((ch == '/' && !allowForwardSlash) || (ch == '\\' && !allowBackslash))
+                break;
+
+            i++;
+            lastEnd = i;
+        }
+
+        while (lastEnd > start && text[lastEnd - 1] is '.' or ',' or ';' or ':' or '!' or '?')
+            lastEnd--;
+
+        return lastEnd;
+    }
+
+    private static int FindNextInteriorSeparator(
+        string text,
+        int probe,
+        bool isUnix,
+        bool allowForwardSlash,
+        bool allowBackslash,
+        int spacesUsed,
+        out int spacesAhead)
+    {
+        spacesAhead = spacesUsed;
+        int tokenStart = probe;
+        int k = probe;
+
+        while (k < text.Length)
+        {
+            char look = text[k];
+            if (IsHardStop(look, isUnix, allowBackslash))
+                return -1;
+
+            if (IsAllowedSeparator(look, allowForwardSlash, allowBackslash))
+            {
+                if (k + 1 < text.Length && IsAllowedSeparator(text[k + 1], allowForwardSlash, allowBackslash))
+                    return -1;
+                ReadOnlySpan<char> token = text.AsSpan(tokenStart, k - tokenStart);
+                if (isUnix && IsEnglishConnector(token))
+                    return -1;
+                return k;
+            }
+
+            if (look == ' ')
+            {
+                ReadOnlySpan<char> token = text.AsSpan(tokenStart, k - tokenStart);
+                if (token.IsEmpty || EndsWithLikelyFileExtension(token) || (isUnix && IsEnglishConnector(token)))
+                    return -1;
+                if (++spacesAhead > MaxSpacesPerInteriorSegment)
+                    return -1;
+                int nextWord = k + 1;
+                if (nextWord < text.Length &&
+                    (LooksLikeWindowsDriveAt(text, nextWord) ||
+                     TryGetUncShareStart(text, nextWord, out _) ||
+                     TryGetKnownUnixRootAfterSlash(text, nextWord, out _)))
+                    return -1;
+                tokenStart = nextWord;
+            }
+            else if ((look == '/' && !allowForwardSlash) || (look == '\\' && !allowBackslash))
+            {
+                return -1;
+            }
+            else if (isUnix && look is '(' or ')')
+            {
+                return -1;
+            }
+
+            k++;
+        }
+
+        return -1;
+    }
+
+    private static int FindNextSeparatorForWindowsParen(
+        string text,
+        int start,
+        bool allowForwardSlash,
+        bool allowBackslash)
+    {
+        for (int k = start; k < text.Length; k++)
+        {
+            char look = text[k];
+            if (IsHardStop(look, isUnix: false, allowBackslash))
+                return -1;
+            if (IsAllowedSeparator(look, allowForwardSlash, allowBackslash))
+            {
+                if (k + 1 < text.Length && IsAllowedSeparator(text[k + 1], allowForwardSlash, allowBackslash))
+                    return -1;
+                return k;
+            }
+            if ((look == '/' && !allowForwardSlash) || (look == '\\' && !allowBackslash))
+                return -1;
+            if (look == ' ')
+            {
+                int nextWord = k + 1;
+                if (nextWord < text.Length &&
+                    (LooksLikeWindowsDriveAt(text, nextWord) ||
+                     TryGetUncShareStart(text, nextWord, out _) ||
+                     TryGetKnownUnixRootAfterSlash(text, nextWord, out _)))
+                    return -1;
+            }
+        }
+        return -1;
+    }
+
+    private static bool TryClassifyWholePath(string text, bool allowRelativeForwardSlash, out PathKind kind)
+    {
+        kind = default;
+        if (string.IsNullOrWhiteSpace(text) ||
+            text.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+            text.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (LooksLikeWindowsDriveAt(text, 0) && text.IndexOf(':', 2) < 0)
+        {
+            kind = PathKind.WindowsDrive;
+            return true;
+        }
+
+        if (TryGetUncShareStart(text, 0, out _) &&
+            !text.AsSpan(2).Contains(@"\\", StringComparison.Ordinal) &&
+            !text.AsSpan(2).Contains("//", StringComparison.Ordinal))
+        {
+            kind = PathKind.Unc;
+            return true;
+        }
+
+        if (text.StartsWith('/') &&
+            TryGetKnownUnixRootAfterSlash(text, 0, out _) &&
+            !text.Contains("//", StringComparison.Ordinal))
+        {
+            kind = PathKind.Unix;
+            return true;
+        }
+
+        if (!text.StartsWith('\\') &&
+            !text.Contains(':') &&
+            !text.Contains(@"\\", StringComparison.Ordinal) &&
+            !text.Contains("//", StringComparison.Ordinal))
+        {
+            if (text.Contains('\\'))
+            {
+                if (!HasWhitespaceAdjacentToSeparator(text, '\\'))
+                {
+                    int count = CountChar(text, '\\');
+                    int lastSep = text.LastIndexOf('\\');
+                    if (count >= 2 || (count == 1 && IsSafeRetainedFileName(text.AsSpan(lastSep + 1))))
+                    {
+                        kind = PathKind.RelativeBackslash;
+                        return true;
+                    }
+                }
+            }
+            else if (allowRelativeForwardSlash &&
+                     !text.StartsWith('/') &&
+                     text.Contains('/') &&
+                     !HasWhitespaceAdjacentToSeparator(text, '/'))
+            {
+                int count = CountChar(text, '/');
+                int lastSep = text.LastIndexOf('/');
+                if (count >= 2 || (count == 1 && IsSafeRetainedFileName(text.AsSpan(lastSep + 1))))
+                {
+                    kind = PathKind.RelativeForwardSlash;
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static string FormatRedactedPath(string rawPath, PathKind kind, bool isFileUri = false)
+    {
+        if (string.IsNullOrEmpty(rawPath) || rawPath.EndsWith('\\') || rawPath.EndsWith('/'))
+            return RedactedPlaceholder;
+
+        string normalized = rawPath;
+        if (kind == PathKind.WindowsDrive && normalized.Length >= 2 && normalized[1] == ':')
+            normalized = normalized[2..];
+        else if (kind == PathKind.Unc && normalized.StartsWith(@"\\", StringComparison.Ordinal))
+            normalized = normalized[2..];
+        else if (kind == PathKind.Unix && normalized.StartsWith('/'))
+            normalized = normalized[1..];
+
+        string[] segments = normalized.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+        if (IsUserHomeOrRootDirectory(segments, kind))
+            return RedactedPlaceholder;
+
+        string tail = segments[^1];
+        if (isFileUri)
+        {
+            if (tail.Contains('%'))
+                return RedactedPlaceholder;
+            string decoded;
+            try
+            {
+                decoded = Uri.UnescapeDataString(tail);
+            }
+            catch (UriFormatException)
+            {
+                return RedactedPlaceholder;
+            }
+            return IsSafeRetainedFileName(decoded) ? RedactedPlaceholder + "/" + decoded : RedactedPlaceholder;
+        }
+
+        return IsSafeRetainedFileName(tail) ? RedactedPlaceholder + "/" + tail : RedactedPlaceholder;
+    }
+
+    private static bool IsUserHomeOrRootDirectory(string[] segments, PathKind kind) => kind switch
+    {
+        PathKind.Unc => segments.Length <= 2,
+        PathKind.WindowsDrive => segments.Length == 0 ||
+                                 (segments.Length == 2 && WindowsHomeParents.Contains(segments[0])),
+        PathKind.Unix => segments.Length <= 1 ||
+                         (segments.Length == 2 && UnixHomeParents.Contains(segments[0])),
+        _ => segments.Length == 0
+    };
+
+    private static bool IsSafeRetainedFileName(ReadOnlySpan<char> segment)
+    {
+        if (segment.IsEmpty || segment is "." or ".." || segment[0] == '.')
+            return false;
+
+        foreach (char ch in segment)
+        {
+            if (char.IsWhiteSpace(ch) ||
+                char.IsControl(ch) ||
+                ch is '/' or '\\' or ':' or '"' or '\'' or '<' or '>' or '|' or '*' or '?' or '%' or '`' or '[' or ']' or '(' or ')' or '{' or '}')
+                return false;
+        }
+
+        int dot = segment.LastIndexOf('.');
+        if (dot <= 0 || dot == segment.Length - 1)
+            return false;
+
+        ReadOnlySpan<char> ext = segment[(dot + 1)..];
+        if (ext.Length > 10)
+            return false;
+
+        foreach (char ch in ext)
+        {
+            if (!char.IsAsciiLetterOrDigit(ch))
+                return false;
+        }
+
+        return true;
+    }
+
+    private static bool EndsWithLikelyFileExtension(ReadOnlySpan<char> token)
+    {
+        int dot = token.LastIndexOf('.');
+        if (dot <= 0 || dot == token.Length - 1)
+            return false;
+
+        ReadOnlySpan<char> ext = token[(dot + 1)..];
+        if (ext.Length is < 1 or > 10)
+            return false;
+
+        bool hasLetter = false;
+        foreach (char ch in ext)
+        {
+            if (char.IsAsciiLetter(ch)) hasLetter = true;
+            else if (!char.IsAsciiDigit(ch)) return false;
+        }
+        return hasLetter;
+    }
+
+    private static bool LooksLikeWindowsDriveAt(string text, int index) =>
+        index + 2 < text.Length &&
+        char.IsAsciiLetter(text[index]) &&
+        text[index + 1] == ':' &&
+        text[index + 2] is '\\' or '/';
+
+    private static bool TryGetUncShareStart(string text, int index, out int shareStart)
+    {
+        shareStart = -1;
+        if (index + 4 >= text.Length ||
+            text[index] != '\\' ||
+            text[index + 1] != '\\' ||
+            (index > 0 && text[index - 1] == '\\'))
+            return false;
+
+        int pos = index + 2;
+        if (IsUncDelimiter(text[pos]))
+            return false;
+        while (pos < text.Length && !IsUncDelimiter(text[pos]) && text[pos] is not ('\\' or '/'))
+            pos++;
+
+        if (pos >= text.Length || text[pos] is not ('\\' or '/'))
+            return false;
+
+        int share = pos + 1;
+        if (share >= text.Length || IsUncDelimiter(text[share]) || text[share] is '\\' or '/')
+            return false;
+
+        shareStart = share;
+        return true;
+    }
+
+    private static bool IsUncDelimiter(char ch) =>
+        char.IsWhiteSpace(ch) || ch is '"' or '\'' or '<' or '>' or '|' or '?' or '*' or ';' or ':' or '[' or ']' or '{' or '}' or '，' or '。' or '；' or '：' or '（' or '）' or '【' or '】';
+
+    private static bool TryGetKnownUnixRootAfterSlash(string text, int index, out int contentStart)
+    {
+        contentStart = -1;
+        if (index >= text.Length || text[index] != '/')
+            return false;
+
+        ReadOnlySpan<char> after = text.AsSpan(index + 1);
+        foreach (string root in KnownUnixRoots)
+        {
+            if (after.Length > root.Length &&
+                after.StartsWith(root, StringComparison.Ordinal) &&
+                after[root.Length] == '/')
+            {
+                contentStart = index + 1 + root.Length + 1;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static bool IsUnixPrefixBlocker(char ch) =>
+        char.IsAsciiLetterOrDigit(ch) || ch is '_' or '.' or ':' or '/' or '-';
+
+    private static bool IsRelativePathBoundary(char ch) =>
+        char.IsWhiteSpace(ch) ||
+        ch is '"' or '\'' or '(' or ')' or '<' or '>' or '|' or '?' or '*' or ';' or ':' or '[' or ']' or '{' or '}' or '，' or '。' or '；' or '：' or '（' or '）' or '【' or '】' or '《' or '》' or '「' or '」' or '『' or '』' or '、' or '！' or '？';
+
+    private static bool IsRelativeSegmentStart(char ch) =>
+        !char.IsWhiteSpace(ch) &&
+        ch is not ('\\' or '/' or '(' or ')') &&
+        !IsHardStop(ch, isUnix: false, allowBackslash: true);
+
+    private static bool IsHardStop(char ch, bool isUnix, bool allowBackslash) =>
+        ch is '\r' or '\n' or '\t' or '"' or '\'' or '<' or '>' or '|' or '?' or '*' or ';' or ':' or '[' or ']' or '{' or '}' or
+            '，' or '。' or '；' or '：' or '（' or '）' or '【' or '】' or '《' or '》' or '「' or '」' or '『' or '』' or '、' or '！' or '？' ||
+        (isUnix && !allowBackslash && ch == '\\');
+
+    private static bool IsAllowedSeparator(char ch, bool allowForwardSlash, bool allowBackslash) =>
+        (allowForwardSlash && ch == '/') || (allowBackslash && ch == '\\');
+
+    private static bool IsHorizontalWhitespace(char ch) => ch is ' ' or '\t';
+
+    private static int SkipHorizontalWhitespace(ReadOnlySpan<char> span, int index)
+    {
+        while (index < span.Length && IsHorizontalWhitespace(span[index]))
+            index++;
+        return index;
+    }
+
+    private static bool IsEnglishConnector(ReadOnlySpan<char> token)
+    {
+        if (token.IsEmpty) return false;
+        return EnglishConnectors.GetAlternateLookup<ReadOnlySpan<char>>().Contains(token);
+    }
+
+    private static bool HasWhitespaceAdjacentToSeparator(string text, char separator)
+    {
+        for (int i = 0; i < text.Length; i++)
+        {
+            if (text[i] != separator) continue;
+            if ((i > 0 && char.IsWhiteSpace(text[i - 1])) ||
+                (i + 1 < text.Length && char.IsWhiteSpace(text[i + 1])))
+                return true;
+        }
+        return false;
+    }
+
+    private static int CountChar(ReadOnlySpan<char> span, char value)
+    {
+        int count = 0;
+        foreach (char ch in span)
+            if (ch == value) count++;
+        return count;
+    }
+
+    private static bool IsRedactedToken(string value) =>
+        value == RedactedPlaceholder || value.StartsWith(RedactedPlaceholder + "/", StringComparison.Ordinal);
+
+    private static bool TrySkipRedactedToken(string text, int index, out int nextIndex)
+    {
+        if (text.AsSpan(index).StartsWith(RedactedPlaceholder, StringComparison.Ordinal))
+        {
+            int pos = index + RedactedPlaceholder.Length;
+            if (pos < text.Length && text[pos] == '/')
+            {
+                pos++;
+                while (pos < text.Length &&
+                       !char.IsWhiteSpace(text[pos]) &&
+                       text[pos] is not ('/' or '\\' or '"' or '\'' or '<' or '>' or '|' or '(' or ')' or '[' or ']' or '{' or '}' or '，' or '。' or '；' or '：' or '（' or '）' or '【' or '】'))
+                {
+                    pos++;
+                }
+            }
+            nextIndex = pos;
+            return true;
+        }
+        nextIndex = index;
+        return false;
+    }
+
+    private static string StripMatchingOuterQuotes(string text)
+    {
+        if (text.Length >= 2 && text[0] == text[^1] && text[0] is '"' or '\'')
+            return text[1..^1].Trim();
+        return text;
+    }
+
+    private static string ExtractRetainedFileName(string redacted) =>
+        redacted.StartsWith(RedactedPlaceholder + "/", StringComparison.Ordinal)
+            ? redacted[(RedactedPlaceholder.Length + 1)..]
+            : string.Empty;
+
+    private static string SanitizeSource(string? source)
+    {
+        if (string.IsNullOrWhiteSpace(source)) return string.Empty;
+        string trimmed = source.Trim();
+
+        if (trimmed.Length >= 2 && trimmed[0] == trimmed[^1] && trimmed[0] is '"' or '\'')
+        {
+            char quote = trimmed[0];
+            string inner = trimmed[1..^1].Trim();
+            if (inner.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+                return Inline(quote + RedactFileUri(inner) + quote);
+            if (TryClassifyWholePath(inner, allowRelativeForwardSlash: true, out var quotedKind))
+                return Inline(quote + FormatRedactedPath(inner, quotedKind) + quote);
+        }
+
+        if (trimmed.StartsWith("file://", StringComparison.OrdinalIgnoreCase))
+            return Inline(RedactFileUri(trimmed));
+        if (TryClassifyWholePath(trimmed, allowRelativeForwardSlash: true, out var kind))
+            return Inline(FormatRedactedPath(trimmed, kind));
+        return Inline(trimmed);
     }
 
     /// <summary>
@@ -145,10 +1051,10 @@ public static partial class SanitizedDiagnosticReportBuilder
         sb.Append("- 操作系统：").Append(Inline(RuntimeInformation.OSDescription, "未知"));
         sb.Append("（").Append(RuntimeInformation.ProcessArchitecture.ToString()).AppendLine("）");
 
-        string bare = BareFileName(input.FileName);
+        string bare = Inline(BareFileName(input.FileName)).Replace("`", string.Empty, StringComparison.Ordinal);
         if (bare.Length > 0)
         {
-            sb.Append("- 文件名：`").Append(Inline(bare)).AppendLine("`");
+            sb.Append("- 文件名：`").Append(bare).AppendLine("`");
             sb.Append("- 文件大小：").AppendLine(input.FileLength is { } length
                 ? length.ToString("N0", CultureInfo.InvariantCulture) + " 字节"
                 : "未知");
@@ -217,9 +1123,11 @@ public static partial class SanitizedDiagnosticReportBuilder
             foreach (var d in diagnostics.Take(MaxDiagnosticMessages))
             {
                 sb.Append("- [").Append(d.Severity.ToString()).Append("][").Append(d.Code.ToString()).Append("] ");
-                if (!string.IsNullOrEmpty(d.Source)) sb.Append(Inline(d.Source)).Append(": ");
+                string source = SanitizeSource(d.Source);
+                if (source.Length > 0) sb.Append(source).Append(": ");
                 sb.AppendLine(Inline(d.Message));
-                if (!string.IsNullOrEmpty(d.Detail)) sb.Append("  - ").AppendLine(Inline(d.Detail));
+                string detail = Inline(d.Detail);
+                if (detail.Length > 0) sb.Append("  - ").AppendLine(detail);
             }
         }
         else
@@ -258,26 +1166,14 @@ public static partial class SanitizedDiagnosticReportBuilder
         return result.Length > 0 ? result : fallback;
     }
 
-    // UNC share paths: \\server\share\dir\file.bin (also tolerant of forward slashes).
-    [GeneratedRegex(@"\\\\[^\s\\/]+[\\/][^\s""'<>|]*", RegexOptions.CultureInvariant)]
-    private static partial Regex UncPathRegex();
+    [GeneratedRegex(@"https?://[^\s""'<>|，。；：（）()【】\[\]]+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex HttpUrlRegex();
 
-    // Windows drive paths: C:\Users\Alice\Games\foo.xp3 or E:/Games/data.pak. The tail stops at
-    // path punctuation so trailing sentence text (e.g. "（拒绝访问）") is preserved.
-    [GeneratedRegex(@"[A-Za-z]:[\\/][^\s""'<>|，。；：（）()【】\[\]]*", RegexOptions.CultureInvariant)]
-    private static partial Regex DrivePathRegex();
+    [GeneratedRegex(@"""(file://[^""\r\n]+)""|'(file://[^'\r\n]+)'|(file://[^\s""'<>|，。；：（）()【】\[\]{}]+)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex FileUriRegex();
 
-    // Backslash-separated remainders such as "Files\Game\data.xp3" left by a path containing
-    // spaces. Segments may contain inner spaces but must end in a path character, so trailing
-    // sentence spaces are never swallowed.
-    [GeneratedRegex(@"[A-Za-z0-9._ -]*[A-Za-z0-9._-](?:\\[A-Za-z0-9._ -]*[A-Za-z0-9._-])+", RegexOptions.CultureInvariant)]
-    private static partial Regex RelativeWindowsPathRegex();
-
-    // Absolute Unix paths, including macOS /Users and Linux /home user directories.
-    // The lookbehind keeps redaction idempotent for already-produced "<path>/name" tokens,
-    // and the letter start avoids eating sentence-ending punctuation such as "failed./home/...".
-    [GeneratedRegex(@"(?<!<path>)/[A-Za-z][A-Za-z0-9._-]*(?:/[^\s""'<>|]*)?", RegexOptions.CultureInvariant)]
-    private static partial Regex UnixPathRegex();
+    [GeneratedRegex(@":(?:line|行号)\s+\d+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex StackTraceLineMarkerRegex();
 
     /// <summary>Presents the real file length to probes while only the captured header is readable.</summary>
     private sealed class HeaderOnlySource(MemoryBinarySource header, long length) : IBinarySource
