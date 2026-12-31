@@ -41,6 +41,7 @@ public sealed class ViewModelHost : IDisposable
                 : ActivatorUtilities.CreateInstance<MainWindowViewModel>(provider,
                     new RecentPathsStore(Path.Combine(path, "recent.json")), new AppSettingsStore(Path.Combine(path, "settings.json")),
                     updateService);
+            await vm.LoadSettingsAsync();
             await test(vm, path);
             return 0;
         }

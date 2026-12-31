@@ -45,12 +45,12 @@ public sealed class HeadlessAppFixture : IDisposable
             string tempDir = Path.Combine(Path.GetTempPath(), "GalForgeTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
             using var services = GalForgeServices.BuildServiceProvider();
+            var recent = new RecentPathsStore(Path.Combine(tempDir, "recent.json"));
+            var settings = new AppSettingsStore(Path.Combine(tempDir, "settings.json"));
             var vm = audio is null
-                ? ActivatorUtilities.CreateInstance<MainWindowViewModel>(services)
-                : ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, audio);
-            vm.ConfigureStoresForTesting(
-                new RecentPathsStore(Path.Combine(tempDir, "recent.json")),
-                new AppSettingsStore(Path.Combine(tempDir, "settings.json")));
+                ? ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, recent, settings)
+                : ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, recent, settings, audio);
+            await vm.LoadSettingsAsync();
             var window = new MainWindow { DataContext = vm, Width = width, Height = height };
             window.Show();
             try

@@ -454,7 +454,7 @@ public sealed partial class MainWindow
 
     private async void OnWindowKeyDownAsync(object? sender, KeyEventArgs e)
     {
-        if (Vm is null) return;
+        if (Vm is null || Vm.IsInitializing) return;
         bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
         bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
         var focused = FocusManager?.GetFocusedElement();

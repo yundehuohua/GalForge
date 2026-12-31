@@ -5,12 +5,46 @@ using Avalonia.Media;
 using Avalonia.Styling;
 using GalForge.App.Interaction;
 using GalForge.App.Services;
+using GalForge.App.ViewModels;
+using GalForge.Infrastructure.Catalog;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace GalForge.App.Tests;
 
 [Collection("HeadlessUi")]
 public sealed class ShellInteractionTests(HeadlessAppFixture fixture)
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public Task StartupAppliesSavedSettingsAndReleasesShellEvenIfCatalogIsCorrupt(bool corrupt) =>
+        fixture.RunAsync(async (window, original, services, dir) =>
+        {
+            var settings = new AppSettingsStore(Path.Combine(dir, "startup.json"));
+            await settings.SaveAsync(new AppSettings(IsDarkTheme: false, IsRailExpanded: true, AutoCheckUpdates: false));
+            string overrides = Path.Combine(dir, "overrides.json");
+            if (corrupt) await File.WriteAllTextAsync(overrides, "{");
+            await using var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services,
+                new JsonSchemeCatalog(userOverridesPath: overrides),
+                new RecentPathsStore(Path.Combine(dir, "recent.json")), settings);
+            try
+            {
+                var startup = vm.InitializeAsync();
+                window.DataContext = vm;
+                if (corrupt) await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => startup);
+                else await startup;
+                HeadlessAppFixture.Layout(window);
+                Assert.False(vm.IsInitializing);
+                Assert.True(vm.CanOpenRoot);
+                Assert.False(vm.AutoCheckUpdates);
+                Assert.Equal(ThemeVariant.Light, global::Avalonia.Application.Current!.RequestedThemeVariant);
+                var shell = window.FindControl<Grid>("ShellGrid")!;
+                Assert.True(shell.IsEffectivelyVisible);
+                Assert.Equal(168, shell.ColumnDefinitions[0].ActualWidth, 1);
+            }
+            finally { window.DataContext = original; }
+        });
+
     [Fact]
     public async Task RailToggleTabShortcutsThemeColorsAndStatusBarThemeButtonWorkAcrossAllTabs()
     {

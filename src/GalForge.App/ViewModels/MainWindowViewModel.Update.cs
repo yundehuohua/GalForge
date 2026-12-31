@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using GalForge.App.Services;
@@ -106,18 +105,11 @@ public sealed partial class MainWindowViewModel
         try
         {
             if (AutoCheckUpdateDelay > TimeSpan.Zero)
-                await Task.Delay(AutoCheckUpdateDelay, ct).ConfigureAwait(false);
-            if (ct.IsCancellationRequested || IsClosing || IsUpdateBusy)
+                await Task.Delay(AutoCheckUpdateDelay, ct);
+            if (ct.IsCancellationRequested || !AutoCheckUpdates || IsClosing || IsUpdateBusy)
                 return;
 
-            if (global::Avalonia.Application.Current is not null && !Dispatcher.UIThread.CheckAccess())
-            {
-                await Dispatcher.UIThread.InvokeAsync(() => CheckForUpdatesCoreAsync(manual: false, ct));
-            }
-            else
-            {
-                await CheckForUpdatesCoreAsync(manual: false, ct);
-            }
+            await CheckForUpdatesCoreAsync(manual: false, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
@@ -144,7 +136,9 @@ public sealed partial class MainWindowViewModel
 
         try
         {
-            var result = await _updateService.CheckForUpdateAsync(cts.Token);
+            // The first HTTP request can perform synchronous system proxy discovery.
+            // Keep that work off the dispatcher, including the part before the first await.
+            var result = await Task.Run(() => _updateService.CheckForUpdateAsync(cts.Token), cts.Token);
             if (IsClosing || seq != Volatile.Read(ref _updateOpSeq))
                 return;
 

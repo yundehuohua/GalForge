@@ -33,10 +33,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private readonly ISchemeCatalog _catalog;
     private readonly ISpriteCompositor _compositor;
     private readonly IRuntimeKeyExtractor _runtimeKeyExtractor;
-    private RecentPathsStore _recentStore;
+    private readonly RecentPathsStore _recentStore;
     // Store operations are serialized, but their UI continuations may arrive out of order.
     private long _recentRevision;
-    private AppSettingsStore _settingsStore;
+    private readonly AppSettingsStore _settingsStore;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly HashSet<Task> _background = [];
     private TaskCompletionSource? _busyCompletion;
@@ -44,7 +44,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private Task? _disposeTask;
     public IUserInteractionService? InteractionService { get; set; }
     public bool IsClosing { get; private set; }
-    public bool CanOpenRoot => !IsBusy && !IsClosing;
+    public bool CanOpenRoot => !IsBusy && !IsClosing && !IsInitializing;
+
+    [ObservableProperty]
+    private bool _isInitializing;
+
+    partial void OnIsInitializingChanged(bool value) => NotifyOperationAvailability();
 
     [ObservableProperty] private bool _isRailExpanded;
     [ObservableProperty] private string _dragOverlayTitle = "松开鼠标以打开";
@@ -322,8 +327,6 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         UpdateInPlaceHint = _updateService.InPlaceUnavailableReason ?? string.Empty;
         _recentStore = recentStore ?? new();
         _settingsStore = settingsStore ?? new();
-        // Default DI construction permits a headless host to inject isolated stores before initialization.
-        if (settingsStore is not null) ApplySettings(settingsStore.Load());
         _registry = registry;
         _repackService = repackService;
         _imageConversionService = imageConversionService;
@@ -375,11 +378,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private bool _settingsLoaded;
 
-    internal void ConfigureStoresForTesting(RecentPathsStore recentStore, AppSettingsStore settingsStore)
+    internal async Task LoadSettingsAsync()
     {
-        _recentStore = recentStore;
-        _settingsStore = settingsStore;
-        ApplySettings(settingsStore.Load());
+        if (_settingsLoaded) return;
+        var settings = await _settingsStore.LoadAsync(_lifetime.Token);
+        if (!IsClosing) ApplySettings(settings);
     }
 
     private void ApplySettings(AppSettings settings)
@@ -399,14 +402,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private async Task InitializeCoreAsync()
     {
-        if (!_settingsLoaded) ApplySettings(_settingsStore.Load());
-        _ = Track(LoadRecentAsync(_lifetime.Token));
-        await _catalog.ReloadAsync(_lifetime.Token);
-        if (!IsClosing)
+        if (IsClosing || IsInitializing) return;
+        var ct = _lifetime.Token;
+        IsInitializing = true;
+        try
         {
+            _ = Track(LoadRecentAsync(ct));
+            // ReloadAsync probes and opens files synchronously before its first read.
+            var catalog = Task.Run(() => _catalog.ReloadAsync(ct).AsTask(), ct);
+            await Task.WhenAll(LoadSettingsAsync(), catalog);
+            if (IsClosing) return;
             RefreshCatalogCollections();
             if (AutoCheckUpdates && _updateService is not NullAppUpdateService)
-                _ = Track(RunAutoUpdateCheckAsync(_lifetime.Token));
+                _ = Track(RunAutoUpdateCheckAsync(ct));
+        }
+        finally
+        {
+            IsInitializing = false;
         }
     }
 

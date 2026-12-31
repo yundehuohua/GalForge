@@ -15,9 +15,14 @@
         DragDrop.AllowDrop="True">
 
   <Grid RowDefinitions="Auto,*,Auto">
+    <StackPanel Grid.RowSpan="3" IsVisible="{Binding IsInitializing}"
+                HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12">
+      <TextBlock Classes="secondary" Text="正在加载设置和方案…" HorizontalAlignment="Center" />
+      <ProgressBar Width="180" Height="4" IsIndeterminate="{Binding IsInitializing}" />
+    </StackPanel>
 
     <!-- ===== Top Command Bar (38px, flat chrome) ===== -->
-    <Border Grid.Row="0" Classes="command-bar">
+    <Border Grid.Row="0" Classes="command-bar" IsVisible="{Binding !IsInitializing}">
       <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
         <PathIcon Classes="i16 secondary" Data="{StaticResource GF.LogoMark}" VerticalAlignment="Center" Margin="0,0,8,0"
                   ToolTip.Tip="GalForge" />
@@ -134,7 +139,7 @@
     </Border>
 
     <!-- ===== Main Body: Left Rail + Docked Pages ===== -->
-    <Grid x:Name="ShellGrid" Grid.Row="1" ColumnDefinitions="48,*">
+    <Grid x:Name="ShellGrid" Grid.Row="1" ColumnDefinitions="48,*" IsVisible="{Binding !IsInitializing}">
       <Border x:Name="LeftNavRail" Grid.Column="0" Classes="rail">
         <DockPanel>
           <Button DockPanel.Dock="Top" Classes="icon" HorizontalAlignment="Stretch" Height="32"
@@ -1803,7 +1808,7 @@
     </Grid>
 
     <!-- ===== Bottom Status Bar (26px, flat chrome) ===== -->
-    <Border Grid.Row="2" Classes="status-bar">
+    <Border Grid.Row="2" Classes="status-bar" IsVisible="{Binding !IsInitializing}">
       <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
         <TextBlock Text="{Binding FooterText}" FontSize="11.5" Classes="secondary"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"

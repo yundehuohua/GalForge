@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using GalForge.App.Dialogs;
 using GalForge.App.Services;
@@ -11,6 +12,65 @@ namespace GalForge.App.Tests;
 [Collection("ViewModels")]
 public sealed class UpdateViewModelTests(ViewModelHost host)
 {
+    [Fact]
+    public async Task AutoCheckLeavesDispatcherResponsiveWhileHttpHandlerStarts()
+    {
+        using var handler = new SlowStartHandler();
+        using var service = new AppUpdateService(httpHandler: handler);
+        await host.Run(async (vm, _) =>
+        {
+            vm.AutoCheckUpdateDelay = TimeSpan.FromMilliseconds(10);
+            await vm.InitializeAsync();
+            Assert.True(await handler.DispatcherResponded.Task.WaitAsync(TimeSpan.FromSeconds(5)),
+                "The UI dispatcher was blocked during HTTP startup.");
+            await WaitUntilAsync(() => !vm.IsCheckingUpdates);
+        }, updateService: service);
+    }
+
+    private sealed class SlowStartHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource<bool> DispatcherResponded { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            // Simulate synchronous proxy discovery before SendAsync returns its first task.
+            var heartbeat = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Dispatcher.UIThread.Post(() => heartbeat.TrySetResult(), DispatcherPriority.Input);
+            DispatcherResponded.TrySetResult(heartbeat.Task.Wait(TimeSpan.FromSeconds(2), ct));
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
+    [Fact]
+    public async Task ClosingDuringAutoCheckCancelsRequestAndCompletesShutdown()
+    {
+        using var handler = new PendingHandler();
+        using var service = new AppUpdateService(httpHandler: handler);
+        await host.Run(async (vm, _) =>
+        {
+            vm.AutoCheckUpdateDelay = TimeSpan.Zero;
+            await vm.InitializeAsync();
+            var token = await handler.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await vm.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(token.IsCancellationRequested);
+            Assert.False(vm.HasUpdateCandidate);
+        }, updateService: service);
+    }
+
+    private sealed class PendingHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource<CancellationToken> Started { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Started.TrySetResult(ct);
+            await Task.Delay(Timeout.Infinite, ct);
+            return new HttpResponseMessage();
+        }
+    }
+
     [Fact]
     public Task AutoCheckDiscoversUpdateAndSkipPersistsWithoutHidingManualCheck()
     {

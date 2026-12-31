@@ -46,7 +46,7 @@ public sealed partial class MainWindow
                 e.Handled = true;
                 return;
             }
-            var decision = EvaluateDrag(e, vm.SelectedTabIndex, vm.IsBusy);
+            var decision = EvaluateDrag(e, vm.SelectedTabIndex, !vm.CanOpenRoot);
             if (decision.Kind == DropActionKind.None)
             {
                 e.DragEffects = DragDropEffects.None;
@@ -82,7 +82,7 @@ public sealed partial class MainWindow
             DropDecision decision;
             try
             {
-                decision = EvaluateDrag(e, vm.SelectedTabIndex, vm.IsBusy);
+                decision = EvaluateDrag(e, vm.SelectedTabIndex, !vm.CanOpenRoot);
             }
             catch (Exception ex)
             {

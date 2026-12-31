@@ -1,7 +1,6 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
-using Avalonia.Styling;
 using GalForge.App.ViewModels;
 using GalForge.Application;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,9 +22,10 @@ public sealed partial class App : global::Avalonia.Application
         {
             _serviceProvider = GalForgeServices.BuildServiceProvider();
             var updateService = new Services.AppUpdateService();
-            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
-                _serviceProvider, new Services.AppSettingsStore(), updateService);
-            RequestedThemeVariant = vm.IsDarkTheme ? ThemeVariant.Dark : ThemeVariant.Light;
+            var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(_serviceProvider, updateService);
+            // Overlap profile I/O with building the window. MainWindow applies the saved
+            // theme both when binding and when the settings finish loading.
+            _ = InitializeViewModelSafeAsync(vm);
             var win = new MainWindow { DataContext = vm };
             desktop.MainWindow = win;
             desktop.Exit += (_, _) =>
@@ -34,7 +34,6 @@ public sealed partial class App : global::Avalonia.Application
                 updateService.Dispose();
                 _serviceProvider?.Dispose();
             };
-            _ = InitializeViewModelSafeAsync(vm);
         }
 
         base.OnFrameworkInitializationCompleted();
