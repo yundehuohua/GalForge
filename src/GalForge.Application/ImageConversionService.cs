@@ -32,6 +32,10 @@ public sealed class ImageConversionService(FormatRegistry registry)
         if (!destCheck.IsSuccess) return destCheck.MapFailure<ImageConvertSummary>();
         string destination = destCheck.Value;
 
+        if (SafePathValidator.PathIdentity.AreSamePath(fullInput, destination))
+            return Result<ImageConvertSummary>.Fail(DiagnosticCode.PathValidationFailed,
+                "Output would overwrite the input image.", destination);
+
         var encoderRes = ResolveEncoder(formatId ?? Path.GetExtension(destination));
         if (!encoderRes.IsSuccess) return encoderRes.MapFailure<ImageConvertSummary>();
         var encoder = encoderRes.Value;
@@ -207,7 +211,8 @@ public sealed class ImageConversionService(FormatRegistry registry)
         var items = scanRes.Value;
 
         var plan = new List<(string RelativePath, string InputPath, string OutputPath)>(items.Count);
-        var seenDestinations = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var inputs = items.Select(static item => item.FullPath).ToHashSet(SafePathValidator.PathIdentity.Comparer);
+        var seenDestinations = new HashSet<string>(SafePathValidator.PathIdentity.Comparer);
         foreach (var (relPath, fullPath) in items)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
@@ -215,6 +220,9 @@ public sealed class ImageConversionService(FormatRegistry registry)
             var safeDest = SafePathValidator.ResolveSafeFullPath(outRoot, destRel);
             if (!safeDest.IsSuccess) return safeDest.MapFailure<IReadOnlyList<ImageConvertSummary>>();
             string destFull = safeDest.Value;
+            if (inputs.Contains(destFull))
+                return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.PathValidationFailed,
+                    "Batch output would overwrite an input image.", destFull);
             if (!seenDestinations.Add(destFull))
                 return Result<IReadOnlyList<ImageConvertSummary>>.Fail(DiagnosticCode.CollisionDetected,
                     $"Duplicate output path '{destRel}'.", destFull);
@@ -295,9 +303,7 @@ public sealed class ImageConversionService(FormatRegistry registry)
         OperationContext context)
     {
         var items = new List<(string RelativePath, string FullPath)>();
-        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-        string? excluded = skipDirectory is null ? null : Path.TrimEndingDirectorySeparator(skipDirectory);
-        if (excluded is not null && Path.TrimEndingDirectorySeparator(root).Equals(excluded, comparison))
+        if (SafePathValidator.PathIdentity.AreSamePath(root, skipDirectory))
             return Result<List<(string, string)>>.Fail(DiagnosticCode.PathValidationFailed,
                 "Choose an output directory different from the input directory.", root);
 
@@ -316,13 +322,13 @@ public sealed class ImageConversionService(FormatRegistry registry)
             ShouldRecursePredicate = (ref FileSystemEntry entry) =>
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
-                return excluded is null || !entry.ToFullPath().Equals(excluded, comparison);
+                return skipDirectory is null || !SafePathValidator.PathIdentity.AreSamePath(entry.ToFullPath(), skipDirectory);
             }
         };
         foreach (var file in files)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            if (skipFile is not null && file.FullName.Equals(skipFile, comparison)) continue;
+            if (SafePathValidator.PathIdentity.AreSamePath(file.FullName, skipFile)) continue;
 
             var relRes = SafePathValidator.NormalizeRelativePath(Path.GetRelativePath(root, file.FullName));
             if (!relRes.IsSuccess) return relRes.MapFailure<List<(string, string)>>();

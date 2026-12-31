@@ -1178,7 +1178,7 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
         return scanned;
     }
@@ -1654,7 +1654,7 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
         diagnostics.Add($"已只读扫描 {FormatBytes(scanned)}（{regions.Count} 个可读内存区域）。");
         if (budgetReached)
@@ -2362,7 +2362,7 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(buffer);
+            ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
         }
         diagnostics.Add(
             $"已静态扫描 {filesScanned} 个程序/配置/TPM 文件（{FormatBytes(totalScanned)}）。");

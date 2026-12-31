@@ -14,6 +14,13 @@ public sealed record ScriptEncodeSummary(
     int EntryCount,
     long OutputBytes);
 
+public sealed record ScriptBatchFailure(string RelativePath, string InputPath, DiagnosticMessage Error);
+
+public sealed record ScriptBatchResult(
+    IReadOnlyList<ScriptEncodeSummary> Succeeded,
+    IReadOnlyList<ScriptBatchFailure> Failed,
+    IReadOnlyList<string> Skipped);
+
 public interface ITextEncoder
 {
     string FormatId { get; }

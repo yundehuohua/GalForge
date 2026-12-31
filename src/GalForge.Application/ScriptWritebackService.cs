@@ -5,18 +5,25 @@ using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Infrastructure.Extraction;
 using GalForge.Infrastructure.Security;
-using BatchResult = GalForge.Core.Operations.Result<System.Collections.Generic.IReadOnlyList<GalForge.Core.Media.ScriptEncodeSummary>>;
+using BatchResult = GalForge.Core.Operations.Result<GalForge.Core.Media.ScriptBatchResult>;
 
 namespace GalForge.Application;
 
-public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
+public sealed class ScriptWritebackService
 {
     private static readonly UTF8Encoding Utf8 = new(false, true);
-    private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
-        ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private readonly AtomicFileExtractionService _writer = new();
+    private readonly AtomicFileExtractionService _writer;
 
-    public IReadOnlyList<ITextEncoder> Encoders { get; } = encoders;
+    public ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
+        : this(encoders, new AtomicFileExtractionService()) { }
+
+    public ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders, AtomicFileExtractionService writer)
+    {
+        Encoders = encoders;
+        _writer = writer;
+    }
+
+    public IReadOnlyList<ITextEncoder> Encoders { get; }
 
     public ITextEncoder? FindEncoder(string formatIdOrExtension)
     {
@@ -79,7 +86,8 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
             if (!check.IsSuccess) return check.MapFailure<ScriptEncodeSummary>();
             originalTemplatePath = check.Value;
         }
-        if (PathComparer.Equals(destination.Value, source.Value) || PathComparer.Equals(destination.Value, originalTemplatePath))
+        if (SafePathValidator.PathIdentity.AreSamePath(destination.Value, source.Value) ||
+            SafePathValidator.PathIdentity.AreSamePath(destination.Value, originalTemplatePath))
             return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.PathValidationFailed,
                 "Output would overwrite the input text or original template.", destination.Value);
         if (!overwrite && File.Exists(destination.Value))
@@ -118,9 +126,12 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
             };
             var encoded = await encoder.EncodeAsync(text, template, options, encodingContext).ConfigureAwait(false);
             if (!encoded.IsSuccess) return Result<ScriptEncodeSummary>.Fail(encoded.Error! with { Source = source.Value });
-            if (encoded.Value.LongLength > Math.Min(memory, outputRemaining))
+            if (encoded.Value.LongLength > outputRemaining)
                 return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.ResourceLimitExceeded,
-                    "Script output exceeds the remaining memory or extraction limit.", destination.Value);
+                    "Script output exceeds the remaining extraction limit.", destination.Value);
+            if (encoded.Value.LongLength > memory)
+                return Result<ScriptEncodeSummary>.Fail(DiagnosticCode.ResourceLimitExceeded,
+                    "Script output exceeds the working memory limit.", destination.Value);
             int count = CountEntries(text, encoder);
             using var stream = new PayloadStream(encoded.Value, fileName, context.Progress);
             var write = await _writer.WriteStreamAtomicAsync(directory, fileName, stream, context, overwrite).ConfigureAwait(false);
@@ -172,8 +183,16 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         bool bgi = encoder.FormatId == "text.bgi";
         if (bgi && text.AsSpan().TrimStart().StartsWith("{"))
         {
-            using var json = JsonDocument.Parse(text);
-            return json.RootElement.EnumerateObject().Sum(b => b.Value.EnumerateObject().Count());
+            try
+            {
+                using var json = JsonDocument.Parse(text);
+                return json.RootElement.EnumerateObject().Sum(b =>
+                    b.Value.ValueKind == JsonValueKind.Object ? b.Value.EnumerateObject().Count() : 0);
+            }
+            catch (JsonException)
+            {
+                return 0;
+            }
         }
         bool bytecode = bgi && text.AsSpan().TrimStart().StartsWith("; BGI/");
         int count = 0;
@@ -185,13 +204,25 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         return count;
     }
 
-    public async Task<BatchResult> EncodeDirectoryAsync(string inputDir, string outputDir,
+    public async Task<Result<IReadOnlyList<ScriptEncodeSummary>>> EncodeDirectoryAsync(string inputDir, string outputDir,
+        string formatIdOrExtension, string? originalTemplateDir, ScriptEncodeOptions options,
+        bool overwrite, OperationContext context)
+    {
+        var result = await EncodeDirectoryDetailedAsync(inputDir, outputDir, formatIdOrExtension, originalTemplateDir,
+            options, overwrite, context).ConfigureAwait(false);
+        if (!result.IsSuccess) return result.MapFailure<IReadOnlyList<ScriptEncodeSummary>>();
+        return result.Value.Failed.Count == 0
+            ? Result<IReadOnlyList<ScriptEncodeSummary>>.Ok(result.Value.Succeeded)
+            : Result<IReadOnlyList<ScriptEncodeSummary>>.Fail(result.Value.Failed[0].Error);
+    }
+
+    public async Task<BatchResult> EncodeDirectoryDetailedAsync(string inputDir, string outputDir,
         string formatIdOrExtension, string? originalTemplateDir, ScriptEncodeOptions options,
         bool overwrite, OperationContext context)
     {
         context.CancellationToken.ThrowIfCancellationRequested();
         var resolved = Resolve(formatIdOrExtension);
-        if (!resolved.IsSuccess) return resolved.MapFailure<IReadOnlyList<ScriptEncodeSummary>>();
+        if (!resolved.IsSuccess) return resolved.MapFailure<ScriptBatchResult>();
         var encoder = resolved.Value;
         var source = SafePathValidator.ValidateRootPath(inputDir);
         if (!source.IsSuccess) return BatchResult.Fail(source.Error!);
@@ -199,7 +230,7 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
         if (!output.IsSuccess) return BatchResult.Fail(output.Error!);
         string root = Path.TrimEndingDirectorySeparator(source.Value);
         string target = Path.TrimEndingDirectorySeparator(output.Value);
-        if (!Directory.Exists(root) || File.Exists(target) || PathComparer.Equals(root, target))
+        if (!Directory.Exists(root) || File.Exists(target) || SafePathValidator.PathIdentity.AreSamePath(root, target))
             return BatchResult.Fail(DiagnosticCode.PathValidationFailed, "Choose separate input and output directories.");
         if (originalTemplateDir is not null)
         {
@@ -222,11 +253,11 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                 ShouldRecursePredicate = (ref FileSystemEntry entry) =>
                 {
                     context.CancellationToken.ThrowIfCancellationRequested();
-                    return !PathComparer.Equals(target, entry.ToFullPath());
+                    return !SafePathValidator.PathIdentity.AreSamePath(target, entry.ToFullPath());
                 }
             };
             var plan = new List<(string Relative, string Input, string Output, string? Template)>();
-            var protectedPaths = new HashSet<string>(PathComparer);
+            var protectedPaths = new HashSet<string>(SafePathValidator.PathIdentity.Comparer);
             foreach (string input in files)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -266,7 +297,7 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                 context.Progress?.Report(new("script.scan", plan.Count, CurrentItem: relative.Value));
             }
             if (plan.Count == 0) return BatchResult.Fail(DiagnosticCode.MalformedData, "No script text files found.", root);
-            var seen = new HashSet<string>(PathComparer);
+            var seen = new HashSet<string>(SafePathValidator.PathIdentity.Comparer);
             foreach (var item in plan)
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
@@ -277,20 +308,38 @@ public sealed class ScriptWritebackService(IReadOnlyList<ITextEncoder> encoders)
                     return BatchResult.Fail(DiagnosticCode.CollisionDetected, "Duplicate or existing output path.", item.Output);
             }
             plan.Sort(static (a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.Relative, b.Relative));
-            var summaries = new List<ScriptEncodeSummary>(plan.Count);
+            var succeeded = new List<ScriptEncodeSummary>(plan.Count);
+            var failed = new List<ScriptBatchFailure>();
+            var skipped = new List<string>();
             var fileContext = context.WithProgress(null);
             long outputRemaining = context.Limits.MaxExtractionBytes;
-            foreach (var item in plan)
+            for (int i = 0; i < plan.Count; i++)
             {
-                context.Progress?.Report(new("script.batch", summaries.Count, plan.Count, item.Relative));
+                var item = plan[i];
+                context.Progress?.Report(new("script.batch", i, plan.Count, item.Relative));
                 var result = await EncodeFileAsync(item.Input, item.Output, encoder.FormatId, item.Template,
                     options, overwrite, fileContext, outputRemaining).ConfigureAwait(false);
-                if (!result.IsSuccess) return BatchResult.Fail(result.Error!);
-                outputRemaining -= result.Value.OutputBytes;
-                summaries.Add(result.Value);
+                context.CancellationToken.ThrowIfCancellationRequested();
+                if (result.IsSuccess)
+                {
+                    outputRemaining -= result.Value.OutputBytes;
+                    succeeded.Add(result.Value);
+                    continue;
+                }
+
+                var error = result.Error!;
+                failed.Add(new(item.Relative, item.Input, error));
+                if (error.Code == DiagnosticCode.ResourceLimitExceeded &&
+                    (outputRemaining <= 0 || error.Message.Contains("extraction limit", StringComparison.OrdinalIgnoreCase) ||
+                     error.Message.Contains("extraction size limit", StringComparison.OrdinalIgnoreCase) ||
+                     error.Message.Contains("output limit", StringComparison.OrdinalIgnoreCase)))
+                {
+                    for (int j = i + 1; j < plan.Count; j++) skipped.Add(plan[j].Relative);
+                    break;
+                }
             }
             context.Progress?.Report(new("script.batch", plan.Count, plan.Count));
-            return BatchResult.Ok(summaries);
+            return BatchResult.Ok(new ScriptBatchResult(succeeded, failed, skipped));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {

@@ -107,7 +107,7 @@ public sealed class ArchiveRepackService(FormatRegistry registry)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
             if (item is not FileInfo file) continue;
-            if (file.FullName.Equals(destination, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            if (SafePathValidator.PathIdentity.AreSamePath(file.FullName, destination))
                 continue;
 
             if (entries.Count >= context.Limits.MaxEntryCount || file.Length > context.Limits.MaxExtractionBytes - total)
