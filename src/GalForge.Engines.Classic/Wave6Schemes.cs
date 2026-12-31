@@ -12,12 +12,35 @@ internal static class Wave6Schemes
 
     internal static bool TryGetScheme(string tag, out JsonElement element)
     {
+        JsonElement? builtIn = null;
         var doc = Document.Value;
         if (doc is not null &&
             doc.RootElement.TryGetProperty("Schemes", out var schemes) &&
-            schemes.TryGetProperty(tag, out element))
+            schemes.TryGetProperty(tag, out var found))
+        {
+            builtIn = found;
+        }
+        return ExternalSchemeOverlay.TryGetMergedScheme(tag, builtIn, out element);
+    }
+
+    private static bool TryGetPropertyIgnoreCase(JsonElement element, string propertyName, out JsonElement value)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            value = default;
+            return false;
+        }
+        if (element.TryGetProperty(propertyName, out value))
             return true;
-        element = default;
+        foreach (var prop in element.EnumerateObject())
+        {
+            if (string.Equals(prop.Name, propertyName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = prop.Value;
+                return true;
+            }
+        }
+        value = default;
         return false;
     }
 
@@ -42,7 +65,7 @@ internal static class Wave6Schemes
 
     internal static IReadOnlyList<string> GetStringValues(string tag, string propertyName)
     {
-        if (!TryGetScheme(tag, out var scheme) || !scheme.TryGetProperty(propertyName, out var prop))
+        if (!TryGetScheme(tag, out var scheme) || !TryGetPropertyIgnoreCase(scheme, propertyName, out var prop))
             return [];
         var list = new List<string>();
         if (prop.ValueKind == JsonValueKind.Array)
@@ -61,7 +84,7 @@ internal static class Wave6Schemes
     internal static IReadOnlyDictionary<string, string> GetStringMap(string tag, string propertyName)
     {
         var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!TryGetScheme(tag, out var scheme) || !scheme.TryGetProperty(propertyName, out var prop))
+        if (!TryGetScheme(tag, out var scheme) || !TryGetPropertyIgnoreCase(scheme, propertyName, out var prop))
             return map;
         if (prop.ValueKind == JsonValueKind.Object)
         {
@@ -73,7 +96,7 @@ internal static class Wave6Schemes
 
     internal static IReadOnlyList<JsonElement> GetObjectValues(string tag, string propertyName)
     {
-        if (!TryGetScheme(tag, out var scheme) || !scheme.TryGetProperty(propertyName, out var prop))
+        if (!TryGetScheme(tag, out var scheme) || !TryGetPropertyIgnoreCase(scheme, propertyName, out var prop))
             return [];
         var list = new List<JsonElement>();
         if (prop.ValueKind == JsonValueKind.Object)
@@ -104,7 +127,7 @@ internal static class Wave6Schemes
 
     internal static byte[]? GetBytesProperty(string tag, string propertyName)
     {
-        if (!TryGetScheme(tag, out var scheme) || !scheme.TryGetProperty(propertyName, out var prop))
+        if (!TryGetScheme(tag, out var scheme) || !TryGetPropertyIgnoreCase(scheme, propertyName, out var prop))
             return null;
         return DecodeBase64(prop);
     }
