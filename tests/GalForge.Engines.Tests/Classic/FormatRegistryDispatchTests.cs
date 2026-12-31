@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.IO.Compression;
 using GalForge.Application;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit.Abstractions;
@@ -101,6 +102,93 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
     }
 
     [Fact]
+    public void PositivePayloadsMatchLinearAcrossNamesAlternatesTruncationsAndLimits()
+    {
+        (string FileName, byte[] Payload, string Expected, bool ContentDetected)[] fixtures =
+        [
+            ("image.png", Pad(Png), "image.standard.magic", true),
+            ("image.jpg", Pad([0xFF, 0xD8, 0xFF, 0xE0]), "image.standard.magic", true),
+            ("image.bmp", Pad([66, 77, .. new byte[12], 40]), "image.standard.magic", true),
+            ("image.gif", Pad("GIF89a"u8), "image.standard.magic", true),
+            ("image.webp", Pad("RIFF\0\0\0\0WEBP"u8), "image.standard.magic", true),
+            ("sound.ogg", Pad(Ogg), "audio.standard.magic", true),
+            ("sound.wav", Pad("RIFF\0\0\0\0WAVE"u8), "audio.standard.magic", true),
+            ("sound.flac", Pad("fLaC"u8), "audio.standard.magic", true),
+            ("pack.zip", CreateZipBytes(), "archive.zip", true),
+            ("data.xp3", Pad(Xp3), "archive.xp3", true),
+            ("scene.pck", CreateSiglusPck(), "archive.siglus.pck", false),
+            ("sprite.g00", [0, 1, 0, 1, 0, 9, 0, 0, 0, 3, 0, 0, 0, 0], "image.g00", false),
+            ("data.arc", CreateBgiArc("PackFile    "), "archive.bgi.arc", true),
+            ("data.int", CreateCatSystem2Int(), "archive.catsystem2.int", true),
+            ("adv.arc", CreateAdvHdArc(), "archive.advhd.arc", false),
+            ("sprite.pna", Pad([.. "PNAP"u8, .. new byte[12], 1]), "image.advhd.pna", true),
+            ("esc.bin", Pad("ESC-ARC2"u8), "archive.escude.bin", true),
+            ("maj.arc", Pad("MajiroArcV3.000\0"u8), "archive.majiro.arc", true),
+            ("nex.pac", CreateNexasPac(), "archive.nexas.pac", true),
+            ("yur.ypf", CreateYurisYpf(), "archive.yuris.ypf", true),
+            ("game.rpa", Pad("RPA-3.0 0000000000000022 00000000\n"u8), "archive.renpy.rpa", true),
+            ("game.pck", CreateGodotPck(2), "archive.godot.pck", true)
+        ];
+
+        int[] truncationLengths = [0, 1, 2, 3, 4, 7, 8, 12, 16, 20, 24, 32];
+        int[] probeBudgets = [0, 1, 2, 3, 4, 8, 16, 32];
+
+        foreach (var (fileName, payload, expected, contentDetected) in fixtures)
+        {
+            // (a) Normal filename
+            if (expected == "image.standard.magic")
+                Check(fileName, payload);
+            else
+                Check(fileName, payload, expected);
+
+            // (b) Renamed .bin and extensionless
+            string? renamedExpected = contentDetected ? expected : null;
+            Check("renamed.bin", payload, renamedExpected);
+            Check("renamed", payload, renamedExpected);
+
+            // (c) Truncated headers
+            foreach (int length in truncationLengths)
+            {
+                if (length >= payload.Length) continue;
+                Check(fileName, payload[..length]);
+            }
+
+            // (d) Reduced ResourceLimits budgets
+            foreach (int budget in probeBudgets)
+                Check(fileName, payload, limits: Limits with { MaxProbeBytes = budget });
+            Check(fileName, payload, limits: Limits with { MaxEntryCount = 0 });
+            Check(fileName, payload, limits: Limits with { MaxIndexBytes = 16 });
+        }
+
+        // (c) Alternate format headers
+        (string FileName, byte[] Payload, string Expected, bool ContentDetected)[] alternates =
+        [
+            ("bgi2.arc", CreateBgiArc("BURIKO ARC20"), "archive.bgi.arc", true),
+            ("esc1.bin", Pad("ESC-ARC1"u8), "archive.escude.bin", true),
+            ("maj2.arc", Pad("MajiroArcV2.000\0"u8), "archive.majiro.arc", true),
+            ("rpa2.rpa", Pad("RPA-2.0 0000000000000022\n"u8), "archive.renpy.rpa", true),
+            ("godot1.pck", CreateGodotPck(1), "archive.godot.pck", true),
+            ("godot3.pck", CreateGodotPck(3), "archive.godot.pck", true),
+            ("godot99.pck", CreateGodotPck(99), "archive.godot.pck", true),
+            ("voice.ovk", CreateSiglusOvk(), "archive.siglus.pck", false),
+            ("legacy.arc", CreateAdvHdLegacyArc(), "archive.advhd.arc", false),
+            ("old.gif", Pad("GIF87a"u8), "image.standard.magic", true)
+        ];
+
+        foreach (var (fileName, payload, expected, contentDetected) in alternates)
+        {
+            if (expected == "image.standard.magic")
+                Check(fileName, payload);
+            else
+                Check(fileName, payload, expected);
+
+            Check("renamed.bin", payload, contentDetected ? expected : null);
+            Check("renamed", payload, contentDetected ? expected : null);
+            Check(fileName, payload, limits: Limits with { MaxProbeBytes = 4 });
+        }
+    }
+
+    [Fact]
     public void AlternateLayoutsAndFooterSignaturesMatchLinearScan()
     {
         Check("renamed", [4, 0, 0, 0, .. "OggS"u8], "archive.triangle.sud");
@@ -110,13 +198,7 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
         Check("file.pak", [.. "KCAP"u8, 1, .. new byte[27], 40, .. new byte[7]], "archive.leaf.kcap");
         Check("file.ypf", [.. "YPF\0"u8, 7, 1, 0, 0, 1, 0, 0, 0, 64, .. new byte[100]], "archive.yuris.ypf");
 
-        byte[] siglus = new byte[128];
-        siglus[0] = siglus[52] = 84;
-        siglus[56] = siglus[72] = 1;
-        siglus[60] = 92;
-        siglus[68] = 96;
-        siglus[76] = 104;
-        Check("scene.PCK", siglus, "archive.siglus.pck");
+        Check("scene.PCK", CreateSiglusPck(), "archive.siglus.pck");
 
         byte[] pak = new byte[128];
         BinaryPrimitives.WriteUInt32LittleEndian(pak.AsSpan(^44), 0x5A6F12E1);
@@ -205,6 +287,103 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
     }
 
     [Fact]
+    public void TwentyFourEqualConfidenceProbesPreserveAscendingRegistrationOrder()
+    {
+        var log = new List<string>();
+        var registry = new FormatRegistry();
+        string[] expectedOrder = new string[24];
+        for (int i = 0; i < 24; i++)
+        {
+            string id = $"tie-{i:D2}";
+            expectedOrder[i] = id;
+            (FormatProbeHints hints, string[] exts) = (i % 5) switch
+            {
+                0 => (FormatProbeHints.ByExtension, new[] { ".png" }),
+                1 => (FormatProbeHints.FromMagic(Png), new[] { ".bin" }),
+                2 => (new FormatProbeHints(MagicWordsLE: [0x5089]), Array.Empty<string>()),
+                3 => (new FormatProbeHints(MagicDwordsLE: [0x474E5089], MagicWordsLE: [0x5089], RequiresKnownExtension: true), new[] { "PNG", ".png" }),
+                _ => (FormatProbeHints.None, Array.Empty<string>())
+            };
+            registry.AddImageDecoder(new Spy(id, log, hints, exts));
+        }
+
+        using var source = new MemoryBinarySource(Png);
+
+        Assert.Equal("tie-00", registry.MatchImage("sample.PNG", source, Limits)?.Decoder.FormatId);
+        Assert.Equal("tie-00", registry.MatchImageLinear("sample.PNG", source, Limits)?.Decoder.FormatId);
+
+        var indexed = registry.ProbeAll("sample.PNG", source, Limits, linear: false, out _);
+        var linear = registry.ProbeAll("sample.PNG", source, Limits, linear: true, out _);
+        Assert.Equal(expectedOrder, indexed.Select(x => x.Probe.FormatId));
+        Assert.Equal(expectedOrder, linear.Select(x => x.Probe.FormatId));
+
+        // Verify mixed confidences across categories sort by confidence descending, then registration ordinal ascending.
+        registry.AddArchiveFormat(new ArchiveSpy("high-arc", 0.95));
+        registry.AddTextDecoder(new TextSpy("low-txt", 0.50));
+        string[] mixedExpected = ["high-arc", .. expectedOrder, "low-txt"];
+        Assert.Equal(mixedExpected, registry.ProbeAll("sample.PNG", source, Limits, linear: false, out _).Select(x => x.Probe.FormatId));
+        Assert.Equal(mixedExpected, registry.ProbeAll("sample.PNG", source, Limits, linear: true, out _).Select(x => x.Probe.FormatId));
+    }
+
+    [Fact]
+    public async Task ConcurrentRegistrationAndSnapshotEnumerationNeverThrow()
+    {
+        var registry = new FormatRegistry();
+        using var source = new MemoryBinarySource(Png);
+        using var stop = new CancellationTokenSource();
+        int writerCount = 0;
+
+        Task writer = Task.Run(() =>
+        {
+            for (int i = 0; i < 150; i++)
+            {
+                string id = $"concurrent-{i}";
+                registry.AddArchiveFormat(new ArchiveSpy(id, 0.5));
+                registry.AddArchiveWriter(new DummyArchiveWriter(id, ".arc"));
+                registry.AddImageDecoder(new CachedSpy(id, FormatProbeHints.ByExtension, ".png"));
+                registry.AddImageEncoder(new DummyImageEncoder(id, ".png"));
+                registry.AddTextEncoder(new DummyTextEncoder(id, ".txt"));
+                Interlocked.Increment(ref writerCount);
+            }
+            stop.Cancel();
+        });
+
+        Task[] readers = Enumerable.Range(0, 4).Select(readerIndex => Task.Run(() =>
+        {
+            _ = readerIndex;
+            while (!stop.IsCancellationRequested)
+            {
+                _ = registry.ArchiveFormats.Count;
+                foreach (var x in registry.ArchiveFormats) _ = x.FormatId;
+                foreach (var x in registry.ArchiveWriters) _ = x.FormatId;
+                foreach (var x in registry.ImageDecoders) _ = x.FormatId;
+                foreach (var x in registry.ImageEncoders) _ = x.FormatId;
+                foreach (var x in registry.AudioDecoders) _ = x.FormatId;
+                foreach (var x in registry.SpriteMetadataReaders) _ = x.FormatId;
+                foreach (var x in registry.TextDecoders) _ = x.FormatId;
+                foreach (var x in registry.TextEncoders) _ = x.FormatId;
+                foreach (var x in registry.AnimationProviders) _ = x.FormatId;
+
+                _ = registry.FindArchiveWriter(".arc");
+                _ = registry.WritersForExtension(".arc").Count();
+                _ = registry.FindImageEncoder(".png");
+                _ = registry.EncodersForExtension(".png").Count();
+                _ = registry.FindTextEncoder(".txt");
+                _ = registry.TextEncodersForExtension(".txt").Count();
+                _ = registry.ProbeAll("sample.png", source, Limits);
+            }
+        })).ToArray();
+
+        await Task.WhenAll([writer, .. readers]);
+        Assert.Equal(150, Volatile.Read(ref writerCount));
+        Assert.Equal(150, registry.ArchiveFormats.Count);
+        Assert.Equal(150, registry.ArchiveWriters.Count);
+        Assert.Equal(150, registry.ImageDecoders.Count);
+        Assert.Equal(150, registry.ImageEncoders.Count);
+        Assert.Equal(150, registry.TextEncoders.Count);
+    }
+
+    [Fact]
     public void LateRegistrationInvalidatesTheSnapshotAndHonorsShortSignatures()
     {
         var log = new List<string>();
@@ -253,6 +432,87 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
         source.Fail = true;
         registry.ProbeAll("b", source, Limits);
         Assert.Equal(["word", "other"], log);
+    }
+
+    [Fact]
+    public void ProbeAllAllocationMeasurement()
+    {
+        var r = Registry;
+        byte[] noise = new byte[512];
+        new Random(125).NextBytes(noise);
+        (string Name, MemoryBinarySource Source)[] samples =
+        [
+            ("a.png", new MemoryBinarySource(Pad(Png))),
+            ("b.ogg", new MemoryBinarySource(Pad(Ogg))),
+            ("c.xp3", new MemoryBinarySource(Pad(Xp3))),
+            ("noise", new MemoryBinarySource(noise)),
+            ("renamed.bin", new MemoryBinarySource(Pad(Png))),
+            ("scene.pck", new MemoryBinarySource(CreateSiglusPck()))
+        ];
+
+        try
+        {
+            const int warmup = 20;
+            const int iterations = 200;
+
+            foreach (var (name, source) in samples)
+            {
+                for (int i = 0; i < warmup; i++)
+                {
+                    r.ProbeAll(name, source, Limits, linear: false, out _);
+                    r.ProbeAll(name, source, Limits, linear: true, out _);
+                }
+
+                long beforeIndexed = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < iterations; i++)
+                    r.ProbeAll(name, source, Limits, linear: false, out _);
+                long indexedBytes = GC.GetAllocatedBytesForCurrentThread() - beforeIndexed;
+
+                long beforeLinear = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < iterations; i++)
+                    r.ProbeAll(name, source, Limits, linear: true, out _);
+                long linearBytes = GC.GetAllocatedBytesForCurrentThread() - beforeLinear;
+
+                double indexedPerCall = (double)indexedBytes / iterations;
+                double linearPerCall = (double)linearBytes / iterations;
+                output.WriteLine($"{name}: indexed {indexedPerCall:F1} B/call, linear {linearPerCall:F1} B/call");
+                Assert.True(indexedPerCall < linearPerCall,
+                    $"Expected indexed allocation ({indexedPerCall:F1} B/call) < linear ({linearPerCall:F1} B/call) for {name}.");
+            }
+
+            // Measure pure FormatRegistry dispatch overhead with cached-result probes.
+            var spyRegistry = new FormatRegistry()
+                .AddImageDecoder(new CachedSpy("ext.png", FormatProbeHints.ByExtension, ".png"))
+                .AddImageDecoder(new CachedSpy("ext.jpg", FormatProbeHints.ByExtension, ".jpg"));
+            using var pngSource = new MemoryBinarySource(Pad(Png));
+            using var missSource = new MemoryBinarySource(noise);
+
+            for (int i = 0; i < warmup; i++)
+            {
+                _ = spyRegistry.MatchImage("sprite.PNG", pngSource, Limits);
+                _ = spyRegistry.ProbeAll("sprite.bin", missSource, Limits);
+            }
+
+            long beforeMatch = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < iterations; i++)
+                _ = spyRegistry.MatchImage("sprite.PNG", pngSource, Limits);
+            long matchBytes = GC.GetAllocatedBytesForCurrentThread() - beforeMatch;
+
+            long beforeMiss = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < iterations; i++)
+                _ = spyRegistry.ProbeAll("sprite.bin", missSource, Limits);
+            long missBytes = GC.GetAllocatedBytesForCurrentThread() - beforeMiss;
+
+            output.WriteLine($"Pure dispatch overhead: MatchImage {matchBytes / (double)iterations:F1} B/call, " +
+                $"0-match ProbeAll {missBytes / (double)iterations:F1} B/call");
+            Assert.Equal(0, matchBytes);
+            Assert.Equal(0, missBytes);
+        }
+        finally
+        {
+            foreach (var (_, source) in samples)
+                source.Dispose();
+        }
     }
 
     [Fact]
@@ -308,6 +568,105 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
         return bytes;
     }
 
+    private static byte[] CreateZipBytes()
+    {
+        using var ms = new MemoryStream();
+        using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            using var entry = archive.CreateEntry("a.txt").Open();
+            entry.Write("hi"u8);
+        }
+        return ms.ToArray();
+    }
+
+    private static byte[] CreateSiglusPck()
+    {
+        byte[] siglus = new byte[128];
+        siglus[0] = 84;
+        siglus[52] = 84;
+        siglus[56] = 1;
+        siglus[60] = 92;
+        siglus[68] = 96;
+        siglus[72] = 1;
+        siglus[76] = 104;
+        return siglus;
+    }
+
+    private static byte[] CreateSiglusOvk()
+    {
+        byte[] ovk = new byte[64];
+        BinaryPrimitives.WriteUInt32LittleEndian(ovk.AsSpan(0, 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(ovk.AsSpan(4, 4), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(ovk.AsSpan(8, 4), 20);
+        "OggS"u8.CopyTo(ovk.AsSpan(20));
+        return ovk;
+    }
+
+    private static byte[] CreateBgiArc(string signature)
+    {
+        byte[] arc = new byte[64];
+        Encoding.ASCII.GetBytes(signature).CopyTo(arc, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(12, 4), 1);
+        return arc;
+    }
+
+    private static byte[] CreateCatSystem2Int()
+    {
+        byte[] kif = new byte[80];
+        "KIF\0"u8.CopyTo(kif);
+        BinaryPrimitives.WriteUInt32LittleEndian(kif.AsSpan(4, 4), 1);
+        return kif;
+    }
+
+    private static byte[] CreateAdvHdArc()
+    {
+        byte[] arc = new byte[64];
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(0, 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(4, 4), 16);
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(8, 4), 4);
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(12, 4), 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(arc.AsSpan(16, 2), 'A');
+        return arc;
+    }
+
+    private static byte[] CreateAdvHdLegacyArc()
+    {
+        byte[] arc = new byte[64];
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(0, 4), 1);
+        arc[4] = (byte)'A';
+        arc[7] = 0;
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(8, 4), 10);
+        BinaryPrimitives.WriteUInt32LittleEndian(arc.AsSpan(12, 4), 16);
+        return arc;
+    }
+
+    private static byte[] CreateNexasPac()
+    {
+        byte[] pac = new byte[64];
+        "PAC\0"u8.CopyTo(pac);
+        BinaryPrimitives.WriteUInt32LittleEndian(pac.AsSpan(4, 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(pac.AsSpan(8, 4), 0);
+        return pac;
+    }
+
+    private static byte[] CreateYurisYpf()
+    {
+        byte[] ypf = new byte[128];
+        "YPF\0"u8.CopyTo(ypf);
+        BinaryPrimitives.WriteUInt32LittleEndian(ypf.AsSpan(4, 4), 263);
+        BinaryPrimitives.WriteUInt32LittleEndian(ypf.AsSpan(8, 4), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(ypf.AsSpan(12, 4), 64);
+        return ypf;
+    }
+
+    private static byte[] CreateGodotPck(uint version)
+    {
+        byte[] pck = new byte[96];
+        "GDPC"u8.CopyTo(pck);
+        BinaryPrimitives.WriteUInt32LittleEndian(pck.AsSpan(4, 4), version);
+        return pck;
+    }
+
     private void Check(string name, byte[] bytes, string? expected = null, ResourceLimits? limits = null)
     {
         var r = Registry;
@@ -355,6 +714,102 @@ public sealed class FormatRegistryDispatchTests(ITestOutputHelper output) : IDis
         }
 
         public ValueTask<Result<DecodedImageSet>> DecodeAsync(string name, IBinarySource source, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class CachedSpy(string id, FormatProbeHints hints, params string[] extensions)
+        : IImageDecoder, IFormatProbeHints
+    {
+        private readonly FormatProbeResult _match = new(id, 0.9, []);
+        private readonly FormatProbeResult _miss = FormatProbeResult.NoMatch(id);
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public IReadOnlyList<string> KnownExtensions => extensions;
+        public FormatProbeHints ProbeHints => hints;
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
+        {
+            for (int i = 0; i < extensions.Length; i++)
+            {
+                if (virtualName.EndsWith(extensions[i], StringComparison.OrdinalIgnoreCase))
+                    return _match;
+            }
+            return _miss;
+        }
+
+        public ValueTask<Result<DecodedImageSet>> DecodeAsync(string name, IBinarySource source, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class ArchiveSpy(string id, double confidence) : IArchiveFormat
+    {
+        private readonly FormatProbeResult _result = new(id, confidence, []);
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public IReadOnlyList<string> KnownExtensions => [];
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits) => _result;
+        public ValueTask<Result<IArchiveSession>> OpenAsync(string virtualName, IBinarySource source, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class TextSpy(string id, double confidence) : ITextDecoder
+    {
+        private readonly FormatProbeResult _result = new(id, confidence, []);
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public IReadOnlyList<string> KnownExtensions => [];
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits) => _result;
+        public ValueTask<Result<DecodedText>> DecodeAsync(string virtualName, IBinarySource source, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class DummyArchiveWriter(string id, params string[] extensions) : IArchiveWriter
+    {
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public string DefaultExtension => extensions.FirstOrDefault() ?? ".bin";
+        public IReadOnlyList<string> SupportedExtensions => extensions;
+        public bool SupportsCompression => false;
+        public bool SupportsEncryption => false;
+        public IReadOnlyList<string> SupportedVariants => [];
+        public IReadOnlyList<string> EncryptionKeyNames => [];
+        public ValueTask<Result<ArchiveRepackSummary>> WriteAsync(
+            IReadOnlyList<ArchiveWriteEntry> entries, Stream output, ArchiveWriteOptions options, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class DummyImageEncoder(string id, params string[] extensions) : IImageEncoder
+    {
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public string DefaultExtension => extensions.FirstOrDefault() ?? ".png";
+        public IReadOnlyList<string> SupportedExtensions => extensions;
+        public bool SupportsCompression => false;
+        public bool SupportsMultiFrame => false;
+        public IReadOnlyList<string> SupportedVariants => [];
+        public ValueTask<Result<byte[]>> EncodeAsync(
+            IReadOnlyList<DecodedImage> frames, ImageEncodeOptions options, OperationContext context)
+            => throw new NotSupportedException();
+    }
+
+    private sealed class DummyTextEncoder(string id, params string[] extensions) : ITextEncoder
+    {
+        public string FormatId => id;
+        public string DisplayName => id;
+        public string EngineFamily => "test";
+        public string DefaultExtension => extensions.FirstOrDefault() ?? ".txt";
+        public IReadOnlyList<string> SupportedExtensions => extensions;
+        public bool RequiresOriginalTemplate => false;
+        public bool SupportsCompression => false;
+        public IReadOnlyList<string> SupportedVariants => [];
+        public IReadOnlyList<string> SupportedEncodings => [];
+        public ValueTask<Result<byte[]>> EncodeAsync(
+            string scriptText, ReadOnlyMemory<byte>? originalTemplate, ScriptEncodeOptions options, OperationContext context)
             => throw new NotSupportedException();
     }
 

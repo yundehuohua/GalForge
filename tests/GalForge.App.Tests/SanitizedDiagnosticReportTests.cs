@@ -1,4 +1,7 @@
 using GalForge.Application;
+using GalForge.Core.Archives;
+using GalForge.Core.Catalog;
+using GalForge.Core.IO;
 using GalForge.Core.Operations;
 using GalForge.Infrastructure.IO;
 using Microsoft.Extensions.DependencyInjection;
@@ -118,12 +121,51 @@ public sealed class SanitizedDiagnosticReportTests
     [InlineData(@"\\FILESRV\Share\alice\arc.bin", "<path>/arc.bin")]
     [InlineData("/Users/alice/games/a.pck", "<path>/a.pck")]
     [InlineData("/home/bob/game/b.dat", "<path>/b.dat")]
-    public void RedactPathsRemovesEveryPathForm(string raw, string expected)
+    [InlineData(@"C:\Users\Alice Smith\作品\game.xp3", "<path>/game.xp3")]
+    [InlineData(@"张三\作品\game.dat", "<path>/game.dat")]
+    [InlineData("/home/alice", "<path>")]
+    [InlineData("/home/alice.smith", "<path>")]
+    [InlineData(@"C:\Users\alice.smith", "<path>")]
+    [InlineData(@"at X in C:\Users\张 三\项目\a.cs:line 30", "at X in <path>/a.cs:line 30")]
+    [InlineData(@"在 Foo.Bar() 位置 C:\Users\张 三\项目\a.cs:行号 30", "在 Foo.Bar() 位置 <path>/a.cs:行号 30")]
+    [InlineData("file:///C:/Users/Alice%20Smith/game.xp3", "<path>/game.xp3")]
+    [InlineData("file:///home/alice", "<path>")]
+    [InlineData("file:///C:/Users/Alice%20Smith/My%20File.xp3", "<path>")]
+    [InlineData(@"""C:\Users\Alice Smith\My Game\data.arc""", @"""<path>/data.arc""")]
+    [InlineData("'/Users/bob smith/My Game'", "'<path>'")]
+    [InlineData(@"""C:\Users\Alice Smith\My Game\My Secret File.arc""", @"""<path>""")]
+    [InlineData(@"打开 张三\作品\game.dat 失败", "打开 <path>/game.dat 失败")]
+    [InlineData(@"张三\作品\子目录", "<path>")]
+    [InlineData(@"C:\Users\Alice Smith\a.xp3 与 D:\Bob Jones\b.xp3", "<path>/a.xp3 与 <path>/b.xp3")]
+    [InlineData("/Users/alice/dir/data.xp3", "<path>/data.xp3")]
+    [InlineData("/root/work/game.dat", "<path>/game.dat")]
+    [InlineData("/tmp/stage/dump.bin", "<path>/dump.bin")]
+    [InlineData("/var/log/app/trace.log", "<path>/trace.log")]
+    [InlineData("/opt/tool/pkg.arc", "<path>/pkg.arc")]
+    [InlineData("/mnt/drive/game/pack.pck", "<path>/pack.pck")]
+    [InlineData("/media/user/disc/data.bin", "<path>/data.bin")]
+    [InlineData("/media/user", "<path>")]
+    [InlineData("/mnt/drive", "<path>")]
+    [InlineData("/Users/alice", "<path>")]
+    public void RedactPathsRemovesEveryPathFormAndIsIdempotent(string raw, string expected)
     {
         string redacted = SanitizedDiagnosticReportBuilder.RedactPaths(raw);
         Assert.Equal(expected, redacted);
-        // Redaction must be stable when applied again.
         Assert.Equal(expected, SanitizedDiagnosticReportBuilder.RedactPaths(redacted));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/org/repo/blob/main/home/alice/file.cs")]
+    [InlineData("http://localhost:8080/Users/docs/guide.html")]
+    [InlineData("archive.xp3")]
+    [InlineData("image.standard.magic")]
+    [InlineData("A/B")]
+    [InlineData("BGI / Ethornell")]
+    public void RedactPathsPreservesUrlsFormatIdsAndOrdinaryText(string raw)
+    {
+        string redacted = SanitizedDiagnosticReportBuilder.RedactPaths(raw);
+        Assert.Equal(raw, redacted);
+        Assert.Equal(raw, SanitizedDiagnosticReportBuilder.RedactPaths(redacted));
     }
 
     [Fact]
@@ -139,17 +181,44 @@ public sealed class SanitizedDiagnosticReportTests
         Assert.DoesNotContain("SRV", redacted);
         Assert.DoesNotContain("bob", redacted);
         Assert.DoesNotContain("Title", redacted);
+        Assert.Equal(redacted, SanitizedDiagnosticReportBuilder.RedactPaths(redacted));
     }
 
     [Fact]
-    public void BareFileNameHandlesBothSeparatorsOnAnyPlatform()
+    public void RedactPathsHandlesNestedQuotesAndWindowsParenDirectories()
+    {
+        string nested = SanitizedDiagnosticReportBuilder.RedactPaths(@"""Cannot open '/Users/bob smith/My Game'""");
+        Assert.Equal(@"""Cannot open '<path>'""", nested);
+        Assert.Equal(nested, SanitizedDiagnosticReportBuilder.RedactPaths(nested));
+
+        string paren = SanitizedDiagnosticReportBuilder.RedactPaths(@"C:\Program Files (x86)\My Game\data.xp3");
+        Assert.Equal("<path>/data.xp3", paren);
+        Assert.Equal(paren, SanitizedDiagnosticReportBuilder.RedactPaths(paren));
+
+        string uriQuoted = SanitizedDiagnosticReportBuilder.RedactPaths(@"""file:///C:/Users/Alice%20Smith/game.xp3""");
+        Assert.Equal(@"""<path>/game.xp3""", uriQuoted);
+        Assert.Equal(uriQuoted, SanitizedDiagnosticReportBuilder.RedactPaths(uriQuoted));
+
+        string proseAfterUnix = SanitizedDiagnosticReportBuilder.RedactPaths("/home/alice/dir and A/B");
+        Assert.Equal("<path> and A/B", proseAfterUnix);
+        Assert.Equal(proseAfterUnix, SanitizedDiagnosticReportBuilder.RedactPaths(proseAfterUnix));
+    }
+
+    [Fact]
+    public void BareFileNameHandlesBothSeparatorsDirectoriesAndFileUris()
     {
         Assert.Equal("data.xp3", SanitizedDiagnosticReportBuilder.BareFileName(@"C:\Users\Alice\Games\data.xp3"));
         Assert.Equal("data.xp3", SanitizedDiagnosticReportBuilder.BareFileName("/home/alice/games/data.xp3"));
         Assert.Equal("arc.bin", SanitizedDiagnosticReportBuilder.BareFileName(@"\\FILESRV\Share\alice\arc.bin"));
+        Assert.Equal("game.xp3", SanitizedDiagnosticReportBuilder.BareFileName("file:///C:/Users/Alice%20Smith/game.xp3"));
         Assert.Equal("plain.dat", SanitizedDiagnosticReportBuilder.BareFileName("plain.dat"));
+        Assert.Equal("inr-A01-0003", SanitizedDiagnosticReportBuilder.BareFileName("inr-A01-0003"));
+        Assert.Equal("mystery.bin", SanitizedDiagnosticReportBuilder.BareFileName("inner/mystery.bin"));
         Assert.Equal(string.Empty, SanitizedDiagnosticReportBuilder.BareFileName(null));
         Assert.Equal(string.Empty, SanitizedDiagnosticReportBuilder.BareFileName(@"C:\Users\Alice\"));
+        Assert.Equal(string.Empty, SanitizedDiagnosticReportBuilder.BareFileName("/home/alice"));
+        Assert.Equal(string.Empty, SanitizedDiagnosticReportBuilder.BareFileName(@"C:\Users\Alice Smith\My Game"));
+        Assert.Equal(string.Empty, SanitizedDiagnosticReportBuilder.BareFileName("file:///home/alice"));
     }
 
     [Fact]
@@ -186,6 +255,54 @@ public sealed class SanitizedDiagnosticReportTests
         Assert.Contains("<path>/arc.bin", report);
         Assert.Contains("<path>/a.pck", report);
         Assert.Contains("<path>/b.dat", report);
+    }
+
+    [Fact]
+    public void ReportStrictlySanitizesAllFieldsIncludingDirectoryFileNameSourceAndStackTrace()
+    {
+        string dirOnlyReport = SanitizedDiagnosticReportBuilder.Build(new()
+        {
+            Version = "1.2.2",
+            FileName = "/home/alice",
+            InspectionSummary = @"扫描 张三\作品\game.dat 完成",
+            Diagnostics =
+            [
+                DiagnosticMessage.Error(
+                    DiagnosticCode.IoError,
+                    @"打开失败 ""C:\Users\Alice Smith\My Game\data.arc""",
+                    source: @"C:\Users\Alice Smith\My Game",
+                    detail: @"at X in C:\Users\张 三\项目\a.cs:line 30"),
+                DiagnosticMessage.Warn(
+                    DiagnosticCode.UnsupportedFormat,
+                    "无法识别 file:///C:/Users/Alice%20Smith/game.xp3",
+                    source: "张三/作品/game.dat",
+                    detail: "参考 https://github.com/org/repo/blob/main/home/alice/file.cs")
+            ]
+        });
+
+        Assert.Contains("未选择文件", dirOnlyReport);
+        Assert.Contains("扫描 <path>/game.dat 完成", dirOnlyReport);
+        Assert.Contains(@"<path>: 打开失败 ""<path>/data.arc""", dirOnlyReport);
+        Assert.Contains("at X in <path>/a.cs:line 30", dirOnlyReport);
+        Assert.Contains("<path>/game.dat: 无法识别 <path>/game.xp3", dirOnlyReport);
+        Assert.Contains("https://github.com/org/repo/blob/main/home/alice/file.cs", dirOnlyReport);
+        Assert.DoesNotContain("Alice Smith", dirOnlyReport);
+        Assert.DoesNotContain("My Game", dirOnlyReport);
+        Assert.DoesNotContain("张三", dirOnlyReport);
+        Assert.DoesNotContain("张 三", dirOnlyReport);
+        Assert.DoesNotContain("项目", dirOnlyReport);
+        Assert.DoesNotContain("/home/alice\n", dirOnlyReport);
+        Assert.DoesNotContain("`/home/alice`", dirOnlyReport);
+
+        string uriFileNameReport = SanitizedDiagnosticReportBuilder.Build(new()
+        {
+            Version = "1.2.2",
+            FileName = "file:///C:/Users/Alice%20Smith/game.xp3",
+            FileLength = 512,
+            Header = Xp3Magic
+        });
+        Assert.Contains("- 文件名：`game.xp3`", uriFileNameReport);
+        Assert.DoesNotContain("Alice", uriFileNameReport);
     }
 
     [Fact]
@@ -288,4 +405,200 @@ public sealed class SanitizedDiagnosticReportViewModelTests(ViewModelHost host)
         string sync = vm.BuildSanitizedDiagnosticReport();
         Assert.Contains("GalForge 诊断报告", sync);
     });
+
+    [Fact]
+    public Task ConcurrentStateMutationDuringSlowHeaderReadPreservesSnapshot()
+    {
+        var slowFormat = new SlowTestArchiveFormat(PngBytes());
+        return host.Run(async (vm, dir) =>
+        {
+            string archivePath = Path.Combine(dir, "snapshot.slowarc");
+            await File.WriteAllBytesAsync(archivePath, "SLOWARC!"u8.ToArray());
+
+            Assert.True(await vm.OpenPathAsync(archivePath), vm.StatusText);
+            var targetNode = vm.VisibleEntries.Single(n => n.Name == "target.bin");
+            var otherNode = vm.VisibleEntries.Single(n => n.Name == "other.bin");
+            vm.SelectedFileNode = targetNode;
+            await ViewModelHost.WaitForPreview(vm);
+
+            vm.InspectionSummary = @"INITIAL_SUMMARY C:\Users\InitialUser\init.xp3";
+            vm.DetectedEngines.ReplaceAll(
+            [
+                new EngineInspectionItem("InitialEngine", "archive.initial", EngineSupportStatus.Supported, 0.95, [], [])
+            ]);
+            vm.Diagnostics.Clear();
+            vm.Diagnostics.Add(DiagnosticMessage.Info("INITIAL_DIAG", source: @"C:\Users\InitialUser\initial.pak"));
+
+            slowFormat.Arm();
+            Task<string> reportTask = vm.BuildSanitizedDiagnosticReportAsync();
+            await slowFormat.WaitForReadStartedAsync().WaitAsync(TimeSpan.FromSeconds(5));
+
+            try
+            {
+                vm.SelectedFileNode = otherNode;
+                vm.SelectedFileNode = null;
+                vm.InspectionSummary = @"MUTATED_SUMMARY C:\Users\MutatedUser\secret.bin";
+                vm.DetectedEngines.ReplaceAll(
+                [
+                    new EngineInspectionItem("MutatedEngine", "archive.mutated", EngineSupportStatus.Unknown, 0.1, [], [])
+                ]);
+                for (int i = 0; i < 10; i++)
+                {
+                    vm.Diagnostics.Clear();
+                    vm.Diagnostics.Add(DiagnosticMessage.Error(DiagnosticCode.IoError, $"MUTATED_DIAG_{i}"));
+                }
+            }
+            finally
+            {
+                slowFormat.Release();
+            }
+
+            string report = await reportTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.Contains("- 文件名：`target.bin`", report);
+            Assert.Contains("0000: 89 50 4E 47", report);
+            Assert.Contains("image.standard.magic", report);
+            Assert.Contains("INITIAL_SUMMARY <path>/init.xp3", report);
+            Assert.Contains("archive.initial（InitialEngine）", report);
+            Assert.Contains("INITIAL_DIAG", report);
+            Assert.Contains("<path>/initial.pak", report);
+            Assert.DoesNotContain("InitialUser", report);
+            Assert.DoesNotContain("other.bin", report);
+            Assert.DoesNotContain("MUTATED_SUMMARY", report);
+            Assert.DoesNotContain("MutatedUser", report);
+            Assert.DoesNotContain("archive.mutated", report);
+            Assert.DoesNotContain("MutatedEngine", report);
+            Assert.DoesNotContain("MUTATED_DIAG", report);
+        }, configure: registry => registry.AddArchiveFormat(slowFormat));
+    }
+
+    private sealed class SlowTestArchiveFormat(byte[] targetPayload) : IArchiveFormat
+    {
+        private static readonly byte[] Magic = "SLOWARC!"u8.ToArray();
+        private readonly Lock _gate = new();
+        private bool _armed;
+        private TaskCompletionSource? _readStarted;
+        private TaskCompletionSource? _allowFinish;
+
+        public string FormatId => "archive.test.slow";
+        public string DisplayName => "Slow Test Archive";
+        public string EngineFamily => "Test";
+        public IReadOnlyList<string> KnownExtensions => [".slowarc"];
+
+        public void Arm()
+        {
+            lock (_gate)
+            {
+                _armed = true;
+                _readStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                _allowFinish = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+        }
+
+        public Task WaitForReadStartedAsync()
+        {
+            lock (_gate)
+                return _readStarted?.Task ?? Task.CompletedTask;
+        }
+
+        public void Release()
+        {
+            TaskCompletionSource? finish;
+            lock (_gate)
+            {
+                _armed = false;
+                finish = _allowFinish;
+                _allowFinish = null;
+                _readStarted = null;
+            }
+            finish?.TrySetResult();
+        }
+
+        private (TaskCompletionSource? Started, TaskCompletionSource? Finish) TakeGate()
+        {
+            lock (_gate)
+            {
+                if (!_armed) return (null, null);
+                _armed = false;
+                return (_readStarted, _allowFinish);
+            }
+        }
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
+        {
+            if (source.Length < Magic.Length) return FormatProbeResult.NoMatch(FormatId);
+            byte[] head = source.ReadBytesAt(0, Magic.Length);
+            return head.SequenceEqual(Magic)
+                ? new FormatProbeResult(FormatId, 0.99, ["SLOWARC magic"])
+                : FormatProbeResult.NoMatch(FormatId);
+        }
+
+        public ValueTask<Result<IArchiveSession>> OpenAsync(
+            string virtualName, IBinarySource source, OperationContext context) =>
+            ValueTask.FromResult(Result<IArchiveSession>.Ok(new SlowSession(this, virtualName, source, targetPayload)));
+
+        private sealed class SlowSession(
+            SlowTestArchiveFormat owner,
+            string sourceName,
+            IBinarySource archiveSource,
+            byte[] targetPayload) : IArchiveSession
+        {
+            private static readonly ArchiveEntryId TargetId = new(1);
+            private static readonly ArchiveEntryId OtherId = new(2);
+            private static readonly byte[] OtherPayload = new byte[16];
+
+            public string FormatId => owner.FormatId;
+            public string EngineFamily => owner.EngineFamily;
+            public string SourceName => sourceName;
+            public IReadOnlyDictionary<string, string> Metadata { get; } = new Dictionary<string, string>();
+
+            public async IAsyncEnumerable<ArchiveEntry> EnumerateEntriesAsync(OperationContext context)
+            {
+                yield return new ArchiveEntry(TargetId, "target.bin", "target.bin", targetPayload.Length, targetPayload.Length,
+                    ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess);
+                yield return new ArchiveEntry(OtherId, "other.bin", "other.bin", OtherPayload.Length, OtherPayload.Length,
+                    ArchiveEntryCapabilities.Extract | ArchiveEntryCapabilities.RandomAccess);
+                await Task.CompletedTask;
+            }
+
+            public ValueTask<Result<IBinarySource>> OpenEntrySourceAsync(ArchiveEntryId entryId, OperationContext context)
+            {
+                if (entryId == TargetId)
+                    return ValueTask.FromResult(Result<IBinarySource>.Ok(new SlowBinarySource(owner, targetPayload)));
+                if (entryId == OtherId)
+                    return ValueTask.FromResult(Result<IBinarySource>.Ok(new MemoryBinarySource(OtherPayload)));
+                return ValueTask.FromResult(Result<IBinarySource>.Fail(DiagnosticCode.IoError, "Unknown entry"));
+            }
+
+            public ValueTask<Result<Stream>> OpenEntryStreamAsync(ArchiveEntryId entryId, OperationContext context) =>
+                throw new NotSupportedException();
+
+            public ValueTask DisposeAsync() => archiveSource.DisposeAsync();
+        }
+
+        private sealed class SlowBinarySource(SlowTestArchiveFormat owner, byte[] payload) : IBinarySource
+        {
+            private readonly MemoryBinarySource _inner = new(payload);
+            public long Length => _inner.Length;
+
+            public int ReadAt(long offset, Span<byte> destination) => _inner.ReadAt(offset, destination);
+
+            public async ValueTask<int> ReadAtAsync(
+                long offset, Memory<byte> destination, CancellationToken cancellationToken = default)
+            {
+                var (started, finish) = owner.TakeGate();
+                if (started is not null && finish is not null)
+                {
+                    started.TrySetResult();
+                    await finish.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+                return await _inner.ReadAtAsync(offset, destination, cancellationToken).ConfigureAwait(false);
+            }
+
+            public IBinarySource Slice(long offset, long length) => _inner.Slice(offset, length);
+            public Stream OpenRead() => _inner.OpenRead();
+            public void Dispose() => _inner.Dispose();
+            public ValueTask DisposeAsync() => _inner.DisposeAsync();
+        }
+    }
 }

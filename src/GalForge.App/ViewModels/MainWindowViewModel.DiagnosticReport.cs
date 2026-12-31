@@ -13,11 +13,16 @@ public sealed partial class MainWindowViewModel
     /// </summary>
     public async Task<string> BuildSanitizedDiagnosticReportAsync(CancellationToken cancellationToken = default)
     {
+        // Capture all UI-owned state synchronously before the first await.
         var node = SelectedFileNode;
         var vfs = _vfs;
+        string? hostRoot = _lastOpenedRoot;
         string version = AppVersion.GetCurrent().ToString();
         string? fileName = node is not null ? SanitizedDiagnosticReportBuilder.BareFileName(node.Name) : null;
         long? fileLength = node?.Size;
+        string inspectionSummary = SanitizedDiagnosticReportBuilder.RedactPaths(InspectionSummary);
+        var detectedEngines = DetectedEngines.Take(SanitizedDiagnosticReportBuilder.MaxProbeCandidates).ToArray();
+        var diagnostics = Diagnostics.Take(SanitizedDiagnosticReportBuilder.MaxDiagnosticMessages).ToArray();
         byte[] header = [];
         IReadOnlyList<SanitizedDiagnosticReportBuilder.Candidate> candidates = [];
 
@@ -26,7 +31,7 @@ public sealed partial class MainWindowViewModel
             try
             {
                 (header, long? actualLength, var probed) =
-                    await ReadDiagnosticHeaderAsync(vfs, node, cancellationToken).ConfigureAwait(false);
+                    await ReadDiagnosticHeaderAsync(vfs, node, hostRoot, cancellationToken).ConfigureAwait(false);
                 fileLength ??= actualLength;
                 candidates = probed;
             }
@@ -47,30 +52,34 @@ public sealed partial class MainWindowViewModel
             FileLength = fileLength,
             Header = header,
             Candidates = candidates,
-            InspectionSummary = SanitizedDiagnosticReportBuilder.RedactPaths(InspectionSummary),
-            DetectedEngines = DetectedEngines.ToArray(),
-            Diagnostics = Diagnostics.ToArray()
+            InspectionSummary = inspectionSummary,
+            DetectedEngines = detectedEngines,
+            Diagnostics = diagnostics
         });
     }
 
     /// <summary>Report without any file header read; safe to call when no VFS access is desired.</summary>
-    public string BuildSanitizedDiagnosticReport() => SanitizedDiagnosticReportBuilder.Build(new()
+    public string BuildSanitizedDiagnosticReport()
     {
-        Version = AppVersion.GetCurrent().ToString(),
-        FileName = SelectedFileNode is { } node ? SanitizedDiagnosticReportBuilder.BareFileName(node.Name) : null,
-        FileLength = SelectedFileNode?.Size,
-        InspectionSummary = SanitizedDiagnosticReportBuilder.RedactPaths(InspectionSummary),
-        DetectedEngines = DetectedEngines.ToArray(),
-        Diagnostics = Diagnostics.ToArray()
-    });
+        var node = SelectedFileNode;
+        return SanitizedDiagnosticReportBuilder.Build(new()
+        {
+            Version = AppVersion.GetCurrent().ToString(),
+            FileName = node is not null ? SanitizedDiagnosticReportBuilder.BareFileName(node.Name) : null,
+            FileLength = node?.Size,
+            InspectionSummary = SanitizedDiagnosticReportBuilder.RedactPaths(InspectionSummary),
+            DetectedEngines = DetectedEngines.Take(SanitizedDiagnosticReportBuilder.MaxProbeCandidates).ToArray(),
+            Diagnostics = Diagnostics.Take(SanitizedDiagnosticReportBuilder.MaxDiagnosticMessages).ToArray()
+        });
+    }
 
     private async Task<(byte[] Header, long? Length, IReadOnlyList<SanitizedDiagnosticReportBuilder.Candidate> Candidates)>
-        ReadDiagnosticHeaderAsync(VirtualFileSystem? vfs, VfsNode node, CancellationToken cancellationToken)
+        ReadDiagnosticHeaderAsync(VirtualFileSystem? vfs, VfsNode node, string? hostRoot, CancellationToken cancellationToken)
     {
         const int cap = SanitizedDiagnosticReportBuilder.MaxHeaderBytes;
         if (vfs is not null)
         {
-            var context = BuildContext(_lastOpenedRoot, cancellationToken);
+            var context = BuildContext(hostRoot, cancellationToken);
             var opened = await vfs.OpenSourceAsync(node.Id, context).ConfigureAwait(false);
             if (opened.IsSuccess)
             {
@@ -86,7 +95,7 @@ public sealed partial class MainWindowViewModel
         }
 
         // No open VFS (or the node vanished): fall back to a bounded direct read for local files.
-        string? hostPath = node.Kind == VfsNodeKind.File ? _lastOpenedRoot : null;
+        string? hostPath = node.Kind == VfsNodeKind.File ? hostRoot : null;
         if (hostPath is { Length: > 0 } && File.Exists(hostPath))
         {
             using var stream = new FileStream(hostPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite,
