@@ -171,13 +171,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         ArgumentNullException.ThrowIfNull(request);
         context.CancellationToken.ThrowIfCancellationRequested();
 
-        if (!OperatingSystem.IsWindows())
-        {
-            return Result<RuntimeKeyExtractionReport>.Fail(
-                DiagnosticCode.UnsupportedFormat,
-                "运行时密钥提取目前仅支持 Windows。");
-        }
-
+        // Static offline recovery below is pure managed code; only the process-launching
+        // and memory-scanning modes further down require Win32 APIs.
         if (request.FormatId.Equals("archive.xp3", StringComparison.OrdinalIgnoreCase))
         {
             Result<RuntimeKeyExtractionReport>? lastOffline = null;
@@ -236,6 +231,13 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
                 [],
                 [note],
                 "offline"));
+        }
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return Result<RuntimeKeyExtractionReport>.Fail(
+                DiagnosticCode.UnsupportedVariant,
+                "运行期密钥提取（启动/附加进程、DLL 注入、内存扫描）依赖 Win32 API，需要 Windows。");
         }
 
         if (string.IsNullOrWhiteSpace(request.ExecutablePath) || !File.Exists(request.ExecutablePath))
@@ -570,13 +572,8 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         ArgumentNullException.ThrowIfNull(request);
         context.CancellationToken.ThrowIfCancellationRequested();
 
-        if (!OperatingSystem.IsWindows())
-        {
-            return Result<RuntimeKeyExtractionReport>.Fail(
-                DiagnosticCode.UnsupportedFormat,
-                "离线密钥恢复目前仅支持 Windows。");
-        }
-
+        // Offline recovery reads archives and executables with pure managed code and
+        // works on every platform; only live-process modes are Windows-only.
         if (string.IsNullOrWhiteSpace(request.ArchivePath) || !File.Exists(request.ArchivePath))
         {
             return Result<RuntimeKeyExtractionReport>.Fail(
@@ -1549,6 +1546,12 @@ public sealed class RuntimeKeyExtractor : IRuntimeKeyExtractor
         IReadOnlyList<string>? inheritedDiagnostics = null)
     {
         var ct = context.CancellationToken;
+        if (!OperatingSystem.IsWindows())
+        {
+            return Result<RuntimeKeyExtractionReport>.Fail(
+                DiagnosticCode.UnsupportedVariant,
+                "进程内存扫描依赖 Win32 API，需要 Windows。");
+        }
         using var prepared = PrepareValidation(request, context.Limits);
         var diagnostics = new List<string>();
         if (inheritedDiagnostics is not null) diagnostics.AddRange(inheritedDiagnostics);

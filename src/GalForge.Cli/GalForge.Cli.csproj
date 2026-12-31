@@ -2,11 +2,17 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0</TargetFramework>
-    <AssemblyName>galforge</AssemblyName>
-    <ApplicationIcon>..\GalForge.App\Assets\GalForge.ico</ApplicationIcon>
+    <AssemblyName Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('win'))">galforge</AssemblyName>
+    <AssemblyName Condition="'$(RuntimeIdentifier)' != '' and !$(RuntimeIdentifier.StartsWith('win'))">galforge-cli</AssemblyName>
+    <!-- The Windows PE icon only applies when producing a Windows app host; cross-publishing
+         linux-x64/osx-arm64 from Windows must not try to embed it into an ELF/Mach-O host. -->
+    <ApplicationIcon Condition="('$(RuntimeIdentifier)' == '' and $([MSBuild]::IsOSPlatform('Windows'))) or $(RuntimeIdentifier.StartsWith('win'))">..\GalForge.App\Assets\GalForge.ico</ApplicationIcon>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\GalForge.Application\GalForge.Application.csproj" />
+    <!-- Self-contained Linux bundles need libSkiaSharp.so; keep it out of Windows/macOS bundles. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies"
+                      Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('linux'))" />
   </ItemGroup>
 </Project>
