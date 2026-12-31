@@ -1,0 +1,61 @@
+name: 游戏 / 格式支持请求
+description: 请求支持某个游戏、引擎或无法识别的资源文件
+labels: ["format-request"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请先查阅 [完整格式支持列表](https://github.com/yundehuohua/GalForge/blob/main/docs/FORMATS.md)，确认该格式尚未支持。
+        **请勿上传游戏原文件或商业密钥**；优先使用自行生成的最小样本描述结构。
+  - type: input
+    id: game-engine
+    attributes:
+      label: 游戏 / 引擎名称
+      description: 游戏标题与所用引擎（如 Kirikiri Z、SiglusEngine、Unity 等，不确定可留空说明）。
+      placeholder: 示例游戏（Kirikiri Z）
+    validations:
+      required: true
+  - type: input
+    id: target-file
+    attributes:
+      label: 目标文件名与大小
+      description: 无法识别的封包或资源文件名（仅文件名，不要完整路径）及其字节大小。
+      placeholder: data.xp3，约 1.2 GB
+    validations:
+      required: true
+  - type: dropdown
+    id: protection
+    attributes:
+      label: 加密 / 保护状态
+      description: 该文件是否已知存在加密或自定义保护。
+      options:
+        - 未知
+        - 无加密（明文封包）
+        - 已知加密（有公开方案或密钥名）
+        - 自定义保护（无公开方案）
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostic-report
+    attributes:
+      label: 脱敏诊断报告（可选）
+      description: |
+        在桌面端选中该文件后生成“脱敏诊断报告”并粘贴到此处。
+        报告包含文件头前 64 字节的十六进制摘要与格式识别候选，有助于判断格式。
+      render: markdown
+    validations:
+      required: false
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明（可选）
+      description: 目录结构、伴随文件（如 .sig、密钥配置文件名）、其他工具的表现等。不要粘贴密钥值。
+    validations:
+      required: false
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: 隐私与版权确认
+      options:
+        - label: 我确认本 Issue 及附件不包含受版权保护的游戏原文件、私有密钥或个人路径等敏感信息。
+          required: true
