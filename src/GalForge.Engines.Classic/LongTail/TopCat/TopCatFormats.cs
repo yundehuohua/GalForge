@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class TopCatTcd1Archive()
     : LongTailArchive("TopCat", "TCD1", ".tcd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TCD1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Magic(s, "TCD1"u8)) return false;
@@ -74,6 +76,8 @@ internal sealed class TopCatTcd3Archive()
         int FileNameLength,
         int DirNamesSize,
         int FileNamesSize);
+
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x32444354u, 0x33444354u]);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

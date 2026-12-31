@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class WintersNamesArchive(bool cfp) : ClassicArchive(
     cfp ? "archive.winters.cfp" : "archive.winters.dat", cfp ? "Winters CFP" : "Winters DAT", "Winters", cfp ? ".cfp" : ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CAPY"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         int field = cfp ? 20 : 16;
@@ -31,6 +33,8 @@ internal sealed class WintersFramesArchive(bool ifx) : ClassicArchive(
     ifx ? "archive.winters.ifx" : "archive.winters.ifp", ifx ? "Winters IFX" : "Winters IFP", "Winters", ifx ? ".ifx" : ".ifp")
 {
     private long End(IBinarySource s) => ifx ? 65536 : 16L + s.ReadUInt32LE(24);
+
+    public override FormatProbeHints ProbeHints => ifx ? FormatProbeHints.ByExtension : FormatProbeHints.FromMagic("IAGS"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -68,6 +72,8 @@ internal sealed class SeparateNamesArchive(bool antique) : ClassicArchive(
 {
     private readonly int header = antique ? 20 : 12;
     private readonly int stride = antique ? 16 : 8;
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(antique ? "ACHV"u8 : "FPK\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < header || !Magic(s, antique ? "ACHV"u8 : "FPK\0"u8)) return false;
@@ -98,6 +104,8 @@ internal sealed class VariableNamesArchive(bool tlz) : ClassicArchive(
     tlz ? "archive.otemoto.tlz" : "archive.eternity.glnk", tlz ? "Otemoto TLZ1" : "Eternity GLNK",
     tlz ? "Otemoto" : "Eternity", tlz ? [".tlz"] : [".dat", ".glk", ".mlk", ".slk", ".gl", ".ml", ".sl", ".ets", ".etg", ".etm"])
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(tlz ? "TLZ1"u8 : "GLNK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 18 || !Magic(s, tlz ? "TLZ1"u8 : "GLNK"u8)) return false;
@@ -134,6 +142,8 @@ internal sealed class VariableNamesArchive(bool tlz) : ClassicArchive(
 
 internal sealed class ElfVsdArchive() : ClassicArchive("archive.elf.vsd", "elf VSD1", "elf", ".vsd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("VSD1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 8 && Magic(s, "VSD1"u8) && s.ReadUInt32LE(4) + 8L < s.Length;
 
@@ -146,6 +156,8 @@ internal sealed class ElfVsdArchive() : ClassicArchive("archive.elf.vsd", "elf V
 
 internal sealed class ElfVolArchive() : ClassicArchive("archive.elf.vol", "elf VOL", "elf", ".vol")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 8 || s.Length < 17) return false;
@@ -171,6 +183,8 @@ internal sealed class ElfVolArchive() : ClassicArchive("archive.elf.vol", "elf V
 
 internal sealed class TriangleDatArchive() : ClassicArchive("archive.triangle.dat", "Triangle DAT", "Triangle", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 8 || s.Length < 38) return false;
@@ -196,6 +210,13 @@ internal sealed class TriangleDatArchive() : ClassicArchive("archive.triangle.da
 internal sealed class SequentialArchive(string engine, string tag, string ext)
     : ClassicArchive($"archive.{engine.ToLowerInvariant()}.{tag.ToLowerInvariant()}", $"{engine} {tag}", engine, ext)
 {
+    public override FormatProbeHints ProbeHints => tag switch
+    {
+        "MC" => FormatProbeHints.FromMagic("\0\0\0\0MC"u8),
+        "IAF" or "PACK" => FormatProbeHints.ByExtension,
+        _ => FormatProbeHints.None
+    };
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 8 || l.MaxProbeBytes < 8) return false;

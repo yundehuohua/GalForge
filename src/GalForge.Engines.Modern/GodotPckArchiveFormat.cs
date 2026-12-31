@@ -9,7 +9,7 @@ namespace GalForge.Engines.Modern;
 /// Read-only archive parser for standard Godot PCK containers (format v1, v2, and v3).
 /// Per Godot 4.5 file_access_pack.cpp, v2/v3 entry offsets are always added to file_base.
 /// </summary>
-public sealed class GodotPckArchiveFormat : IArchiveFormat
+public sealed class GodotPckArchiveFormat : IArchiveFormat, IFormatProbeHints
 {
     private const uint GdpcMagic = 0x43504447; // "GDPC"
     private const uint PackDirEncryptedFlag = 1u << 0;
@@ -18,6 +18,7 @@ public sealed class GodotPckArchiveFormat : IArchiveFormat
     public string FormatId => "archive.godot.pck";
     public string DisplayName => "Godot PCK Archive (v1 / v2 / v3)";
     public string EngineFamily => "Godot";
+    public FormatProbeHints ProbeHints => new(MagicDwordsLE: [GdpcMagic], MinLength: 84);
     public IReadOnlyList<string> KnownExtensions => [".pck"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

@@ -19,6 +19,8 @@ public sealed class RetouchGrpArchiveFormat()
 
     private readonly record struct GrpEntry(string Path, int VolumeId, long Offset, long Size);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         long probeRemaining = limits.MaxProbeBytes;
@@ -494,6 +496,8 @@ public sealed class RetouchGyuImageDecoder()
 
     protected override bool HasProtection(string name, IBinarySource source)
         => source.Length >= 12 && source.ReadUInt32LE(8) == 0;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

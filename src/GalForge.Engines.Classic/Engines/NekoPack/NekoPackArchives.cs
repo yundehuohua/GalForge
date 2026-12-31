@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class NekoPackArchiveFormat()
     : ClassicArchive("archive.nekopack.dat", "NekoPack DAT", "NekoPack", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NEKOPACK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x28 || !Magic(s, "NEKOPACK"u8) || s.ReadUInt32LE(0x0C) != 0) return false;
@@ -96,6 +98,8 @@ public sealed class NekoPackArchiveFormat()
 // NekoPack v2 & v3 (safe managed MMX-lane cipher)
 public sealed class NekoPackV2V3ArchiveFormat() : ClassicArchive("archive.nekopack.v2", "NekoPack v2/v3", "NekoPack", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NEKOPACK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x24 || l.MaxProbeBytes < 0x1C || !Magic(s, "NEKOPACK"u8)) return false;
@@ -433,6 +437,8 @@ public sealed class NekoPackItaArchiveFormat()
         }
         return tablePos;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("NEKOPACK"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

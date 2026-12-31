@@ -6,6 +6,8 @@ internal sealed class MixwillPb00Image()
 {
     private const int HeaderSize = 0x20;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PB00"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < HeaderSize || l.MaxProbeBytes < HeaderSize || !Magic(s, "PB00"u8))

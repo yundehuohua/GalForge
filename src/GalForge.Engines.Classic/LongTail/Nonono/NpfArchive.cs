@@ -49,6 +49,8 @@ internal sealed class NononoNpfArchive() : LongTailArchive("Nonono", "NPF", ".np
 
     private static INpfRng[] CreateGenerators() => [new Rng1(), new Rng2()];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20 || !Magic(s, "PACK"u8)) return false;

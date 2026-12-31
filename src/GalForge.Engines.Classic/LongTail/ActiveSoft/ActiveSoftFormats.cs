@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class ActiveSoftAdpackArchive()
     : ClassicArchive("archive.activesoft.adpack", "A98SYS ADPACK", "ActiveSoft", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x22) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))
@@ -174,6 +176,8 @@ internal sealed class ActiveSoftEdtImage()
 {
     private static ReadOnlySpan<byte> EdtMagic => [0x2E, 0x54, 0x52, 0x55, 0x45, 0x8D, 0x5D, 0x8C, 0xCB, 0x00]; // ".TRUE圧縮\0"
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(EdtMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x25 || l.MaxProbeBytes < 0x22 || !Magic(s, EdtMagic)) return false;
@@ -278,6 +282,8 @@ internal sealed class ActiveSoftEd8Image()
         -0x10, 0x01, -0x20, -0x0F, 0x11, 0x02, -0x1F, 0x21,
         -0x1E, -0x0E, 0x12, 0x22, 0x03, -0x0D
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Ed8Magic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

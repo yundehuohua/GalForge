@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class TanakaPcmBank(bool variable) : LongTailArchive("Tanaka", variable ? "WSM1" : "WSM0", ".wsm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(variable ? "WSM1"u8 : "WSM0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 12 || s.Length < 12 || !Magic(s, variable ? "WSM1"u8 : "WSM0"u8)) return false;
@@ -43,6 +45,8 @@ internal sealed class TanakaPcmBank(bool variable) : LongTailArchive("Tanaka", v
 
 internal sealed class TanakaWsm(bool fourth) : LongTailArchive("Tanaka", fourth ? "WSM4" : "WSM2", ".wsm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WSM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 24 || s.Length < 24 ||

@@ -223,6 +223,8 @@ internal sealed class ActgsDatArchive()
 {
     private static readonly List<byte[]> KnownKeys = ActgsShared.LoadKnownKeys("DAT/ACTGS");
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x30) || l.MaxProbeBytes < 0x30) return false;
@@ -302,6 +304,8 @@ internal sealed class ActgsDatArchive()
 internal sealed class ActgsPb6Image()
     : ClassicImage("image.actgs.pb6", "ACTGS PB6", "Actgs", ".pb6", ".bmp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PB6"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 54 || l.MaxProbeBytes < 30 || !Magic(s, "PB6"u8)) return false;

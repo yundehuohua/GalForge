@@ -154,6 +154,8 @@ internal sealed class Mk2BlowfishCipher
 internal sealed class AnchorFpdArchive()
     : LongTailArchive("aNCHOR", "FPD", ".fpd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FPD\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x38 || l.MaxProbeBytes < 0x18 || !Magic(s, "FPD\0"u8)) return false;
@@ -289,6 +291,8 @@ internal sealed class AnchorFpdArchive()
 internal sealed class AnchorFcdAudio()
     : ClassicFormat("audio.anchor.fcd", "aNCHOR FCD", "aNCHOR", ".fcd"), IAudioDecoder
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FCD\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 || l.MaxProbeBytes < 0x0C || !Magic(s, "FCD\0"u8)) return false;

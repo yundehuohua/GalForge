@@ -16,6 +16,8 @@ internal sealed class GameSystemAdp4Audio()
             "wav", (int)rate, channels, bits, ".wav");
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length <= 6 || l.MaxProbeBytes < 12) return false;
@@ -380,6 +382,8 @@ internal sealed class GameSystemBgdImage()
         -5, -0x0A, -0x14, -0x1E, -0x32, -0x50, -0x82, -0xD2,
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x10) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l))
@@ -466,6 +470,8 @@ internal sealed class GameSystemCgdImage()
             ColorTableR[i] = (byte)r;
         }
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -571,6 +577,8 @@ internal sealed class GameSystemChrImage()
         offsetY = y;
         return true;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

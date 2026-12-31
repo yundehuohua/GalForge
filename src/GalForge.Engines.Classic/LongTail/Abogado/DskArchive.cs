@@ -13,6 +13,8 @@ internal sealed class AbogadoDskArchive()
         ["EFCFILE"] = ".adp", ["PCMFILE"] = ".adp", ["SCENARIO"] = ".scf",
     };
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;

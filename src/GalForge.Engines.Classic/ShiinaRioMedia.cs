@@ -20,6 +20,8 @@ public sealed class ShiinaRioS25ImageDecoder()
         bool Incremental,
         uint RowsBase);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("S25\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 0x20 || !Magic(s, "S25\0"u8))

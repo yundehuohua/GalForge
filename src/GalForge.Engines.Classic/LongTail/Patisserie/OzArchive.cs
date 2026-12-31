@@ -6,6 +6,8 @@ internal sealed class PatisserieOzArchive()
 {
     private static ReadOnlySpan<byte> OzMagic => [0x4F, 0x5A, 0x00, 0x01, 0x4F, 0x46, 0x53, 0x54]; // "OZ\0\x01OFST"
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(OzMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 12 || !Magic(s, OzMagic))

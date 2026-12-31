@@ -6,6 +6,8 @@ internal sealed class SlgSzsArchive()
 {
     private const int EntrySize = 0x110;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SZS1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 + EntrySize || l.MaxProbeBytes < 0x10) return false;

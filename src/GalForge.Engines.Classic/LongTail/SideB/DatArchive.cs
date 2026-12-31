@@ -16,6 +16,8 @@ internal sealed partial class SideBDatArchive()
     [GeneratedRegex(@"^U_\d+:([^\t]*)\t(\d*)\t", RegexOptions.Multiline)]
     private static partial Regex EntryLineRegex();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x80 || l.MaxProbeBytes < 0x40) return false;

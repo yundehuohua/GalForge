@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class NipponNmt() : ClassicImage("image.nipponichi.nmt", "Nippon Ichi NMT", "NipponIchi", ".nmt")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("nismultitexform"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 48 || s.Length < 48 || !Magic(s, "nismultitexform"u8)) return false;

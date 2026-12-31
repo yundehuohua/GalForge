@@ -6,6 +6,8 @@ internal sealed class FogDatArchive()
 {
     private sealed record FogEntry(string Path, string PartFile, long Offset, long Size);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name)) return false;

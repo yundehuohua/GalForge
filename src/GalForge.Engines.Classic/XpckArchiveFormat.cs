@@ -21,6 +21,8 @@ public sealed class XpckArchiveFormat()
 
     private readonly record struct Segment(uint Encoding, uint Offset, uint UnpackedSize, uint PackedSize);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("XPCK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < HeaderSize + IndexFooterSize || !Magic(s, "XPCK"u8)) return false;

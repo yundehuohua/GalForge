@@ -6,6 +6,8 @@ internal sealed class TriangleCgfArchive()
 {
     private const uint FlagMask = 0xC0000000u;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;

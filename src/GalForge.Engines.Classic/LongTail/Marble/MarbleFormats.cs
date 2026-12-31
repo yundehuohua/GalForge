@@ -117,6 +117,8 @@ internal sealed class MarbleGraMblArchive()
 internal sealed class MarbleMblArchive()
     : LongTailArchive("Marble", "MBL", ".mbl", ".dns")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 24)) return false;

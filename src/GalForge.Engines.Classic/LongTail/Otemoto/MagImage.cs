@@ -7,6 +7,8 @@ internal sealed class OtemotoMagImage()
     private static readonly sbyte[] XOffs = [0, 2, 4, 8, 0, 2, 0, 2, 4, 0, 2, 4, 0, 2, 4, 0];
     private static readonly sbyte[] YOffs = [0, 0, 0, 0, -1, -1, -2, -2, -2, -4, -4, -4, -8, -8, -8, -16];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MAKI02 "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x10 || !Magic(s, "MAKI02  "u8)) return false;

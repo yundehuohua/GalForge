@@ -159,6 +159,8 @@ internal sealed class AdsPacArchive()
         return output.ToArray();
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadItems(s, l, CancellationToken.None, out _);
 

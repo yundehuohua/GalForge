@@ -14,6 +14,8 @@ public sealed class SoftpalTextListDecoder()
 {
     private static readonly byte[] Signature = "$TEXT_LIST__"u8.ToArray();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 16 || limits.MaxProbeBytes < 16) return false;

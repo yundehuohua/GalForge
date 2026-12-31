@@ -134,6 +134,8 @@ internal sealed class FfaJDatArchive()
 {
     private const int EntrySize = 0x34;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 4 + EntrySize)) return false;

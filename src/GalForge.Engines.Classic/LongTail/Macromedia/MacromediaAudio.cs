@@ -18,6 +18,8 @@ internal static class MacromediaMp3Helper
 
 internal sealed class MacromediaEdimAudio() : LongTailAudio("Macromedia", "EDIM", ".edim")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x40010000u, 0x64010000u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x48 || l.MaxProbeBytes < 0x48) return false;
@@ -77,6 +79,8 @@ internal sealed class MacromediaSndAudio() : LongTailAudio("Macromedia", "SND", 
         }
         return false;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -189,13 +189,14 @@ internal static class Binary
     }
 }
 
-public abstract class ClassicFormat(string id, string display, string family, params string[] extensions) : IFormatProbe
+public abstract class ClassicFormat(string id, string display, string family, params string[] extensions) : IFormatProbe, IFormatProbeHints
 {
     private readonly FormatProbeResult _noMatch = FormatProbeResult.NoMatch(id);
     public string FormatId => id;
     public string DisplayName => display;
     public string EngineFamily => family;
     public IReadOnlyList<string> KnownExtensions => extensions;
+    public virtual FormatProbeHints ProbeHints => FormatProbeHints.None;
     protected bool Extension(string name) => KnownExtensions.Contains(Path.GetExtension(name), StringComparer.OrdinalIgnoreCase);
     protected abstract bool Matches(string name, IBinarySource source, ResourceLimits limits);
 

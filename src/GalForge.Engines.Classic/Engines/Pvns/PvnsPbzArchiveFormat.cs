@@ -27,6 +27,8 @@ public sealed class PvnsPbzArchiveFormat()
         return [.. list];
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PBZ1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x29 || l.MaxProbeBytes < 0x10 || !Magic(s, "PBZ1"u8)) return false;

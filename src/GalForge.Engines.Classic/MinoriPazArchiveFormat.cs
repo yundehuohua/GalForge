@@ -243,6 +243,8 @@ internal static class Wave1Schemes
 
 public sealed class FuyinPakArchiveFormat() : ClassicArchive("archive.fuyin.pak", "FUYINPAK", "Fuyin", ".paz")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FUYINPAK"u8);
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 8 && source.Length >= 24 && Magic(source, "FUYINPAK"u8);
 
@@ -304,6 +306,8 @@ public sealed class MinoriPazArchiveFormat() : ClassicFormat("archive.minori.paz
         bool MovKeyIs2D,
         byte[]? VideoKey,
         string? SchemeTitle);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

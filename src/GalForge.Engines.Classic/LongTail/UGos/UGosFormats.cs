@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class UGosDetArchive()
     : ClassicFormat("archive.ugos.det", "uGOS DET Archive", "uGOS", ".det", ".atm", ".at2"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;
@@ -261,6 +263,8 @@ internal sealed partial class UGosTxtImage()
 
     [GeneratedRegex(@"^[^<>:""|?*\r\n]+@(\d+),(\d+)\.[A-Za-z0-9_]+$")]
     private static partial Regex TileRegex();
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

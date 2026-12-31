@@ -140,6 +140,8 @@ public sealed class RitsSafArchiveFormat() : ClassicArchive("archive.rits.saf", 
 public sealed class RitsHbmImageDecoder()
     : ClassicImage("image.rits.hbm", "Rit's HBM", "Rits", ".hbm")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x004D4248u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x14 || l.MaxProbeBytes < 0x10) return false;

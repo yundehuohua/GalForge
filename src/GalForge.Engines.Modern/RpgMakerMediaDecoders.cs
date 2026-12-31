@@ -116,11 +116,12 @@ public static class RpgMakerHeaderHelper
 /// <summary>
 /// Decodes RPG Maker MV/MZ encrypted audio files (.rpgmvo/.ogg_/.rpgmvm/.m4a_) using companion System.json or explicit encryptionKey.
 /// </summary>
-public sealed class RpgMakerAudioDecoder : IAudioDecoder
+public sealed class RpgMakerAudioDecoder : IAudioDecoder, IFormatProbeHints
 {
     public string FormatId => "media.rpgmaker.audio";
     public string DisplayName => "RPG Maker MV/MZ Audio";
     public string EngineFamily => "RPG Maker MV/MZ";
+    public FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: RpgMakerHeaderHelper.HeaderLength + 16);
     public IReadOnlyList<string> KnownExtensions => [".rpgmvo", ".ogg_", ".rpgmvm", ".m4a_"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
@@ -164,11 +165,12 @@ public sealed class RpgMakerAudioDecoder : IAudioDecoder
 /// Exposes RPG Maker MV/MZ encrypted image files (.rpgmvp/.png_) as virtual single-entry archives yielding decrypted PNG bytes.
 /// Keeping it as an IArchiveFormat avoids duplicating PNG decoding inside Engines.Modern; Avalonia/Skia render PNG natively.
 /// </summary>
-public sealed class RpgMakerImageContainerFormat : IArchiveFormat
+public sealed class RpgMakerImageContainerFormat : IArchiveFormat, IFormatProbeHints
 {
     public string FormatId => "media.rpgmaker.image";
     public string DisplayName => "RPG Maker MV/MZ Image Container";
     public string EngineFamily => "RPG Maker MV/MZ";
+    public FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: RpgMakerHeaderHelper.HeaderLength + 16);
     public IReadOnlyList<string> KnownExtensions => [".rpgmvp", ".png_"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

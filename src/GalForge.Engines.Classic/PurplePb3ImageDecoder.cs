@@ -15,6 +15,8 @@ public sealed class PurplePb3ImageDecoder() : ClassicImage("image.purple.pb3", "
     private static ReadOnlySpan<byte> NameKeyV6 =>
         [0xA6, 0x75, 0xF3, 0x9C, 0xC5, 0x69, 0x78, 0xA3, 0x3E, 0xA5, 0x4F, 0x79, 0x59, 0xFE, 0x3A, 0xC7];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Extension(name) && limits.MaxProbeBytes >= 4 && s.Length >= HeaderSize && Magic(s, Pb3Magic);
 

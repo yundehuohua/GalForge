@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class BlueGaleSnnArchive()
     : ClassicFormat("archive.bluegale.snn", "BlueGale SNN/INX", "BlueGale", ".snn"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && s.Length > 0 && l.MaxProbeBytes > 0 &&
         !Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l);

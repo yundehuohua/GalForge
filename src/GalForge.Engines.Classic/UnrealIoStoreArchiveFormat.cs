@@ -137,6 +137,8 @@ public sealed class UnrealIoStoreArchiveFormat()
         List<ChunkEntry> Entries,
         SortedSet<uint> ReferencedPartitions);
 
+    public override FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: TocHeaderSize);
+
     public new FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
     {
         try

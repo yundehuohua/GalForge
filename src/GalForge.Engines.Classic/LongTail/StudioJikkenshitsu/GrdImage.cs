@@ -9,6 +9,8 @@ internal sealed class StudioJikkenshitsuGrdImage()
     protected override bool HasProtection(string name, IBinarySource source) =>
         source.Length >= 6 && (source.ReadUInt8(5) & 0x80) != 0;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GRD "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < HeaderSize + 1 || l.MaxProbeBytes < HeaderSize || !Magic(s, "GRD "u8))

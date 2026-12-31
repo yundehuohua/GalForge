@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // Silky's IFLS
 public sealed class SilkysIflArchiveFormat() : ClassicArchive("archive.silkys.ifl", "Silky's IFLS", "Silky's", ".ifl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("IFLS"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 36 || l.MaxProbeBytes < 12 || !Magic(s, "IFLS"u8)) return false;
@@ -44,6 +46,8 @@ public sealed class SilkysIflArchiveFormat() : ClassicArchive("archive.silkys.if
 // Silky's AI6WIN
 public sealed class SilkysAi6WinArchiveFormat() : ClassicArchive("archive.silkys.ai6win", "Silky's AI6WIN", "Silky's", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 4 + 0x110 || l.MaxProbeBytes < 0x114) return false;
@@ -110,6 +114,8 @@ public sealed class SilkysAi6WinArchiveFormat() : ClassicArchive("archive.silkys
 // Silky's AWF
 public sealed class SilkysAwfArchiveFormat() : ClassicArchive("archive.silkys.awf", "Silky's AWF", "Silky's", ".awf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 4 + 0x34 || l.MaxProbeBytes < 0x38) return false;

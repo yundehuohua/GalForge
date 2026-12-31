@@ -13,6 +13,8 @@ internal sealed class FamilyAdvCsafArchive()
     protected override bool HasProtection(string name, IBinarySource source) =>
         source.Length >= 8 && (source.ReadUInt32LE(4) >> 31) != 0;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CSAF"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20 || !Magic(s, "CSAF"u8))

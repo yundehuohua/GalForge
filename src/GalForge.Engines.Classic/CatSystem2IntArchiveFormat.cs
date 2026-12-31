@@ -15,6 +15,8 @@ public sealed class CatSystem2IntArchiveFormat()
 
     private sealed record Item(string Path, long Offset, long Size, Func<OperationContext, byte[]>? Decode);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("KIF\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 8 && Magic(s, "KIF\0"u8);
 

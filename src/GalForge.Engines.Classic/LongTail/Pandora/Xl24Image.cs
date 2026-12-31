@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class PandoraXl24Image()
     : ClassicImage("image.pandora.xl24", "Pandora.box XL24 Image", "Pandora", ".xl24", ".bmp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("XL24"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x12 || l.MaxProbeBytes < 0x10 || !Magic(s, "XL24"u8)) return false;

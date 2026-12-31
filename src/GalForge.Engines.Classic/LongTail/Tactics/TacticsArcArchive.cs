@@ -7,6 +7,8 @@ internal sealed class TacticsArcArchive() : LongTailArchive("Tactics", "ARC", ".
 
     internal sealed record TacticsEntry(string Name, long Offset, long Size, long Unpacked, bool Packed);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Sig);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20 || !Magic(s, Sig)) return false;
@@ -199,6 +201,8 @@ internal sealed class TacticsArc2Archive() : LongTailArchive("Tactics", "ARC2", 
     ];
 
     private sealed record Arc2Entry(string Name, long Offset, long Size, long Unpacked, bool Packed);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Sig);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

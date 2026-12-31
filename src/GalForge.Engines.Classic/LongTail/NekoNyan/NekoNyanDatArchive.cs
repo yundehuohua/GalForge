@@ -38,6 +38,8 @@ internal sealed class NekoNyanDatArchive()
 
     private sealed record ParsedEntry(string Path, uint Offset, uint Size, uint Key);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 1040) || l.MaxProbeBytes < 1040)

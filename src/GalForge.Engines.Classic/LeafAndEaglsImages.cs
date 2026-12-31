@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class LeafLgfImageDecoder() : ClassicImage("image.leaf.lgf", "Leaf LGF", "Leaf", ".lgf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("lgf"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         s.Length >= 12 && l.MaxProbeBytes >= 8 && Magic(s, "lgf"u8) && s.ReadUInt8(3) is 9 or 24 or 32
         && s.ReadUInt16LE(4) > 0 && s.ReadUInt16LE(6) > 0;
@@ -78,6 +80,8 @@ public sealed class LeafCflImageDecoder() : ClassicImage("image.leaf.cfl", "Leaf
 
 public sealed class LeafBjrImageDecoder() : ClassicImage("image.leaf.bjr", "Leaf BJR", "Leaf", ".bjr")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     // leaf obfuscated bitmap. Format reference: GARbro-Mod ArcFormats/Leaf/ImageBJR.cs (MIT).
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -30,6 +30,8 @@ public sealed class SuikaArcArchiveFormat() : ClassicArchive("archive.suika.arc"
         }
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 8 + 0x110 || l.MaxProbeBytes < 0x118) return false;
@@ -124,6 +126,8 @@ public sealed class SuikaArcArchiveFormat() : ClassicArchive("archive.suika.arc"
 public sealed class AstArcArchiveFormat()
     : ClassicArchive("archive.ast.arc", "AST Engine ARC", "AST")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("ARC1"u8, 0), U32("ARC2"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 17 || l.MaxProbeBytes < 17) return false;
@@ -218,6 +222,8 @@ public sealed class AstArcArchiveFormat()
 public sealed class EdoireArcArchiveFormat()
     : ClassicArchive("archive.edoire.arc", "Edoire ARC", "Edoire", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("@ARCH000"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 20 || l.MaxProbeBytes < 8 || !Magic(s, "@ARCH000"u8)) return false;
@@ -271,6 +277,8 @@ public sealed class EdoireArcArchiveFormat()
 public sealed class OneUpArcArchiveFormat()
     : ClassicArchive("archive.oneup.arc", "One-up Archive", "OneUp", ".arc")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x43524100u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 || l.MaxProbeBytes < 0xC) return false;

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class SoftpalBpicImageDecoder() : ClassicImage("image.softpal.bpic", "SoftPal BPIC", "SoftPal", ".bpic")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BPIC"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x10 || s.Length < 0x10 || !Magic(s, "BPIC"u8)) return false;
@@ -47,6 +49,8 @@ public sealed class SoftpalPicImageDecoder() : ClassicImage("image.softpal.pic",
         for (int i = 0; i < len; i++) { v[i] = (byte)i; v[v.Length - 1 - i] = (byte)(-1 - i); }
         return v;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

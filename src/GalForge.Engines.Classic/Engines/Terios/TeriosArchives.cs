@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class TeriosArcxArchiveFormat()
     : ClassicArchive("archive.terios.arcx", "Terios ARCX", "Terios / ARCX", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARCX"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x90 && Magic(s, "ARCX"u8) &&
         s.ReadUInt32LE(4) is > 0 and var count && count <= limits.MaxEntryCount &&
@@ -40,6 +42,8 @@ public sealed class EntisTeriosPacArchiveFormat()
     private const int MaxEntries = 0x2000;
     private static readonly Lazy<byte[]> DefaultPassword = new(() =>
         Sjis.GetBytes("パブロ・ディエゴ・ホセ・フランチスコ・ド・ポール・ジャン・ネボムチェーノ・クリスバン・ クリスピアノ・ド・ラ・ンチシュ・トリニダット・ルイス・イ・ピカソのシプリアーノ･サンティシマ･トリニダードは三位一体の事だったりする"));
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

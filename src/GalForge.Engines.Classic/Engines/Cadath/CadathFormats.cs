@@ -48,6 +48,8 @@ internal static class CadathCrypto
 
 public sealed class CadathCgfImageDecoder() : ClassicImage("image.cadath.cgf", "Cadath CGF", "Cadath", ".cgf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CGF\x1A"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 10 || s.Length < 10 || !Magic(s, "CGF\x1A"u8)) return false;

@@ -18,6 +18,8 @@ public sealed class ShiinaRioWarcArchiveFormat() : ClassicArchive(
 
     private static readonly Lazy<WarcSchemeDatabase> Database = new(WarcSchemeDatabase.LoadEmbedded);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WARC 1."u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 8 && s.Length > 12 && Magic(s, "WARC 1."u8)
         && s.ReadUInt8(7) is >= 0x34 and <= 0x37;

@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class CromwellPack() : LongTailArchive("Cromwell", "PAK", ".pak")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("Grap"u8, 0), U32("Voic"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 20 && s.Length >= 20 &&
         (Magic(s, "Graphic PackData"u8) || Magic(s, "Voice PackData. "u8)) &&
@@ -26,6 +28,8 @@ internal sealed class CromwellPack() : LongTailArchive("Cromwell", "PAK", ".pak"
 
 internal sealed class CromwellOpk() : LongTailArchive("Cromwell", "OPK", ".opk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("VoiceOggPackFile"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 24 || s.Length < 24 || !Magic(s, "VoiceOggPackFile"u8)) return false;

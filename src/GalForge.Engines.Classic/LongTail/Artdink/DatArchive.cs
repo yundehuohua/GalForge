@@ -6,6 +6,8 @@ internal sealed class ArtdinkDatArchive()
 {
     private const int MaxTableCount = 0x40000;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PIDX"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x28 || !Magic(s, "PIDX"u8)) return false;

@@ -85,6 +85,8 @@ public sealed class CriwareCpkArchiveFormat()
         }
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CPK "u8);
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 24 || source.Length < 24)

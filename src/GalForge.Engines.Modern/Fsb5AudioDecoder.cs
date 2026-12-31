@@ -13,7 +13,7 @@ namespace GalForge.Engines.Modern;
 /// codebooks and transcoded to 16-bit PCM WAV; uncompressed PCM 8/16/24/32-bit and
 /// 32-bit float variants are wrapped as WAV directly.
 /// </summary>
-public sealed class Fsb5AudioDecoder : IAudioDecoder
+public sealed class Fsb5AudioDecoder : IAudioDecoder, IFormatProbeHints
 {
     public const int CodecPcm8 = 0x01;
     public const int CodecPcm16 = 0x02;
@@ -34,6 +34,7 @@ public sealed class Fsb5AudioDecoder : IAudioDecoder
     public string FormatId => "audio.fsb5";
     public string DisplayName => "FMOD FSB5 Audio";
     public string EngineFamily => "FMOD";
+    public FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FSB5"u8) with { MinLength = MinHeaderLength };
     public IReadOnlyList<string> KnownExtensions => [".fsb"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

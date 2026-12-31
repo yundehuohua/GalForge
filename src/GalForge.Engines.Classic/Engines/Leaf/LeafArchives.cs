@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class LeafAArchiveFormat()
     : ClassicArchive("archive.leaf.a", "Leaf A", "Leaf", ".a")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 4 + 0x20 || l.MaxProbeBytes < 4 + 0x20) return false;
@@ -88,6 +90,8 @@ public sealed class LeafAmArchiveFormat()
 {
     private static readonly Lazy<byte[]?> DecryptTable = new(() =>
         Wave6Schemes.GetBytesProperty("AM/Leaf", "DecryptTable"));
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("am00"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -175,6 +179,8 @@ public sealed class LeafAr2ArchiveFormat()
         0x38, 0x25, 0xAC, 0xD0, 0x04, 0x8A, 0x15, 0x9E, 0x82, 0x12, 0x79, 0xD3, 0x20, 0xB2, 0x11, 0x13,
         0xF3, 0x17, 0x14, 0x34, 0x67, 0x8D, 0xF1, 0xD3, 0x22, 0x1F, 0xC8, 0xC5, 0x51, 0x25, 0xD9, 0x27
     ];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ar21"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -323,6 +329,8 @@ public sealed class LeafPackArchiveFormat()
         return true;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LEAFPACK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 10 || !Magic(s, "LEAFPACK"u8)) return false;
@@ -407,6 +415,8 @@ public sealed class LeafPackArchiveFormat()
 public sealed class LeafSdatArchiveFormat()
     : ClassicArchive("archive.leaf.sdat", "Leaf SDAT", "Leaf", ".sdat", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Filename "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x14 || !Magic(s, "Filename    "u8)) return false;
@@ -457,6 +467,8 @@ public sealed class LeafSdatArchiveFormat()
 public sealed class LeafTexArchiveFormat()
     : ClassicArchive("archive.leaf.tex", "Leaf TEX", "Leaf", ".tex")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TEX PACK0.02"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x48 || l.MaxProbeBytes < 0x10 || !Magic(s, "TEX PACK0.02"u8)) return false;

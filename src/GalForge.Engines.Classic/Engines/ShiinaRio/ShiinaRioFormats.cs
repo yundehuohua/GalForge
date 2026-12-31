@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class ShiinaRioWar0ArchiveFormat()
     : ClassicArchive("archive.shiinario.war10", "ShiinaRio WARC 1.0", "ShiinaRio", ".war", ".warc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WARC 1.0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x24 || l.MaxProbeBytes < 12 || !Magic(s, "WARC 1.0"u8)) return false;

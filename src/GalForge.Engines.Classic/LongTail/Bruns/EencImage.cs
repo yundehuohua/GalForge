@@ -6,6 +6,8 @@ internal sealed class BrunsEencImage()
 {
     private const uint EencKey = 0xDEADBEEFu;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("EENC"u8, 0), U32("EENZ"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16) return false;

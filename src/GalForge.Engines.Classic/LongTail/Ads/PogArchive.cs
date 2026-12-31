@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class AdsPog() : LongTailArchive("Ads", "POG", ".pog")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("POG\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 20 || s.Length < 20 || !Magic(s, "POG\0"u8)) return false;

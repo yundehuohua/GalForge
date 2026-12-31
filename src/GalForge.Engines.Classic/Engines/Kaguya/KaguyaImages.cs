@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 public sealed class KaguyaPl00ImageDecoder()
     : ClassicImage("image.kaguya.pl00", "KaGuYa PL00", "KaGuYa", ".plt")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PL00"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 42 || s.Length < 42) return false;
@@ -76,6 +78,8 @@ public sealed class KaguyaPl00ImageDecoder()
 public sealed class KaguyaPl10ImageDecoder()
     : ClassicImage("image.kaguya.pl10", "KaGuYa PL10", "KaGuYa", ".plt")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PL10"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 42 || s.Length < 42) return false;
@@ -163,6 +167,8 @@ public sealed class KaguyaAps3ImageDecoder()
     private static readonly KaguyaApImageDecoder ApDecoder = new();
 
     private static ReadOnlySpan<byte> Aps3Magic => [0x04, (byte)'A', (byte)'P', (byte)'S', (byte)'3'];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Aps3Magic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -279,6 +285,8 @@ public sealed class KaguyaAps3ImageDecoder()
 public sealed class KaguyaApsImageDecoder()
     : ClassicImage("image.kaguya.aps", "KaGuYa APS", "KaGuYa", ".aps", ".parts")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 16 || s.Length < 20) return false;

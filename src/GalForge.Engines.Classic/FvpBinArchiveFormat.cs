@@ -14,6 +14,8 @@ public sealed class FvpBinArchiveFormat()
     private const int MaxProbeNameBytes = 512;
     private const int MaxEntryNameBytes = 1024;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         long probeRemaining = limits.MaxProbeBytes;
@@ -269,6 +271,8 @@ public sealed class FvpHzcImageDecoder()
     private const int HzcHeaderSize = 12;
     private const int MinNvsgHeaderSize = 32;
     private const int MaxNvsgHeaderSize = 4096;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("hzc1"u8);
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

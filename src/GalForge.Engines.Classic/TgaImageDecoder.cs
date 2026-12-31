@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class TgaImageDecoder()
     : ClassicImage("image.tga", "Truevision TGA Image", "Truevision", ".tga")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < 18) return false;

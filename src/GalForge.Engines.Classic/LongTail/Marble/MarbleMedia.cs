@@ -38,6 +38,8 @@ internal sealed class MarbleWadyAudio()
         0xF972, 0xF7CF, 0xF5C3, 0xF333, 0xF000, 0xEC00, 0xE700, 0xE0C0,
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WADY"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x30 || !Magic(s, "WADY"u8)) return false;
@@ -176,6 +178,8 @@ internal sealed class MarblePrsImage()
         table[0xFF] = 0x1000;
         return table;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YB"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -317,6 +321,8 @@ internal sealed class MarbleYpImage()
         s.ReadExactlyAt(offset, b);
         return b[0] | (b[1] << 8) | (b[2] << 16);
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YP"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

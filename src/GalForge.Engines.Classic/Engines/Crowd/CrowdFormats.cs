@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 // Crowd PCK
 public sealed class CrowdPckArchiveFormat() : ClassicArchive("archive.crowd.pck", "Crowd PCK", "Crowd", ".pck")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 20 || l.MaxProbeBytes < 16) return false;
@@ -54,6 +56,8 @@ public sealed class CrowdPckArchiveFormat() : ClassicArchive("archive.crowd.pck"
 public sealed class CrowdPkwvArchiveFormat() : ClassicArchive("archive.crowd.pkwv", "Crowd PKWV", "Crowd", ".pck")
 {
     private readonly record struct WaveFmt(ushort Tag, ushort Channels, uint Rate, uint AvgBps, ushort Bits, ushort Align);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PKWV"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -144,6 +148,8 @@ public sealed class CrowdCwlImageDecoder() : ClassicImage("image.crowd.cwl", "Cr
 {
     private static ReadOnlySpan<byte> CwdMagic => "cwd format  - version 1.00 -"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SZDD"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x14 || s.Length < 0x14 || !Magic(s, "SZDD"u8)) return false;
@@ -171,6 +177,8 @@ public sealed class CrowdCwlImageDecoder() : ClassicImage("image.crowd.cwl", "Cr
 
 public sealed class CrowdZbmImageDecoder() : ClassicImage("image.crowd.zbm", "Crowd ZBM", "Crowd", ".zbm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SZDD"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x14 || s.Length < 0x14 || !Magic(s, "SZDD"u8)) return false;
@@ -195,6 +203,8 @@ public sealed class CrowdZbmImageDecoder() : ClassicImage("image.crowd.zbm", "Cr
 
 public sealed class CrowdCrzImageDecoder() : ClassicImage("image.crowd.crz", "Crowd CRZ", "Crowd", ".crz")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Extension(name) && limits.MaxProbeBytes >= 0x14 && s.Length >= 0x14 && Magic(s, "SZDD"u8);
 
@@ -255,6 +265,8 @@ public sealed class CrowdCwpImageDecoder() : ClassicImage("image.crowd.cwp", "Cr
 {
     private static readonly byte[] PngSig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("CWDP"u8, 0), U32("AMNP"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x11 || s.Length < 0x19) return false;
@@ -285,6 +297,8 @@ public sealed class CrowdCwpImageDecoder() : ClassicImage("image.crowd.cwp", "Cr
 
 public sealed class CrowdGaxImageDecoder() : ClassicImage("image.crowd.gax", "Crowd GAX", "Crowd", ".gax")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x01000000u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x1C || s.Length < 0x1C || s.ReadUInt32LE(0) != 0x01000000u) return false;

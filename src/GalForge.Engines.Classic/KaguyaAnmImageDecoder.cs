@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class KaguyaAnmImageDecoder() : ClassicImage("image.kaguya.anm", "KaGuYa ANM", "KaGuYa", ".anm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AN"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 22 || s.Length < 32) return false;

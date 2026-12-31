@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 // Interheart FPK 2.00
 public sealed class InterheartFpk2ArchiveFormat() : ClassicArchive("archive.interheart.fpk2", "Interheart FPK 2.00", "Interheart / CandySoft", ".fpk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FPK 2.00"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x20 || !Magic(s, "FPK 2.00"u8)) return false;
@@ -43,6 +45,8 @@ public sealed class InterheartFpk2ArchiveFormat() : ClassicArchive("archive.inte
 public sealed class InterheartBmpRleImageDecoder()
     : ClassicImage("image.interheart.bmprle", "BMP RLE", "Interheart / Candy Soft", ".bmp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("BMP24RLE"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 0x26 || s.Length < 0x26) return false;
@@ -161,6 +165,8 @@ public sealed class InterheartEpfImageDecoder()
         if (hdr.Colors > 256 || (hdr.Bpp >= 24 && hdr.Colors != 0)) return false;
         return hdr.HeaderSize + (long)hdr.Colors * 4 + 1 <= s.Length;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -412,6 +418,8 @@ public sealed class InterheartHmpImageDecoder()
         return rgb;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < 8 || s.Length < 9) return false;
@@ -448,6 +456,8 @@ public sealed class InterheartHmpImageDecoder()
 public sealed class InterheartKgImageDecoder()
     : ClassicImage("image.interheart.kg", "Interheart KG", "Interheart / Candy Soft", ".kg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GCGK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 12 || s.Length < 16) return false;

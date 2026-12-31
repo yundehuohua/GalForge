@@ -45,6 +45,8 @@ internal sealed class YaneSdkHibikiArchive()
         return entries.Count > 0;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 2 + RecordSize))

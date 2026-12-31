@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class DdsImageDecoder()
     : ClassicImage("image.dds", "DirectDraw Surface Image", "DirectDraw", ".dds")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DDS "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 132 || !Magic(s, "DDS "u8) || s.ReadUInt32LE(4) != 124) return false;

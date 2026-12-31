@@ -14,6 +14,8 @@ public sealed class DpngImageDecoder()
     private const int MaxTiles = 4096;
     private static ReadOnlySpan<byte> PngSignature => [137, 80, 78, 71, 13, 10, 26, 10];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DPNG"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < HeaderSize + TileHeaderSize + PngSignature.Length ||

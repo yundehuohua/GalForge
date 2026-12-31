@@ -6,6 +6,8 @@ internal sealed class LiveMakerGalImage()
 {
     private const uint GaleMagic = 0x656C6147u; // "Gale"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [GaleMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x10 || s.ReadUInt32LE(0) != GaleMagic) return false;

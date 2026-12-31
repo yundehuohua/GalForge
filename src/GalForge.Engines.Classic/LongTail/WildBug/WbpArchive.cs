@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class WildBugWbpArchive()
     : ClassicArchive("archive.wildbug.wbp", "WildBug WBP", "WildBug", ".wbp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARCFORM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x24 || l.MaxProbeBytes < 0x20 || !Magic(s, "ARCFORM"u8) || !Magic(s, " WBUG "u8, 8))

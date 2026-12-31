@@ -12,6 +12,8 @@ public sealed class Glib2G2ArchiveFormat()
 {
     private const int HeaderSize = 0x5C;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < HeaderSize || source.Length < HeaderSize)

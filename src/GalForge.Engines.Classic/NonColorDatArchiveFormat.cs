@@ -926,6 +926,8 @@ public sealed class NonColorDatArchiveFormat()
     private const int RecordSize = 21;
     private const int MaxProbeEntries = 4;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < HeaderSize + RecordSize || source.Length < HeaderSize + RecordSize)

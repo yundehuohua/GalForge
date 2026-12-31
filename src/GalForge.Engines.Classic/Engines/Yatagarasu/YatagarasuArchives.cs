@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 // Yatagarasu PKG
 public sealed class YatagarasuPkgArchiveFormat() : ClassicArchive("archive.yatagarasu.pkg", "Yatagarasu PKG", "Yatagarasu", ".pkg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x110 || l.MaxProbeBytes < 0x110) return false;
@@ -73,6 +75,8 @@ public sealed class YatagarasuPkg2ArchiveFormat()
         }
         return keys;
     }
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

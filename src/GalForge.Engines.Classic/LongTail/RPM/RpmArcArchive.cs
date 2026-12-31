@@ -9,6 +9,8 @@ internal sealed class RpmArcArchive() : LongTailArchive("RPM", "ARC", ".arc")
     private sealed record RpmScheme(string Keyword, int NameLength, int IndexOffset);
     private sealed record RpmEntry(string Name, long Offset, long Size, long Unpacked, bool Packed);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 4 + MinEntryLength)) return false;

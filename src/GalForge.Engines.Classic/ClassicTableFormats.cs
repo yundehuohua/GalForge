@@ -53,6 +53,10 @@ internal sealed class ClassicTableFormat(
         return (table, count, relative, floor);
     }
 
+    public override FormatProbeHints ProbeHints => magic.Length == 0 ? FormatProbeHints.ByExtension
+        : tag == "ARC0" ? new(MagicDwordsLE: [U32(magic, 0), U32("TFA0"u8, 0)])
+        : FormatProbeHints.FromMagic(magic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < Math.Max(countAt + 4, magic.Length) || s.Length < countAt + (shortCount ? 2 : 4)) return false;

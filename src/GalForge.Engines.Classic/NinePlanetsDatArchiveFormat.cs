@@ -18,6 +18,8 @@ public sealed class NinePlanetsDatArchiveFormat()
 
     private static ReadOnlySpan<byte> ArchiveMagic => "ARCHIVE\0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits) =>
         Extension(name) && TryFindHeader(source, limits, out _, out _, out _, out _);
 

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class AnkhGrpArchive()
     : ClassicArchive("archive.ankh.grp", "Ankh / Ice Soft GRP", "Ankh", ".grp", ".bin", ".dat", ".vc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 16)) return false;

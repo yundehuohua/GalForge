@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class TamamoPckArchive()
     : LongTailArchive("Tamamo", "PCK", ".pck")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PACK_FILE001"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 0x14 || !Magic(s, "PACK_FILE001"u8)) return false;

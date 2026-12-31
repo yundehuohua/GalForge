@@ -55,6 +55,8 @@ internal sealed class ClassicMt19937
 internal sealed class TanakaArcGArchive()
     : ClassicFormat("archive.tanaka.arcg", "Tanaka Tatsuhiro ARCG", "Tanaka", ".arc", ".bmx", ".scb", ".vpk"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARCG"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x16 || l.MaxProbeBytes < 0x16) return false;

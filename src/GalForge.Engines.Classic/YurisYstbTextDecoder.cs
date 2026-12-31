@@ -37,6 +37,8 @@ public sealed class YurisYstbTextDecoder()
 
     private readonly record struct TextEntry(int Offset, string Label, string Text);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || s.Length < HeaderSize || limits.MaxProbeBytes < HeaderSize) return false;

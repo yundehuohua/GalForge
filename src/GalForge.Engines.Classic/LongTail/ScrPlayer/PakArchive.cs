@@ -10,6 +10,8 @@ internal sealed class ScrPlayerPakArchive()
         0x8457306Eu, 0x72694F5Cu, 0x30423067u, 0x0000308Bu
     ];
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("pack"u8, 0), U32("pac2"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 8) return false;

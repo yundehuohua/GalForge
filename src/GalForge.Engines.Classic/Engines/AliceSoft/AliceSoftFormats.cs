@@ -9,6 +9,8 @@ public sealed class AliceAfaArchiveFormat()
     private static readonly byte[] AffKey =
         [0xC8, 0xBB, 0x8F, 0xB7, 0xED, 0x43, 0x99, 0x4A, 0xA2, 0x7E, 0x5B, 0xB0, 0x68, 0x18, 0xF8, 0x88];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AFAH"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 0x2C && Magic(s, "AFAH"u8) && Magic(s, "AlicArch"u8, 8) && Magic(s, "INFO"u8, 0x1C) &&
         s.ReadUInt32LE(0x10) is 1 or 2 &&
@@ -56,6 +58,8 @@ public sealed class AliceAfaArchiveFormat()
 // AliceSoft ALK0
 public sealed class AliceAlkArchiveFormat() : ClassicArchive("archive.alicesoft.alk", "AliceSoft ALK", "AliceSoft", ".alk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ALK0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 8 || !Magic(s, "ALK0"u8)) return false;
@@ -84,6 +88,8 @@ public sealed class AliceAlkArchiveFormat() : ClassicArchive("archive.alicesoft.
 // AliceSoft AAR
 public sealed class AliceAarArchiveFormat() : ClassicArchive("archive.alicesoft.aar", "AliceSoft AAR", "AliceSoft", ".aar", ".red")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AAR\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x1C || l.MaxProbeBytes < 12 || !Magic(s, "AAR\0"u8)) return false;
@@ -137,6 +143,8 @@ public sealed class AliceAarArchiveFormat() : ClassicArchive("archive.alicesoft.
 
 public sealed class AliceDcfImageDecoder() : ClassicImage("image.alice.dcf", "AliceSoft DCF", "AliceSoft", ".dcf", ".pcf")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x20666364u, 0x20666370u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x1C || s.Length < 0x1C) return false;

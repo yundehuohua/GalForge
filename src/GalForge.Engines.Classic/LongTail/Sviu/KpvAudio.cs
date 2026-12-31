@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class SviuKpv() : LongTailAudio("Sviu", "KPV", ".kpv")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("KPV0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 36 && s.Length >= 58 && Magic(s, "KPV0"u8) && s.ReadInt32LE(8) == 4 &&
         s.ReadUInt32LE(4) is >= 58 and var p && p < s.Length && s.ReadUInt16LE(22) is 1 or 2 &&

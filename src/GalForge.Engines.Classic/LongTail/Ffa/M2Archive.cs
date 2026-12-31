@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class FfaM2() : LongTailArchive("Ffa", "M2", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("M2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 32 || s.Length < 52 ||

@@ -7,6 +7,8 @@ public sealed class FosterC24ArchiveFormat()
 {
     private const uint C24Magic = 0x00343243u; // "C24\0"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [C24Magic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12) return false;
@@ -56,6 +58,8 @@ public sealed class FosterC25ArchiveFormat()
 {
     private const uint C25Magic = 0x00353243u; // "C25\0"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [C25Magic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12) return false;
@@ -72,6 +76,8 @@ public sealed class FosterC25ArchiveFormat()
 public sealed class FosterFa2ArchiveFormat()
     : ClassicArchive("archive.foster.fa2", "Foster FA2 Archive", "Foster", ".fa2")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00324146u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 || l.MaxProbeBytes < 0x10) return false;
@@ -129,6 +135,8 @@ public sealed class FosterFa2ArchiveFormat()
 public sealed class FosterC24ImageDecoder()
     : ClassicImage("image.foster.c24", "Foster C24 Image", "Foster", ".c24")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00343243u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12) return false;
@@ -146,6 +154,8 @@ public sealed class FosterC24ImageDecoder()
 public sealed class FosterC25ImageDecoder()
     : ClassicImage("image.foster.c25", "Foster C25 Image", "Foster", ".c25")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x00353243u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 12) return false;

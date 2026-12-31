@@ -22,6 +22,8 @@ internal sealed class ElfHiz(bool composite) : ClassicImage(composite ? "image.e
         return (p + 76, end, w, h);
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(composite ? "hip\0"u8 : "hiz\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 48 || s.Length < 77 || !Magic(s, composite ? "hip\0"u8 : "hiz\0"u8)) return false;

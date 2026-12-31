@@ -5,6 +5,8 @@ internal sealed class PspGimImage() : ClassicImage("image.psp.gim", "PSP GIM", "
     private readonly record struct Section(long Start, long End, int Format);
     private sealed record Layout(bool Little, int Width, int Height, int Bits, bool Tiled, Section Image, Section? Palette);
 
+    public override FormatProbeHints ProbeHints => new(MagicWordsLE: [0x494D, 0x4947]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 48 || s.Length < 64 || (!Magic(s, "MIG"u8) && !Magic(s, "GIM"u8))) return false;

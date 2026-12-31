@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class ScoopApgArchive() : ClassicArchive("archive.scoop.apg", "Scoop APG", "Scoop", ".apg", ".wax", ".six")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 9 || l.MaxProbeBytes < 9) return false;
@@ -29,6 +31,8 @@ internal sealed class ScoopApgArchive() : ClassicArchive("archive.scoop.apg", "S
 
 internal sealed class ScoopGxArchive() : ClassicArchive("archive.scoop.gx", "Scoop PARROT", "Scoop", ".gx", ".fx", ".vx")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PARROT1.0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 16 || !Magic(s, "PARROT1.0"u8)) return false;
@@ -58,6 +62,8 @@ internal sealed class ScoopGxArchive() : ClassicArchive("archive.scoop.gx", "Sco
 
 internal sealed class TanakaVpkArchive() : ClassicArchive("archive.tanaka.vpk", "Tanaka VPK", "Tanaka", ".vpk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("VPK"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 16 || !Magic(s, "VPK"u8) || s.ReadUInt8(3) is not (48 or 49)) return false;
@@ -89,6 +95,8 @@ internal sealed class TanakaVpkArchive() : ClassicArchive("archive.tanaka.vpk", 
 
 internal sealed class TanakaMbfArchive() : ClassicArchive("archive.tanaka.mbf", "Tanaka MBF", "Tanaka", ".mbf")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("MBF0"u8, 0), U32("MBF1"u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 13 || (!Magic(s, "MBF0"u8) && !Magic(s, "MBF1"u8))) return false;
@@ -123,6 +131,8 @@ internal sealed class IndexedOffsetArchive(bool hypatia) : ClassicArchive(
 {
     private readonly int offsets = hypatia ? 0x2000 : 0x8000;
     private readonly int header = hypatia ? 0x2800 : 0xc000;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -168,6 +178,8 @@ internal sealed class DigitalWorksPackage(bool single) : ClassicArchive(
     single ? "archive.digitalworks.lzs" : "archive.digitalworks.ps2", single ? "DigitalWorks LZS" : "DigitalWorks PS2 PAC",
     "DigitalWorks", single ? ".lzs" : ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(single ? "LZS\0"u8 : "PAC\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 13 || s.Length < 13) return false;
@@ -232,6 +244,8 @@ internal sealed class DigitalWorksPackage(bool single) : ClassicArchive(
 internal sealed class ExternalIndexArchive(string engine, string tag, string indexExtension)
     : ClassicFormat($"archive.{engine.ToLowerInvariant()}.{tag.ToLowerInvariant()}", $"{engine} {tag}", engine, "." + tag.ToLowerInvariant()), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !Extension(name)) return false;
@@ -335,6 +349,8 @@ internal sealed class ExternalIndexArchive(string engine, string tag, string ind
 
 internal sealed class HypatiaLpgImage() : ClassicImage("image.hypatia.lpg", "Hypatia LPG", "Hypatia", ".lpg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length <= 1052 || l.MaxProbeBytes < 24 || s.ReadUInt32LE(0) != 1) return false;

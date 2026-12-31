@@ -107,6 +107,8 @@ internal sealed class TmrHiroPacArchive()
         return items.Count > 0;
     }
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         Extension(name) && TryReadItems(name, s, l, CancellationToken.None, out _);
 

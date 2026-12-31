@@ -7,6 +7,8 @@ public sealed class RealLivePdtImageDecoder() : ClassicImage("image.reallive.pdt
 {
     private static ReadOnlySpan<byte> PdtMagic => "PDT1"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(PdtMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x20 || s.Length < 0x20 || !Magic(s, PdtMagic))

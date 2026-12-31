@@ -143,6 +143,8 @@ internal sealed class TanakaSmvArchive()
 {
     private const uint Tx04Magic = 0x34305854u;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("SMV1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x460 || l.MaxProbeBytes < 0x54 || !Magic(s, "SMV1"u8)) return false;

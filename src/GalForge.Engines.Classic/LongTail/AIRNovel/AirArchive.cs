@@ -10,6 +10,8 @@ internal sealed class AirNovelAirArchive()
 {
     private sealed record AirEntryInfo(string ZipName, string DisplayName, long CompressedSize, long UnpackedSize, bool IsEncrypted);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 30 || l.MaxProbeBytes < 4) return false;

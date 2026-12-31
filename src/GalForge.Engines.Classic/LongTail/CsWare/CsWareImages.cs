@@ -91,6 +91,8 @@ internal sealed class CsWareB5Image()
 internal sealed class CsWareBpcImage()
     : ClassicImage("image.csware.bpc", "C's ware BPC Bitmap", "CsWare", ".bpc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x30 || l.MaxProbeBytes < 0x10) return false;
@@ -263,6 +265,8 @@ internal sealed class CsWareGdtImage()
     : ClassicImage("image.csware.gdt", "AGS / C's ware GDT Image", "CsWare", ".gdt")
 {
     private const uint Da1Magic = 0x00314144u; // "DA1\0"
+
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [Da1Magic]);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class EmicPackArchive()
     : ClassicArchive("archive.emic.pack", "Emic PACK", "Emic", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x38 || l.MaxProbeBytes < 0x38 || !Magic(s, "PACK"u8))

@@ -10,6 +10,9 @@ internal sealed class ArtdinkImage(string tag)
 
     private sealed record Layout(int Width, int Height, IReadOnlyList<Strip> Strips);
 
+    public override FormatProbeHints ProbeHints =>
+        tag == "TEX" ? FormatProbeHints.FromMagic("TEX "u8) : FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 28 || l.MaxProbeBytes < 28) return false;

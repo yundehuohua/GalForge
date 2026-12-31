@@ -4,6 +4,8 @@ public sealed class AliceAldArchiveFormat() : ClassicArchive("archive.alicesoft.
 {
     protected override bool AllowEmptyArchive => true;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Extension(name) && s.Length >= 528 && limits.MaxProbeBytes >= 8 && (s.Length - 16) % 256 == 0 &&
         Magic(s, "NL\x01\0\x10\0\0\0"u8, s.Length - 16);
@@ -45,6 +47,8 @@ public sealed class AliceAldArchiveFormat() : ClassicArchive("archive.alicesoft.
 
 public sealed class FpkArchiveFormat() : ClassicArchive("archive.fpk.chunked", "fPK", "fPK", ".pk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("fPK "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 64 && limits.MaxProbeBytes >= 12 && Magic(s, "fPK "u8) && Magic(s, "cLST"u8, 8) && s.ReadUInt32LE(4) == s.Length;
 
@@ -77,6 +81,8 @@ public sealed class EntisNoaArchiveFormat() : ClassicArchive("archive.entis.noa"
     private const int MaxDirDepth = 32;
     private const string PasswordKeyName = "entis_noa_password";
     private readonly record struct DirFrame(long BaseOffset, long DataOffset, long DataLength, string Prefix, int Depth);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Entis\x1a"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 84 && limits.MaxProbeBytes >= 72 &&

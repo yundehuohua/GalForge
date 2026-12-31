@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class LambdaClsImage()
     : ClassicImage("image.lambda.cls", "Lambda CLS Image", "Lambda", ".cls")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CLS_TEXFILE"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x70 || l.MaxProbeBytes < 0x18 || !Magic(s, "CLS_TEXFILE"u8)) return false;

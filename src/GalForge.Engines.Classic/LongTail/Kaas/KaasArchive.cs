@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class KaasPdArchive()
     : ClassicArchive("archive.kaas.pd", "KAAS PD Archive", "Kaas", ".pd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || Wave7Batch1Helper.IsAllZeroOrStandardMagic(s, l)) return false;

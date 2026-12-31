@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 // CatSystem2 ZT
 public sealed class CatSystemZtArchiveFormat() : ClassicArchive("archive.catsystem2.zt", "CatSystem2 ZT", "CatSystem2", ".zt")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x11C || l.MaxProbeBytes < 0x11C) return false;
@@ -82,6 +84,8 @@ public sealed class CatSystemZtArchiveFormat() : ClassicArchive("archive.catsyst
 public sealed class CatSystemBinV1ArchiveFormat()
     : ClassicArchive("archive.catsystem.binv1", "CatSystem BinV1", "CatSystem", ".bin")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x40674461u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 10 || s.ReadUInt32LE(0) != 0x40674461u) return false;
@@ -138,6 +142,8 @@ public sealed class CatSystemDatArchiveFormat()
     : ClassicArchive("archive.catsystem.dat", "CatSystem CsPack", "CatSystem", ".dat")
 {
     private const string Alphabet = "_0123456789abcdefghijklmnopqrstuvwxyz_";
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CsPack"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -218,6 +224,8 @@ public sealed class CatSystemDatArchiveFormat()
 public sealed class CatSystemPidaV1ArchiveFormat()
     : ClassicArchive("archive.catsystem.pidav1", "CatSystem PidaV1", "CatSystem")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x6DF22373u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 24 || l.MaxProbeBytes < 10 || s.ReadUInt32LE(0) != 0x6DF22373u) return false;

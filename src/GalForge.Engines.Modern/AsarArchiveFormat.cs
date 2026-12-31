@@ -11,11 +11,12 @@ namespace GalForge.Engines.Modern;
 /// Validates required size/offset fields strictly, rejects symbolic links, uses overflow-safe subtraction,
 /// and disposes intermediate entry leases on stream creation.
 /// </summary>
-public sealed class AsarArchiveFormat : IArchiveFormat
+public sealed class AsarArchiveFormat : IArchiveFormat, IFormatProbeHints
 {
     public string FormatId => "archive.asar";
     public string DisplayName => "Electron / TyranoScript ASAR Archive";
     public string EngineFamily => "Electron / TyranoScript";
+    public FormatProbeHints ProbeHints => new(MagicDwordsLE: [4], MinLength: 16);
     public IReadOnlyList<string> KnownExtensions => [".asar"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

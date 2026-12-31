@@ -40,6 +40,8 @@ internal static class MaiRle
 internal sealed class MaiArcArchive()
     : ClassicArchive("archive.mai.mai", "MAI Archive", "MAI", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MAI\n"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x10 || !Magic(s, "MAI\n"u8))
@@ -105,6 +107,8 @@ internal sealed class MaiArcArchive()
 internal sealed class MaiCmImage()
     : ClassicImage("image.mai.cm", "MAI CM Image", "MAI", ".cmp")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20 || !Magic(s, "CM"u8))
@@ -191,6 +195,8 @@ internal sealed class MaiCmImage()
 internal sealed class MaiAmImage()
     : ClassicImage("image.mai.am", "MAI AM Image", "MAI", ".amp", ".ami")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AM"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x30 || l.MaxProbeBytes < 0x30 || !Magic(s, "AM"u8))
@@ -311,6 +317,8 @@ internal sealed class MaiAmImage()
 internal sealed class MaiMaskImage()
     : ClassicImage("image.mai.msk", "MAI MSK Image", "MAI", ".msk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 0x410))

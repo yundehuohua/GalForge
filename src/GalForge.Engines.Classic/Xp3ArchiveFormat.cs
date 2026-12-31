@@ -32,6 +32,8 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         Xp3Hxv4Descriptor? Hxv4,
         byte[]? Hxv4Payload);
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("XP3\r"u8) with { MinLength = 19 };
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 19 && limits.MaxProbeBytes >= 11 && Magic(s, [88, 80, 51, 13, 10, 32, 10, 26, 139, 103, 1]);
 

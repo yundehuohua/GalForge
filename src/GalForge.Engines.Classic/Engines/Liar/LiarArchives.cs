@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class LiarXflArchiveFormat()
     : ClassicArchive("archive.liar.xfl", "Liar-soft XFL", "Liar-soft", ".xfl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LB\x01\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < 52 || !Magic(s, "LB\x01\0"u8)) return false;
@@ -84,6 +86,8 @@ public sealed class LiarXflArchiveFormat()
 // Liar-soft LWG
 public sealed class LiarLwgArchiveFormat() : ClassicArchive("archive.liar.lwg", "Liar-soft LWG", "Liar-soft", ".lwg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic([0x4C, 0x47, 0x01, 0x00]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 28 || l.MaxProbeBytes < 24 || !Magic(s, [0x4C, 0x47, 0x01, 0x00])) return false;

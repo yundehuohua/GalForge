@@ -49,6 +49,8 @@ internal static class ScenePlayerCodec
 internal sealed class ScenePlayerPmaArchive()
     : ClassicFormat("archive.sceneplayer.pma", "ScenePlayer PMA", "ScenePlayer", ".pma"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !ScenePlayerCodec.HasXorZlibHeader(s, l)) return false;
@@ -110,6 +112,8 @@ internal sealed class ScenePlayerPmaArchive()
 internal sealed class ScenePlayerPmxArchive()
     : ClassicFormat("archive.sceneplayer.pmx", "ScenePlayer PMX", "ScenePlayer", ".pmx"), IArchiveFormat
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !ScenePlayerCodec.HasXorZlibHeader(s, l)) return false;

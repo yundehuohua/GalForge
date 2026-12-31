@@ -13,11 +13,12 @@ namespace GalForge.Engines.Modern;
 /// Preserves multi-segment entries and enforces aggregate prefix/extraction budgets.
 /// Uses SafePickleReader (non-executing primitive-only VM).
 /// </summary>
-public sealed class RenPyRpaArchiveFormat : IArchiveFormat
+public sealed class RenPyRpaArchiveFormat : IArchiveFormat, IFormatProbeHints
 {
     public string FormatId => "archive.renpy.rpa";
     public string DisplayName => "Ren'Py RPA Archive (v2.0 / v3.0)";
     public string EngineFamily => "Ren'Py";
+    public FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("RPA-"u8) with { MinLength = 25 };
     public IReadOnlyList<string> KnownExtensions => [".rpa"];
 
     public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)

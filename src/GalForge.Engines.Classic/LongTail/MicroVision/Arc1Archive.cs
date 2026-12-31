@@ -7,6 +7,8 @@ internal sealed class MicroVisionArc1Archive()
     private const uint HeaderStep = 0x0C;
     private const uint IndexStep = 7;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARC1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x40 || l.MaxProbeBytes < 0x32 || !Magic(s, "ARC1"u8)) return false;

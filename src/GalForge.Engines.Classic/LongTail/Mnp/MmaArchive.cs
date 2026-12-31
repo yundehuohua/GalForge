@@ -12,6 +12,8 @@ internal sealed class MnpMmaArchive()
         0x77, 0x81, 0x4D, 0x79, 0x29, 0x69, 0x45, 0x6B, 0x79, 0x7A, 0x68, 0x2D, 0x69, 0x66, 0x29, 0x39
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARC!"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x28 || l.MaxProbeBytes < 0x14 || !Magic(s, "ARC!"u8)) return false;

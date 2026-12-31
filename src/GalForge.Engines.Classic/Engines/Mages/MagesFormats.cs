@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 // MAGES FARC
 public sealed class MagesFarcArchiveFormat() : ClassicArchive("archive.mages.farc", "MAGES FARC", "MAGES / 5pb.", ".dat", ".farc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FARC"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 56 || l.MaxProbeBytes < 24 || !Magic(s, "FARC"u8)) return false;
@@ -42,6 +44,8 @@ public sealed class MagesFarcArchiveFormat() : ClassicArchive("archive.mages.far
 // MAGES GPDA
 public sealed class MagesGpdaArchiveFormat() : ClassicArchive("archive.mages.gpda", "MAGES GPDA", "MAGES / 5pb.", ".dat", ".gpda")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GPDA"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 36 || l.MaxProbeBytes < 16 || !Magic(s, "GPDA"u8)) return false;
@@ -74,6 +78,8 @@ public sealed class MagesGpdaArchiveFormat() : ClassicArchive("archive.mages.gpd
 // MAGES ARC20
 public sealed class MagesArc20ArchiveFormat() : ClassicArchive("archive.mages.arc20", "MAGES ARC20", "MAGES / 5pb.", ".arc", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ARC "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 32 || l.MaxProbeBytes < 12 || !Magic(s, "ARC "u8)) return false;
@@ -115,6 +121,8 @@ public sealed class MagesGtfArchiveFormat()
     : ClassicArchive("archive.mages.gtf", "MAGES GTF", "MAGES / 5pb.", ".gtf")
 {
     private static readonly byte[] GtfMagic = [0x02, 0x02, 0x00, 0xFF];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(GtfMagic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -173,6 +181,8 @@ public sealed class MagesLayArchiveFormat()
 
     private sealed record LayerInfo(uint Id, int First, int Count);
     private sealed record TileCoord(float TargetX, float TargetY, float SourceX, float SourceY);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {

@@ -222,6 +222,8 @@ internal static class AilIndexHelper
 internal sealed class AilLnk2Archive()
     : ClassicArchive("archive.ail.lnk2", "Ail LNK2", "Ail", ".dat", ".lnk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("LNK2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 12 || l.MaxProbeBytes < 8 || !Magic(s, "LNK2"u8)) return false;
@@ -243,6 +245,8 @@ internal sealed class AilLnk2Archive()
 internal sealed class AilDatArchive()
     : ClassicArchive("archive.ail.dat", "Ail DAT", "Ail", ".dat", ".snl")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 12)) return false;

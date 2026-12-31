@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class AdvScripterPakArchive()
     : ClassicArchive("archive.advscripter.md002", "ADVScripter MD002", "AdvScripter", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MD002"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x58 || l.MaxProbeBytes < 0x28 || !Magic(s, "MD002"u8) || !Magic(s, "00V"u8, 0x21))

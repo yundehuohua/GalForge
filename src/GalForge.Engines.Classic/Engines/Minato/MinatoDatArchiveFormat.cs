@@ -14,6 +14,8 @@ public sealed class MinatoDatArchiveFormat()
     private static bool IsPlausibleUnpackedField(uint val, long maxLen) =>
         val <= maxLen + 0xFFL || (~val) <= maxLen + 0xFFL;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || l.MaxProbeBytes < HeaderSize + RecordSize || s.Length < HeaderSize + RecordSize)

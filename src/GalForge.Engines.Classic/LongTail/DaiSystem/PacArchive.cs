@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 internal sealed class DaiSystemPacArchive()
     : ClassicArchive("archive.daisystem.pac", "DAI System PAC", "DaiSystem", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DAI_SYSTEM_01000"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x16 || !Magic(s, "DAI_SYSTEM_01000"u8)) return false;

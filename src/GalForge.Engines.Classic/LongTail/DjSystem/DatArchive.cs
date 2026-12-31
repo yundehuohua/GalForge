@@ -11,6 +11,8 @@ internal sealed partial class DjSystemDatArchive()
     [GeneratedRegex(@"^(\S+)\t(\d+)\s*\t(\d+)\s*$")]
     private static partial Regex IndexEntryRegex();
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(HeaderMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 32 || l.MaxProbeBytes < HeaderMagic.Length || !Magic(s, HeaderMagic))

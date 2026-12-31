@@ -5,6 +5,8 @@ internal sealed class UMeSoftPkArchive()
     : ClassicArchive("archive.umesoft.pk", "U-Me Soft PK", "UMeSoft",
         ".pk", ".gpk", ".tpk", ".wpk", ".mpk", ".pk0", ".pka", ".pkb", ".pkc", ".pkd", ".pke", ".pkf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 20)) return false;

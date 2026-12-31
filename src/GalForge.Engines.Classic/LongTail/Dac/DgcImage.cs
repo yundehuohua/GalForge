@@ -8,6 +8,8 @@ internal sealed class DacDgcImage()
     private const uint FlagAlphaChannel = 0x04000000u;
     private const uint FlagUseDictionary = 0x02000000u;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [DgcMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 14 || l.MaxProbeBytes < 12 || s.ReadUInt32LE(0) != DgcMagic) return false;

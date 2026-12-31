@@ -137,6 +137,8 @@ public sealed class UnrealPakArchiveFormat()
         ulong? PathHashSeed = null,
         string IndexType = "flat");
 
+    public override FormatProbeHints ProbeHints => new(RequiresKnownExtension: true, MinLength: MinFooterSize);
+
     public new FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits)
     {
         try

@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 // MOONSTONE PAK (DATA$TOP)
 public sealed class MoonstonePakArchiveFormat() : ClassicArchive("archive.moonstone.pak", "MOONSTONE PAK", "MOONSTONE", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("DATA$TOP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x80 || l.MaxProbeBytes < 0x3C || !Magic(s, "DATA$TOP"u8)) return false;
@@ -34,6 +36,8 @@ public sealed class MoonstonePakArchiveFormat() : ClassicArchive("archive.moonst
 // Active Soft ADPACK32
 public sealed class ActiveSoftAdpack32ArchiveFormat() : ClassicArchive("archive.activesoft.adpack32", "ActiveSoft ADPACK32", "ActiveSoft", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ADPACK32"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x50 || l.MaxProbeBytes < 16 || !Magic(s, "ADPACK32"u8)) return false;
@@ -63,6 +67,8 @@ public sealed class ActiveSoftAdpack32ArchiveFormat() : ClassicArchive("archive.
 // Debonosu Works PAK
 public sealed class DebonosuPakArchiveFormat() : ClassicArchive("archive.debonosu.pak", "Debonosu Works PAK", "Debonosu", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PAK\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x24 || l.MaxProbeBytes < 12 || !Magic(s, "PAK\0"u8)) return false;
@@ -148,6 +154,8 @@ public sealed class DebonosuPakArchiveFormat() : ClassicArchive("archive.debonos
 public sealed class KitsunemimiPakArchiveFormat()
     : ClassicArchive("archive.kitsunemimi.pak", "Kitsunemimi PAK", "Kitsunemimi", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FOXP"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0xC || l.MaxProbeBytes < 0xC) return false;

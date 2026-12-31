@@ -23,6 +23,8 @@ internal sealed class MaikaWv5() : LongTailAudio("Maika", "WV5", ".wv5", ".wav")
         0x53C9, 0x5904, 0x5E92, 0x6479, 0x6ABE, 0x7167, 0x787A, 0x7FFF,
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WV5A"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 18 && s.Length >= 20 && Magic(s, "WV5A"u8) &&
         s.ReadUInt16LE(4) is 1 or 2 && s.ReadUInt32LE(6) is >= 4000 and <= 192000 &&

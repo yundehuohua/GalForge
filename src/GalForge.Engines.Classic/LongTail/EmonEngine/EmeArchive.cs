@@ -6,6 +6,8 @@ internal sealed class EmonEngineEmeArchive()
 {
     private const int RecordSize = 0x60;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("RREDATA "u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x90 || l.MaxProbeBytes < 8 || !Magic(s, "RREDATA "u8)) return false;

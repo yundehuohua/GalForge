@@ -8,6 +8,8 @@ namespace GalForge.Engines.Classic;
 public sealed class PalettePak2ArchiveFormat()
     : ClassicArchive("archive.palette.pack2", "Palette PACK2", "Palette", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("\x05PACK2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 20 && Magic(s, "\x05PACK2"u8) &&
         s.ReadUInt32LE(6) is > 0 and var count && count <= limits.MaxEntryCount;
@@ -38,6 +40,8 @@ public sealed class PalettePak2ArchiveFormat()
 // Palette FilePack
 public sealed class PaletteFilePackArchiveFormat() : ClassicArchive("archive.palette.filepack", "Palette FilePack", "Palette", ".pak")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("FilePack"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x34 || l.MaxProbeBytes < 12 || !Magic(s, "FilePack"u8)) return false;
@@ -67,6 +71,8 @@ public sealed class PaletteFilePackArchiveFormat() : ClassicArchive("archive.pal
 public sealed class PaletteChrArchiveFormat()
     : ClassicArchive("archive.palette.chr", "Palette CHR", "Palette", ".chr")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("char"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 21 || l.MaxProbeBytes < 16 || !Magic(s, "char"u8)) return false;
@@ -214,6 +220,8 @@ public sealed class PalettePgaImageDecoder() : ClassicImage("image.palette.pga",
     private static ReadOnlySpan<byte> PgaMagic => "PGAP"u8;
     private static ReadOnlySpan<byte> PngMagic => [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
     private static ReadOnlySpan<byte> HeaderKey => "PGAECODE"u8;
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(PgaMagic);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

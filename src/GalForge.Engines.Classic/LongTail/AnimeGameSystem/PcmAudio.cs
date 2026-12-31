@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class AnimePcm() : LongTailAudio("AnimeGameSystem", "PCM", ".pcm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WAV"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         s.Length > 4 && l.MaxProbeBytes >= 4 && Magic(s, "WAV"u8) && (s.ReadUInt8(3) & 0xfe) is 4 or 6 or 10;
 

@@ -4,6 +4,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class HypatiaHyPackArchive() : LongTailArchive("Hypatia", "HyPack", ".pak", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("HyPack"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 || l.MaxProbeBytes < 0x10 || !Magic(s, "HyPack"u8)) return false;

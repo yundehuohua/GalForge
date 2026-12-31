@@ -128,6 +128,8 @@ internal sealed class MebiusKoeAudio()
         },
     };
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x2C || l.MaxProbeBytes < 0x14) return false;
@@ -170,6 +172,8 @@ internal sealed class MebiusKoeAudio()
 internal sealed class MebiusMcgImage()
     : ClassicImage("image.mebius.mcg", "Mebius MCG Image", "Mebius", ".mcg", ".msk")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MCG"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 || l.MaxProbeBytes < 0x10 || !Magic(s, "MCG"u8)) return false;

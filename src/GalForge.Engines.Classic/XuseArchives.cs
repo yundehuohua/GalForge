@@ -266,6 +266,8 @@ public sealed class XuseXarcArchiveFormat()
     private const int MinProbeBytes = 8;
     private const int EntryHeaderSize = 0x20;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < MinProbeBytes || source.Length < 10)
@@ -404,6 +406,8 @@ public sealed class XuseGafArchiveFormat()
     private const ushort SupportedVersion = 0x0300;
     private const uint MaxChunksPerEntry = 1024;
     private const string KeyParameterName = "xuse_gaf_key";
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource source, ResourceLimits limits)
     {

@@ -24,6 +24,8 @@ public sealed class EscudeArcArchiveFormat()
     private static readonly Encoding Gb18030 = CodePagesEncodingProvider.Instance.GetEncoding(
         54936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback)!;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ESC-ARC"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (s.Length < V1HeaderSize || !Magic(s, "ESC-ARC"u8))

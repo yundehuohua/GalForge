@@ -7,6 +7,8 @@ internal sealed class TechGianBinArchive()
     private const uint RfilMagic = 0x4C494652u; // "RFIL"
     private const int RecordSize = 0x40;
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [RfilMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x10 + RecordSize || l.MaxProbeBytes < 0x10 || s.ReadUInt32LE(0) != RfilMagic) return false;

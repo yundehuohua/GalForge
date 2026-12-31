@@ -5,6 +5,8 @@ namespace GalForge.Engines.Classic;
 public sealed class StudioEgoDatArchiveFormat()
     : ClassicArchive("archive.ego.dat1", "Studio e.go! DAT Archive v1", "StudioEgo", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x18 || l.MaxProbeBytes < 0x18) return false;
@@ -60,6 +62,8 @@ public sealed class StudioEgoDatArchiveFormat()
 public sealed class StudioEgoOldDatArchiveFormat()
     : ClassicArchive("archive.ego.dat0", "Studio e.go! DAT Archive v0", "StudioEgo", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 0x18 || l.MaxProbeBytes < 0x18) return false;
@@ -113,6 +117,8 @@ public sealed class StudioEgoOldDatArchiveFormat()
 public sealed class StudioEgoPak0ArchiveFormat()
     : ClassicArchive("archive.ego.pak0", "Studio e.go! PAK0 Archive", "StudioEgo", ".dat", ".pak")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x304B4150u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x10) return false;
@@ -227,6 +233,8 @@ public sealed class StudioEgoPak0ArchiveFormat()
 public sealed class StudioEgoAntImageDecoder()
     : ClassicImage("image.ego.ant", "Studio e.go! ANT Bitmap", "StudioEgo", ".ant")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x49544E41u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x18) return false;

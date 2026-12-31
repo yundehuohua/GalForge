@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class KidPrtImageDecoder() : ClassicImage("image.kid.prt", "KID PRT", "KID", ".prt", ".cps")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PRT\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 20 && s.Length >= 20 && Magic(s, "PRT\0"u8)
         && s.ReadUInt16LE(4) is 101 or 102 && s.ReadUInt16LE(6) is 8 or 24 or 32
@@ -129,6 +131,8 @@ public sealed class KidPackedImageDecoder() : ClassicImage("image.kid.packed", "
     private static readonly KidBipImageDecoder Bip = new();
 
     private static bool IsBipName(string name) => Path.GetExtension(name).Equals(".bip", StringComparison.OrdinalIgnoreCase);
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {

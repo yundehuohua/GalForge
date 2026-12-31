@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class MajiroArcArchiveFormat() : ClassicArchive("archive.majiro.arc", "Majiro ARC", "Majiro", ".arc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MajiroArcV"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 28 && limits.MaxProbeBytes >= 16 && Magic(s, "MajiroArcV"u8) && s.ReadUInt8(10) is >= 49 and <= 51 &&
         Magic(s, ".000\0"u8, 11);
@@ -30,6 +32,8 @@ public sealed class MajiroArcArchiveFormat() : ClassicArchive("archive.majiro.ar
 
 public sealed class YukaYkcArchiveFormat() : ClassicArchive("archive.yuka.ykc", "Yuka YKC", "Yuka", ".ykc", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("YKC001\0\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 44 && limits.MaxProbeBytes >= 12 && Magic(s, "YKC001\0\0"u8) && s.ReadUInt32LE(8) == 24;
 
@@ -67,6 +71,8 @@ public sealed class YukaYkcArchiveFormat() : ClassicArchive("archive.yuka.ykc", 
 public sealed class GameDatArchiveFormat() : ClassicArchive("archive.gamedat.pac2", "GAMEDAT PACK / PAC2", "GAMEDAT", ".dat", ".pak")
 {
     private static ReadOnlySpan<byte> EncryptedTextSig => [0x95, 0x6B, 0x3C, 0x9D, 0x63];
+
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("GAME"u8);
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 40 && limits.MaxProbeBytes >= 12 &&
@@ -112,6 +118,8 @@ public sealed class GameDatArchiveFormat() : ClassicArchive("archive.gamedat.pac
 
 public sealed class CrmArchiveFormat() : ClassicArchive("archive.circus.crm", "Circus CRXB", "Circus", ".crm")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("CRXB"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         s.Length >= 48 && limits.MaxProbeBytes >= 8 && Magic(s, "CRXB"u8) && s.ReadUInt32LE(4) == 1;
 
@@ -143,6 +151,8 @@ public sealed class CrmArchiveFormat() : ClassicArchive("archive.circus.crm", "C
 public sealed class NScripterArchiveFormat() : ClassicArchive(
     "archive.nscripter", "NScripter NSA / SAR", "NScripter / ONScripter", ".nsa", ".sar")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         return Extension(name) && s.Length >= 16 && limits.MaxProbeBytes >= 9 && Prefix(s, limits) >= 0;

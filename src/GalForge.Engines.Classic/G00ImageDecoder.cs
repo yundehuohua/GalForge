@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 public sealed class G00ImageDecoder() : ClassicImage("image.g00", "G00", "SiglusEngine", ".g00", ".g01", ".chg")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (!Extension(name) || limits.MaxProbeBytes < 14 || s.Length < 14)

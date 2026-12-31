@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class TriangleBmx() : LongTailArchive("Triangle", "BMX", ".bmx", ".wax", ".fx", ".gx")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !LongTailProbe.Possible(s, l, 12)) return false;
@@ -33,6 +35,8 @@ internal sealed class TriangleBmx() : LongTailArchive("Triangle", "BMX", ".bmx",
 
 internal sealed class TriangleTri() : ClassicImage("image.triangle.tri", "Triangle TRI", "Triangle", ".tri")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("TRIz"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l) =>
         l.MaxProbeBytes >= 8 && s.Length > 12 && Magic(s, "TRIz"u8) &&
         (s.ReadUInt32LE(4) ^ 0x65641538) is >= 54 and var length && length <= l.MaxMemoryCacheBytes;

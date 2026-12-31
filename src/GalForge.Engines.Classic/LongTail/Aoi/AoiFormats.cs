@@ -117,6 +117,8 @@ internal sealed class AoiBoxArchive()
 internal sealed class AoiMyArchive()
     : LongTailArchive("Aoi", "AOIMY", ".box")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AOIMY01\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 12 || !Magic(s, "AOIMY01\0"u8)) return false;
@@ -166,6 +168,8 @@ internal sealed class AoiMyUnicodeArchive()
     private static ReadOnlySpan<byte> HeaderMagic =>
         [(byte)'A', 0, (byte)'O', 0, (byte)'I', 0, (byte)'M', 0, (byte)'Y', 0, (byte)'0', 0, (byte)'1', 0, 0, 0];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(HeaderMagic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x16 || !Magic(s, HeaderMagic)) return false;
@@ -212,6 +216,8 @@ internal sealed class AoiMyUnicodeArchive()
 internal sealed class AoiAgfImage()
     : ClassicImage("image.aoi.agf", "Aoi AGF", "Aoi", ".agf")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AGF\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x80 || l.MaxProbeBytes < 0x80 || !Magic(s, "AGF\0"u8)) return false;

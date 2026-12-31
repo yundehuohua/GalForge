@@ -7,6 +7,8 @@ namespace GalForge.Engines.Classic;
 public sealed class HcSystemPakArchiveFormat()
     : ClassicArchive("archive.hcsystem.pak", "hcsystem PACK Archive", "HCSystem", ".pak")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x4B434150u]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0xC + 0x2C || l.MaxProbeBytes < 0xC) return false;
@@ -75,6 +77,8 @@ public sealed class HcSystemPakArchiveFormat()
 public sealed class HcSystemOpfImageDecoder()
     : ClassicImage("image.hcsystem.opf", "hcsystem OPF Image", "HCSystem", ".opf")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x2046504Fu]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x20 || l.MaxProbeBytes < 0x20) return false;

@@ -18,6 +18,8 @@ internal sealed class PrimelGbcImage()
         0x35, 0x3C, 0x3D, 0x36, 0x2F, 0x37, 0x3E, 0x3F,
     ];
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [GbcMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length <= 0x30 || l.MaxProbeBytes < 0x14 || s.ReadUInt32LE(0) != GbcMagic) return false;

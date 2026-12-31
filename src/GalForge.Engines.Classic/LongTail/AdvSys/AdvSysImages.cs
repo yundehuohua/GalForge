@@ -91,6 +91,8 @@ internal sealed class AdvSysGr2Image() : ClassicImage("image.advsys.gr2", "AdvSy
 
 internal sealed class AdvSysPolaImage() : ClassicImage("image.advsys.pola", "AdvSys Pola GR2", "AdvSys", ".gr2")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("*Pola"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 20 || l.MaxProbeBytes < 20 || !Magic(s, "*Pola"u8)) return false;

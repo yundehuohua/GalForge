@@ -2,6 +2,8 @@ namespace GalForge.Engines.Classic;
 
 internal sealed class VnSystemVfsArchive() : ClassicArchive("archive.vnsystem.vfs", "VnSystem VFS", "VnSystem", ".vfs")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("VFS File"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 16 || !Magic(s, "VFS File"u8)) return false;
@@ -64,6 +66,8 @@ internal sealed class VnSystemVfsArchive() : ClassicArchive("archive.vnsystem.vf
 
 internal sealed class AoiVfsArchive() : ClassicArchive("archive.aoi.vfs", "Aoi VF/VL", "Aoi", ".vfs")
 {
+    public override FormatProbeHints ProbeHints => new(MagicWordsLE: [0x4656, 0x4C56]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 16 || !(Magic(s, "VF"u8) || Magic(s, "VL"u8))) return false;
@@ -111,6 +115,8 @@ internal sealed class AoiVfsArchive() : ClassicArchive("archive.aoi.vfs", "Aoi V
 
 internal sealed class MyAdvPacArchive() : ClassicArchive("archive.myadv.pac", "MyAdv PAC", "MyAdv", ".pac")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 34 || l.MaxProbeBytes < 18) return false;
@@ -148,6 +154,8 @@ internal sealed class MyAdvPacArchive() : ClassicArchive("archive.myadv.pac", "M
 
 internal sealed class AdvSys3Archive() : ClassicArchive("archive.advsys.dat", "AdvSys3 DAT", "AdvSys", ".dat")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || !Path.GetFileName(name).StartsWith("arc", StringComparison.OrdinalIgnoreCase) ||
@@ -178,6 +186,8 @@ internal sealed class AdvSys3Archive() : ClassicArchive("archive.advsys.dat", "A
 
 internal sealed class AbelBinArchive() : ClassicArchive("archive.abel.bin", "Abel BIN", "Abel", ".bin")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 36 || l.MaxProbeBytes < 24 || s.ReadUInt32LE(0) != s.Length) return false;
@@ -207,6 +217,8 @@ internal sealed class AbelBinArchive() : ClassicArchive("archive.abel.bin", "Abe
 
 internal sealed class TanakaBmxArchive() : ClassicArchive("archive.tanaka.bmx", "Tanaka BMX", "Tanaka", ".bmx")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 48 || l.MaxProbeBytes < 48 || s.ReadUInt32LE(0) != s.Length) return false;
@@ -237,6 +249,8 @@ internal sealed class TanakaBmxArchive() : ClassicArchive("archive.tanaka.bmx", 
 internal sealed class MusicaFrames(bool sqz) : ClassicArchive(sqz ? "archive.musica.sqz" : "archive.musica.ani",
     sqz ? "Musica SQZ1" : "Musica ANI", "Musica", sqz ? ".sqz" : ".ani")
 {
+    public override FormatProbeHints ProbeHints => sqz ? FormatProbeHints.FromMagic("SQZ1"u8) : FormatProbeHints.None;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (l.MaxProbeBytes < 20 || s.Length < 20) return false;
@@ -327,6 +341,8 @@ internal sealed class MusicaFrames(bool sqz) : ClassicArchive(sqz ? "archive.mus
 
 internal sealed class FrontierPcArc() : ClassicArchive("archive.frontierworks.pcarc", "FrontierWorks PCARC", "FrontierWorks", ".pcarc")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("0100"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 480 || l.MaxProbeBytes < 24 || !Magic(s, "0100"u8)) return false;

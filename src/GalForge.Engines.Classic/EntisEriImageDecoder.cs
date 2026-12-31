@@ -3,6 +3,8 @@ namespace GalForge.Engines.Classic;
 /// <summary>Entis lossless and lossy (DCT/LOT) raster blocks with gamma, ERINA Huffman or adaptive arithmetic coding.</summary>
 public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "Entis ERI", "Entis GLS", ".eri", ".emi")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("Entis"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         limits.MaxProbeBytes >= 72 && s.Length >= 96 && Magic(s, "Entis\x1a"u8) &&
         (Magic(s, "Entis Rasterized Image"u8, 16) || Magic(s, "Moving Entis Image"u8, 16) || Magic(s, "EMSAC-Image"u8, 16)) &&

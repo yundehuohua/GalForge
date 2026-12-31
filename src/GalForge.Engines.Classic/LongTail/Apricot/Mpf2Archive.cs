@@ -7,6 +7,8 @@ internal sealed class ApricotMpf2Archive()
     private const int HeaderSize = 0x20;
     private const int FixedEntryHeader = 528;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("MPF2"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < HeaderSize + 6 || l.MaxProbeBytes < HeaderSize + 1 || !Magic(s, "MPF2"u8))

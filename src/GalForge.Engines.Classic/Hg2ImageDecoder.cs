@@ -10,6 +10,8 @@ public sealed class Hg2ImageDecoder() : ClassicImage("image.catsystem2.hg2", "HG
 {
     private static ReadOnlySpan<byte> Hg2Magic => "HG-2"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic(Hg2Magic);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
         if (limits.MaxProbeBytes < 0x30 || s.Length < 0x30 || !Magic(s, Hg2Magic))

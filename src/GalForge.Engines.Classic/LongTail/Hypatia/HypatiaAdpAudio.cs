@@ -23,6 +23,8 @@ internal sealed class HypatiaAdpAudio() : LongTailAudio("Hypatia", "ADP", ".adp"
         -1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8,
     ];
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("ADP1"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x11 || l.MaxProbeBytes < 0x10 || !Magic(s, "ADP1"u8)) return false;

@@ -13,6 +13,8 @@ public sealed class Glib2PgxImageDecoder() : ClassicImage("image.glib2.pgx", "GL
     private static ReadOnlySpan<byte> PgxMagic => "PGX\0"u8;
     private static ReadOnlySpan<byte> GmsMagic => "GMS\0"u8;
 
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
         Extension(name)
         && limits.MaxProbeBytes >= HeaderSize

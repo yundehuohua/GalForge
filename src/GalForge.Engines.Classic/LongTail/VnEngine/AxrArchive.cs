@@ -6,6 +6,8 @@ internal sealed class VnEngineAxrArchive()
 {
     private const uint AxrMagic = 0x65525841u; // "AXRe"
 
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [AxrMagic]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 0x18 || l.MaxProbeBytes < 0x10 || s.ReadUInt32LE(0) != AxrMagic) return false;

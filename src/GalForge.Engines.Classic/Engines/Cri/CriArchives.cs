@@ -6,6 +6,8 @@ namespace GalForge.Engines.Classic;
 // CRIWARE AFS
 public sealed class CriAfsArchiveFormat() : ClassicArchive("archive.cri.afs", "CRIWARE AFS", "CRIWARE", ".afs")
 {
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("AFS\0"u8, 0), U32("AFS "u8, 0)]);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (s.Length < 16 || l.MaxProbeBytes < 8) return false;
@@ -72,6 +74,8 @@ public sealed class CriAfsArchiveFormat() : ClassicArchive("archive.cri.afs", "C
 public sealed class CriSpcArchiveFormat()
     : ClassicArchive("archive.cri.spc", "CRI SPC Texture Pack", "CRIWARE", ".spc", ".bip")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!Extension(name) || s.Length < 16 || l.MaxProbeBytes < 8) return false;
