@@ -12,6 +12,10 @@
     <PackageReference Include="ZstdSharp.Port" />
     <PackageReference Include="Aliphaticus.KrakenDecoder" />
     <PackageReference Include="SkiaSharp" />
+    <!-- GalForge.Engines.Tests references this project without GalForge.Studio; its image decode
+         tests need a loadable libSkiaSharp on RID-less Linux/macOS test hosts. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies"
+                      Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('linux'))" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\Xp3CxSchemes.bin" LogicalName="GalForge.Xp3CxSchemes.bin" />

@@ -6,5 +6,9 @@
     <ProjectReference Include="..\GalForge.Core\GalForge.Core.csproj" />
     <PackageReference Include="SkiaSharp" />
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" />
+    <!-- Standalone test hosts (e.g. GalForge.Studio.Tests) build without a RID on Linux/macOS CI
+         and still need a loadable libSkiaSharp; keep the asset out of non-Linux RID publishes. -->
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies"
+                      Condition="'$(RuntimeIdentifier)' == '' or $(RuntimeIdentifier.StartsWith('linux'))" />
   </ItemGroup>
 </Project>

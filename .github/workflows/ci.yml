@@ -35,7 +35,7 @@ jobs:
         run: dotnet restore GalForge.sln
 
       - name: Build (Release)
-        run: dotnet build GalForge.sln -c Release --no-restore
+        run: dotnet build GalForge.sln -c Release --no-restore -p:TreatWarningsAsErrors=true
 
       - name: Test (Release)
         run: dotnet test GalForge.sln -c Release --no-build --verbosity normal
@@ -84,6 +84,29 @@ jobs:
             $cliCheck = Start-Process -FilePath $cli -ArgumentList $cliArgs -WorkingDirectory $env:TEMP -NoNewWindow -Wait -PassThru
             if ($cliCheck.ExitCode -ne 0) { throw "CLI smoke check failed ($($cliArgs -join ' ')): $($cliCheck.ExitCode)" }
           }
+          # Real encode/convert smoke operations in an isolated temp profile (never touches real user data).
+          $work = Join-Path $env:TEMP ("galforge-smoke-" + [guid]::NewGuid().ToString('N'))
+          New-Item -ItemType Directory -Path $work | Out-Null
+          $env:LOCALAPPDATA = $work
+          try {
+            $utf8 = New-Object System.Text.UTF8Encoding($false)
+            $messTxt = Join-Path $work 'mess.txt'
+            $messOut = Join-Path $work 'mess.001'
+            [System.IO.File]::WriteAllText($messTxt, "0000`tこんにちは`n0001`tHello ASCII`n", $utf8)
+            & $cli encode-script $messTxt $messOut --format text.escude.mess
+            if ($LASTEXITCODE -ne 0) { throw "encode-script smoke failed ($LASTEXITCODE)" }
+            if (!(Test-Path -LiteralPath $messOut -PathType Leaf) -or (Get-Item -LiteralPath $messOut).Length -eq 0) { throw 'encode-script output missing or empty' }
+            $pngIn = Join-Path $work 'pixel.png'
+            $tlgOut = Join-Path $work 'pixel.tlg'
+            # Minimal valid 1x1 RGBA PNG; decoding it proves libSkiaSharp.dll loads inside the self-contained CLI.
+            [System.IO.File]::WriteAllBytes($pngIn, [Convert]::FromBase64String('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg=='))
+            & $cli convert-image $pngIn --output $tlgOut --format image.tlg
+            if ($LASTEXITCODE -ne 0) { throw "convert-image smoke failed ($LASTEXITCODE)" }
+            if (!(Test-Path -LiteralPath $tlgOut -PathType Leaf) -or (Get-Item -LiteralPath $tlgOut).Length -eq 0) { throw 'convert-image output missing or empty' }
+          }
+          finally {
+            Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+          }
 
   cli-linux:
     runs-on: ubuntu-latest
@@ -121,6 +144,18 @@ jobs:
           "$cli" pack --list-formats --json > /dev/null
           "$cli" convert-image --list-formats --json > /dev/null
           "$cli" encode-script --list-formats --json > /dev/null
+          # Real encode/convert smoke operations; the isolated profile keeps real user data untouched.
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          export XDG_DATA_HOME="$work"
+          export HOME="$work"
+          printf '0000\tこんにちは\n0001\tHello ASCII\n' > "$work/mess.txt"
+          "$cli" encode-script "$work/mess.txt" "$work/mess.001" --format text.escude.mess
+          test -s "$work/mess.001" || { echo "encode-script output missing or empty"; exit 1; }
+          # Minimal valid 1x1 RGBA PNG; decoding it proves libSkiaSharp.so loads inside the self-contained CLI.
+          printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==' | base64 -d > "$work/pixel.png"
+          "$cli" convert-image "$work/pixel.png" --output "$work/pixel.tlg" --format image.tlg
+          test -s "$work/pixel.tlg" || { echo "convert-image output missing or empty"; exit 1; }
 
   cli-macos:
     runs-on: macos-latest
@@ -158,3 +193,15 @@ jobs:
           "$cli" pack --list-formats --json > /dev/null
           "$cli" convert-image --list-formats --json > /dev/null
           "$cli" encode-script --list-formats --json > /dev/null
+          # Real encode/convert smoke operations; the isolated profile keeps real user data untouched.
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          export XDG_DATA_HOME="$work"
+          export HOME="$work"
+          printf '0000\tこんにちは\n0001\tHello ASCII\n' > "$work/mess.txt"
+          "$cli" encode-script "$work/mess.txt" "$work/mess.001" --format text.escude.mess
+          test -s "$work/mess.001" || { echo "encode-script output missing or empty"; exit 1; }
+          # Minimal valid 1x1 RGBA PNG; decoding it proves libSkiaSharp.dylib loads inside the self-contained CLI.
+          printf 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP4z8DwHwAFAAH/VscvDQAAAABJRU5ErkJggg==' | base64 -D > "$work/pixel.png"
+          "$cli" convert-image "$work/pixel.png" --output "$work/pixel.tlg" --format image.tlg
+          test -s "$work/pixel.tlg" || { echo "convert-image output missing or empty"; exit 1; }

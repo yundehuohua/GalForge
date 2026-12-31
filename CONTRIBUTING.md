@@ -32,6 +32,7 @@ dotnet run --file scripts/CheckPublicTree.cs
 | 归档回封写入器 | `IArchiveWriter` | 同上项目的 `Writers/` 目录 | `ClassicWriterRegistration` / `ModernWriterRegistration` |
 | 图像解码器 | `IImageDecoder` | 同上项目（可继承 `ClassicImage` 基类） | `ClassicEngineRegistration` / `ModernEngineRegistration` |
 | 图像回转编码器 | `IImageEncoder` | `src/GalForge.Engines.Classic/Encoders/` | `ClassicImageEncoderRegistration` |
+| 脚本回写编码器 | `ITextEncoder` | `src/GalForge.Engines.Classic/ScriptEncoders/` | `ClassicScriptEncoderRegistration` |
 | 音频解码器 | `IAudioDecoder` | 同归档读取器 | 同归档读取器 |
 | 立绘元数据 / 文本 / 骨骼动画 | `ISpriteMetadataReader` / `ITextDecoder` / `ISkeletonAnimationProvider` | `src/GalForge.Engines.Classic` 等 | `ClassicEngineRegistration` |
 

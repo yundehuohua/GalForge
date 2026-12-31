@@ -20,8 +20,8 @@
 | 引擎 / 家族 | 归档解包 | 图像解码 | 音频解码 | 立绘合成 | 脚本文本解码 | 归档回封 | 图像回转 | 脚本回写 | 支持等级 | 已知限制 / 备注 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | Kirikiri / XP3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | - | 需密钥或方案 | `.xp3` v1/v2、zlib/zstd/raw、多段、`hnfn`；自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案；HXV4 索引加密暂不支持回封；脚本 `.tjs`/`.ks` 按明文文本处理，无专有脚本回写 |
-| BGI / Ethornell | ✓ | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓（模板） | 标准实现 | `.arc`（PackFile / BURIKO ARC20）；v1 字节码、`._bp` BP 系统脚本反汇编与 `BitmapNameDB`/`ScenarioDB`/`._bsi` 导出；`bw  ` 音频容器导出 OGG；脚本回写基于原始脚本模板替换文本 |
-| CatSystem2 | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | ✓（模板） | 需密钥或方案 | `.int`（KIF 明文 / Blowfish，自动恢复 `V_CODE2`/`V_CODE`/`KEY_CODE` 或回退公开口令表）；`.hg3` 图像；`.cst` CatScene 脚本解码，回写基于原始 `.cst` 模板替换文本 |
+| BGI / Ethornell | ✓ | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓（仅 v1 需模板） | 标准实现 | `.arc`（PackFile / BURIKO ARC20）；v1 字节码、`._bp` BP 系统脚本反汇编与 `BitmapNameDB`/`ScenarioDB`/`._bsi` 导出；`bw  ` 音频容器导出 OGG；脚本回写中仅 `v1` 字节码必须提供原始脚本模板做文本替换，`bsi` / `bitmap-db` / `scenario-db` 变体可独立编码；目录回写的 `--original` 按解包导出名匹配原始文件（如 `sc._bsi.json` → `sc._bsi`、`Scenario0000.txt` → `Scenario0000`） |
+| CatSystem2 | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | ✓（模板可选） | 需密钥或方案 | `.int`（KIF 明文 / Blowfish，自动恢复 `V_CODE2`/`V_CODE`/`KEY_CODE` 或回退公开口令表）；`.hg3` 图像；`.cst` CatScene 脚本解码，回写既可独立编码全新 `.cst`（始终带 zlib 框架），也可提供原始 `.cst` 模板替换文本并保留原指令区 |
 | SiglusEngine / RealLive | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（模板） | 需密钥或方案 | `.pck`/`.ovk` 双层 XOR + LZSS，离线可从 EXE/`暗号.dat`/`key.txt` 或资源约束恢复 `siglus_key`；`.g00` 多切图；`.ss` 场景脚本解码与基于原始场景模板的回写；RealLive `.nwk`/`.nwa` 音频 |
 | Artemis Engine | ✓ | - | - | ✓ | ✓（文本） | ✓ | - | - | 标准实现 | `.pfs`（v2/v6/v8 SHA-1 掩码）；`.ipt`/`.ast` 立绘/场景元数据；`.ast` 声明式脚本按明文文本读取 |
 | AdvHD / WillPlus | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | - | 标准实现 | `.arc`/`.ar2`/`.ws2`/`.psp`；`.wip`（+`.msk` 融合）/`.pna` 图像，支持 16 位、灰度、调色板 + tRNS |
@@ -29,7 +29,7 @@
 | Majiro | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `ARC` v1/v2/v3；`.rct`/`.rc8` 图像与 33 条已知密钥；`.mjo` 明文/加密脚本全操作码反汇编 |
 | SoftPal | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `PAC`（含 v1/v2 与 `EOF ` 尾标/脚本解密）；`.pgd` 图像；`TEXT.DAT` 文本表解码 |
 | YU-RIS | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `YPF\0` 多版本索引解密与 zlib；`.ybn` YSTB V2/V5 脚本解码；`.ydg` 图像 |
-| Yuka | ✓ | - | - | - | ✓ | ✓ | - | - | 标准实现 | `YKC001` 归档；`.yks` 场景脚本解码 |
+| Yuka | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `YKC001` 归档；`.ykg`（`YKG000`）图像解码（混淆 GNP / PNG / BMP 载荷、独立反转 Alpha 遮罩与区域表）；`.yks` 场景脚本解码 |
 | Liar-soft | ✓ | ✓ | - | - | - | ✓ | - | - | 标准实现 | `XFL`/`LWG`/`LIM` 归档与图像；`.wcg` 图像 |
 | Silky's | ✓ | ✓ | - | - | - | ✓ | - | - | 标准实现 | `.arc`/`.chs`/`.bin`；LZSS、Ai6Win LZSS；`.script` 条目旧长度自动恢复 |
 | NeXAS | ✓ | ✓ | - | - | ✓ | - | - | ✓（模板） | 标准实现 | `.pac`（`PAC\0`/`\x7f`/u/v/w/`=`/legacy）Huffman 目录、Raw/LZSS/Huffman/zlib/Zstd；`.bin` 场景脚本三种布局解码，回写基于原始 `.bin` 模板替换文本 |
@@ -192,6 +192,7 @@
 - **BP2 `._bsi` 字符串表**：解析为按原顺序排列的 UTF-8 JSON（块名 → key → value），便于对照与翻译。
 - **`bw  ` 音频容器**：自动标记为音频，支持内置播放与解包转 `.ogg`。
 - **回退策略**：其他无法完整解析的脚本/表有界提取 NUL 分隔的 CP932/GBK/UTF-8 可读字符串。解包时在原文件名后追加目标扩展名（如 `Scenario0000.txt`、`script._bp.txt`、`sc._bsi.json`），避免同名不同后缀互相覆盖；GUI 勾选“自动转标准格式”或 CLI `--decode-scripts` 启用。
+- **脚本回写模板要求**：`encode-script --format text.bgi` 仅在回写 `v1` 字节码（`--variant v1`，或输入为反汇编文本时的 `auto` 判定）时必须通过 `--original` 提供原始脚本模板；`bsi`（UTF-8 JSON）、`bitmap-db` 与 `scenario-db` 表格变体可独立编码，无需模板。目录回写时 `--original` 目录中的原始文件按解包导出的追加扩展名反推匹配：`sc._bsi.json` 对应原始 `sc._bsi`，`Scenario0000.txt` 对应原始无扩展名 `Scenario0000`。
 
 ### Escu:de 场景脚本与消息表
 
@@ -203,6 +204,7 @@
 
 - 解包外层 `CatScene` 头（压缩/解压大小）与 zlib 负载后，解析 16 字节内层头、偏移表和字符串表，按条目类型输出 `CMD`（`0x3001` 指令）、`TEXT`（`0x2001` 对话）与 `NAME`（`0x2101` 说话人），忽略空控制条目（`0x0201` / `0x0301`）。
 - 按偏移逐条读取首个 NUL 前的文本，兼容中文补丁在较短译文后残留旧日文的情况；字符串编码在 UTF-8 / CP932 / GBK / GB18030 间按内容择优，避免日文半角/全角假名被误判为中文。解包时转换为 `.txt`。
+- **脚本回写**：`.cst` 回写的原始模板为可选项——不提供 `--original` 时按 `序号\t类型\t文本` 行独立编码全新的 `CatScene` 容器（始终带 zlib 框架，`--compress` 可选）；提供原始 `.cst` 模板时保留其指令区并仅替换文本条目。
 
 ### Majiro 脚本（`.mjo`）
 
