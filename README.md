@@ -23,7 +23,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖**：内置 **365 个归档/资源组读取器、235 个图像解码器、51 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、12 个脚本/文本解码器、20 个归档回封写入器与 6 个图像回转编码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
+- **广泛引擎覆盖**：内置 **498 个归档/资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、13 个脚本/文本解码器、20 个归档回封写入器与 6 个图像回转编码器**，覆盖 Kirikiri XP3、SiglusEngine、Artemis、BGI/Ethornell、AdvHD、CatSystem2、Lucifen、Entis GLS、rUGP、NeXAS、ShiinaRio、Unreal PAK/IoStore、Unity、RPG Maker、Ren'Py、Godot 等。
 - **归档回封与图像回转**：支持 20 种归档格式回封（含 XP3 / CatSystem2 INT / ZIP / Siglus PCK / Escu:de / YU-RIS 加密回封与已保存方案带入）及 6 种经典图像格式回转编码（`TLG` / `HG-3` / `BGI CBG` / `AdvHD PNA` / `AdvHD WIP` / `Siglus G00`），提供 CLI `pack` / `convert-image` 与桌面端“打包封包…”/“图像回转…”弹窗，均支持原子写入与取消清理。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
@@ -93,7 +93,7 @@ dotnet publish src/GalForge.App/GalForge.App.csproj -c Release -r win-x64 --self
 | 分类 | 代表引擎 / 容器 | 典型附加能力 |
 | :--- | :--- | :--- |
 | **主流经典日系** | Kirikiri 2/Z (`.xp3`/`.tlg`/HXV4)、SiglusEngine (`.pck`/`.ovk`/`.g00`/`.owp`)、Artemis (`.pfs`)、BGI/Ethornell (`.arc`/CBG/`DSC`/`._bp`/`._bsi`/`bw`)、AdvHD (`.arc`/`.wip`/`.pna`)、CatSystem2 (`.int`/`.hg3`)、Lucifen (`.lpk`/`.elg`)、M2 PSB/E-mote (`.pimg`/`.psb`/`.mdf`) | 离线密钥/方案自动恢复与强校验、无损图像/音频转码、BGI 字节码反汇编、多层立绘坐标读取 |
-| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK、elf、BlackCyc、uGOS、Banana、Abogado、Cherry、LiveMaker 等 | 356 个经典归档读取器、235 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf`/`.bjr`/`.pict`/`.tim`/`.gal` 与魔数嗅探）、49 个音频解码器（含 CRI ADX type 8/9 加密流、HCA type 56、Entis MIO `LOT_ERI_MSS` 与多种经典音频） |
+| **扩充经典日系** | Entis GLS (`NOA`/`ERI`/`MIO`)、rUGP (`.rio`/`.rio.ici`/`CS5i`/`CRip`/`RHA`)、NeXAS (`.pac`)、ShiinaRio (`.war`/`.s25`/`.ogv`)、Majiro (`ARC`/`.rct`)、Eushully (`ALF`/`AGF`/`.XWM`)、Minori (`PAZ`)、QLIE、Malie、CMVS、YU-RIS、Nitroplus、CRIWARE `CPK`、Leaf/Selene `KCAP`/`LAC`、Circus、AliceSoft、NScripter、EVB、XPCK、elf、BlackCyc、uGOS、Banana、Abogado、Cherry、LiveMaker、Macromedia Director/SWF、AIRNovel、Seraphim、Sviu、Slg、ScrPlayer、TopCat、Marble、Aoi、GameSystem、Origin、Parsley、WildBug、Tactics、Illusion 等 | 489 个经典归档读取器、313 个图像解码器（含 `.psd`/`.tga`/`.dds`/`.wcg`/`.mgf`/`.bjr`/`.pict`/`.tim`/`.gal` 与魔数嗅探）、64 个经典音频解码器（含 CRI ADX type 8/9 加密流、HCA type 56、Entis MIO `LOT_ERI_MSS` 与多种经典音频） |
 | **现代跨平台引擎** | Unity (`.bundle`/`.unity3d`/`.assets`)、Unreal Engine (`PAK`/IoStore + MIT Kraken)、Electron/TyranoScript (`.asar`)、RPG Maker MV/MZ/XP/VX/Ace、Ren'Py (`.rpa` 受限 VM)、Godot (`.pck`)、ZIP/分卷 ZIP | Texture2D/Sprite 裁剪导出 PNG、流式大 `.assets` 打开、安全 `SafePickleReader` |
 | **骨骼动画与视频** | Live2D Cubism 3/4/5 (`.moc3`/`.model3.json`)、Spine 3.x/4.x (`.atlas`/`.json`/`.skel`)、常见与老引擎视频容器（MP4/MKV/AVI/WMV/MPEG-TS/Bink/USM/Entis MEI 等） | 纯 C# 实时骨骼播放/导出序列帧、视频魔数分类与安全临时副本外部播放 |
 | **立绘合成工作台** | `GalForge.Studio`（GUI 页签 + CLI `compose`） | 直通 Alpha 合成、智能分组、撤销/重做、自动边缘对齐、批量差分导出、分层 PSD 写入 |

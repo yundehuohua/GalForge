@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using System.Text.Json;
 
 namespace GalForge.Engines.Classic;
 
@@ -44,17 +45,16 @@ public sealed class LeafKcapArchiveFormat()
         return header?.Layout == Layout.Selene;
     }
 
+    private const string DefaultSelenePassphrase = "Selene.Default.Password";
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
     protected override IEnumerable<Item> Index(string name, IBinarySource s, OperationContext c)
     {
         var header = Detect(s, c.Limits) ?? throw new InvalidDataException("Invalid KCAP index.");
         byte[]? keyTable = null;
         bool requiresPassphrase = header.Layout == Layout.Selene && HeaderHasEncryptedEntry(s, header);
         if (requiresPassphrase)
-        {
-            string? passphrase = Key(c, "kcap_passphrase");
-            if (string.IsNullOrEmpty(passphrase)) throw Protected(true, "kcap_passphrase");
-            keyTable = BuildKcapKeyTable(passphrase);
-        }
+            keyTable = ResolveSeleneKeyTable(s, header, c);
 
         for (int i = 0; i < header.Count; i++)
         {
@@ -195,8 +195,11 @@ public sealed class LeafKcapArchiveFormat()
             long indexEnd = checked(8L + (long)c0 * 0x54);
             if (indexEnd <= s.Length)
             {
+                string firstName = Name(s.ReadBytesAt(8, 0x40, 0x40));
                 uint first = s.ReadUInt32LE(8 + 0x48);
-                if (first == indexEnd)
+                uint size0 = s.ReadUInt32LE(8 + 0x4C);
+                if (firstName.Length > 0 && !firstName.Any(char.IsControl) &&
+                    first >= indexEnd && first < s.Length && first <= s.Length - size0)
                 {
                     return new(Layout.Selene, 8, c0, 0x54, 0x40, 0x50, 0, 0x48, 0x4C, 0x50);
                 }
@@ -225,9 +228,143 @@ public sealed class LeafKcapArchiveFormat()
         return data;
     }
 
+    private byte[] ResolveSeleneKeyTable(IBinarySource s, HeaderInfo header, OperationContext c)
+    {
+        string? explicitPass = Key(c, "kcap_passphrase");
+        if (!string.IsNullOrEmpty(explicitPass))
+            return BuildKcapKeyTable(explicitPass);
+
+        var known = LoadSeleneKnownSchemes();
+        string? explicitScheme = Key(c, "kcap_scheme");
+        if (!string.IsNullOrEmpty(explicitScheme))
+        {
+            if (known.TryGetValue(explicitScheme.Trim(), out string? mapped) && !string.IsNullOrEmpty(mapped))
+                return BuildKcapKeyTable(mapped);
+            throw Protected(false, "kcap_passphrase", "kcap_scheme");
+        }
+
+        // Find the first non-empty encrypted entry for validation probing.
+        string probeName = string.Empty;
+        long probeOff = 0;
+        long probeSize = 0;
+        for (int i = 0; i < header.Count; i++)
+        {
+            long p = header.IndexOffset + (long)i * header.Stride;
+            byte[] rec = Bytes(s, p, header.Stride, c.Limits.MaxIndexBytes);
+            if (U32(rec, header.EncryptedOffset) == 0) continue;
+            long sz = U32(rec, header.SizeOffset);
+            if (sz <= 0) continue;
+            long off = U32(rec, header.OffsetOffset);
+            if (off < 0 || sz > s.Length - off) continue;
+            probeName = Name(rec.AsSpan(0, header.NameWidth));
+            probeOff = off;
+            probeSize = Math.Min(sz, 4096);
+            break;
+        }
+
+        if (probeSize <= 0)
+            throw Protected(true, "kcap_passphrase");
+
+        byte[] sample = Bytes(s, probeOff, probeSize, c.Limits.MaxMemoryCacheBytes, c.CancellationToken);
+        var candidates = new List<string>(known.Count + 1);
+        candidates.AddRange(known.Values);
+        candidates.Add(DefaultSelenePassphrase);
+        foreach (string candidate in candidates.Distinct(StringComparer.Ordinal))
+        {
+            c.CancellationToken.ThrowIfCancellationRequested();
+            byte[] table = BuildKcapKeyTable(candidate);
+            byte[] buf = (byte[])sample.Clone();
+            DecryptKcap(buf, table);
+            if (LooksValidSelenePayload(buf, probeName))
+                return table;
+        }
+        throw Protected(true, "kcap_passphrase");
+    }
+
+    private static Dictionary<string, string> LoadSeleneKnownSchemes()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (!Wave6Schemes.TryGetScheme("KCAP", out var scheme) ||
+            !scheme.TryGetProperty("KnownSchemes", out var known) ||
+            known.ValueKind != JsonValueKind.Object)
+            return map;
+        foreach (var prop in known.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.String && prop.Value.GetString() is { Length: > 0 } val)
+                map[prop.Name] = val;
+        }
+        return map;
+    }
+
+    private static bool LooksValidSelenePayload(byte[] data, string entryName)
+    {
+        if (data.Length == 0) return false;
+        ReadOnlySpan<byte> head = data.AsSpan(0, Math.Min(16, data.Length));
+        string ext = Path.GetExtension(entryName).ToLowerInvariant();
+        switch (ext)
+        {
+            case ".bmp":
+                return head.Length >= 2 && head[0] == 'B' && head[1] == 'M';
+            case ".png":
+                return head.Length >= 8 && head[..8].SequenceEqual((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+            case ".jpg" or ".jpeg":
+                return head.Length >= 3 && head[0] == 0xFF && head[1] == 0xD8 && head[2] == 0xFF;
+            case ".ogg":
+                return head.Length >= 4 && head[..4].SequenceEqual("OggS"u8);
+            case ".wav":
+                return head.Length >= 4 && head[..4].SequenceEqual("RIFF"u8);
+            case ".dds":
+                return head.Length >= 4 && head[..4].SequenceEqual("DDS "u8);
+        }
+
+        if (Wave2.DetectExt(head) != ".bin") return true;
+        if (head.Length >= 4 && (head[..4].SequenceEqual("DDS "u8) || head[..4].SequenceEqual("RIFF"u8) ||
+                                 head[..4].SequenceEqual("OggS"u8) || head[..4].SequenceEqual("GIF8"u8) ||
+                                 head[..4].SequenceEqual("KCAP"u8) || head[..4].SequenceEqual("PK\x03\x04"u8)))
+            return true;
+
+        int n = Math.Min(data.Length, 128);
+        bool hasHigh = false;
+        for (int i = 0; i < n; i++)
+        {
+            byte b = data[i];
+            if (b == 0 || (b < 0x20 && b is not (0x09 or 0x0A or 0x0D)) || b == 0x7F)
+                return false;
+            if (b >= 0x80) hasHigh = true;
+        }
+        if (!hasHigh) return true;
+
+        try
+        {
+            string utf8 = StrictUtf8.GetString(data, 0, n);
+            if (utf8.Length > 0 && !utf8.Any(ch => char.IsControl(ch) && ch is not ('\t' or '\r' or '\n')))
+                return true;
+        }
+        catch (DecoderFallbackException) { }
+
+        int pairs = 0;
+        for (int i = 0; i < n; i++)
+        {
+            byte b = data[i];
+            if (b < 0x80) continue;
+            if ((b is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xEF) && i + 1 < n)
+            {
+                byte t = data[i + 1];
+                if (t is >= 0x40 and <= 0x7E or >= 0x80 and <= 0xFC)
+                {
+                    pairs++;
+                    i++;
+                    continue;
+                }
+            }
+            return false;
+        }
+        return pairs > 0;
+    }
+
     private static byte[] BuildKcapKeyTable(string passphrase)
     {
-        if (passphrase.Length < 8) passphrase = "Selene.Default.Password";
+        if (passphrase.Length < 8) passphrase = DefaultSelenePassphrase;
         byte[] passBytes = Encoding.GetEncoding(932).GetBytes(passphrase);
         uint seed = Wave2.Crc32(passBytes);
         var rng = new SignedMersenneTwister(unchecked((int)seed));
@@ -235,7 +372,7 @@ public sealed class LeafKcapArchiveFormat()
         for (int i = 0; i < table.Length; i++)
         {
             int key = rng.Random();
-            table[i] = (byte)(passBytes[i % passBytes.Length] ^ (key >> 16));
+            table[i] = (byte)(passphrase[i % passphrase.Length] ^ (key >> 16));
         }
         return table;
     }

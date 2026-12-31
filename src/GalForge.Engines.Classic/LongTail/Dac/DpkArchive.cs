@@ -106,7 +106,7 @@ internal sealed class DacDpkArchive()
 
     private static bool LooksKnownMagic(ReadOnlySpan<byte> b) =>
         (b.Length >= 4 && (b[..4].SequenceEqual("DGC\0"u8) || b[..4].SequenceEqual("RIFF"u8) ||
-                           b[..4].SequenceEqual("OggS"u8) || b[..4].SequenceEqual("\x89PNG"u8))) ||
+                           b[..4].SequenceEqual("OggS"u8) || b[..4].SequenceEqual((ReadOnlySpan<byte>)[0x89, 0x50, 0x4E, 0x47]))) ||
         (b.Length >= 2 && b[0] == (byte)'B' && b[1] == (byte)'M');
 
     private static List<(uint Key1, uint Key2)> LoadKnownKeys()

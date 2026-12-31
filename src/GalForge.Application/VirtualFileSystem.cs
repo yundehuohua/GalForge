@@ -970,11 +970,16 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".g16" or ".g24" or ".g32" or ".gp8" or ".zaw" or ".grp" or ".af" or ".tx" or ".tmx"
                 or ".agi" or ".fac" or ".tag" or ".tex" or ".txf" or ".gim" or ".mig" or ".gpc"
                 or ".alo" or ".kgp" or ".ksl" or ".gcc" or ".gph" or ".dwq" or ".gec" or ".mag" or ".kg" or ".pict" or ".pct" or ".tim" or ".dgc" or ".gbc" or ".gal"
+                or ".acg" or ".ag" or ".alb" or ".amp" or ".b5" or ".bc" or ".bgd" or ".bpc" or ".brs" or ".cb" or ".cbf" or ".clb" or ".cp" or ".crgb" or ".cts"
+                or ".dpo" or ".ed8" or ".edt" or ".eenc" or ".eenz" or ".ema" or ".gbp" or ".gd" or ".gdt" or ".gh" or ".ghp" or ".gp2" or ".gps" or ".gra" or ".grc"
+                or ".grd" or ".gwd" or ".ibm" or ".ies" or ".imgd" or ".isg" or ".ls8" or ".ls8b" or ".mfc" or ".mg2" or ".mtl" or ".pb00" or ".pb6" or ".pmp" or ".prs"
+                or ".pt1" or ".sal" or ".sbi" or ".scp" or ".sgf" or ".spl" or ".tgf" or ".tic" or ".tig" or ".tpw" or ".xl24" or ".xmg" or ".yb" or ".yp"
                 => ArchiveEntryCapabilities.PreviewImage,
             ".wav" or ".ogg" or ".mp3" or ".flac" or ".m4a" or ".owp" or ".rpgmvo" or ".ogg_" or ".rpgmvm" or ".m4a_"
                 or ".xwm" or ".mio" or ".wma" or ".aac" or ".m4b" or ".adx" or ".hca" or ".waf" or ".aog" or ".eog" or ".p16" or ".vwf" or ".oggpak"
                 or ".dwv" or ".kog" or ".ikm" or ".pcm" or ".tmr" or ".esd" or ".pw" or ".wst" or ".kaas" or ".wpn"
                 or ".vzy" or ".vaw" or ".adp"
+                or ".adp4" or ".adps" or ".edim" or ".fcd" or ".pmw" or ".snd" or ".um3" or ".wa1" or ".wa2" or ".wady" or ".way" or ".wwa"
                 => ArchiveEntryCapabilities.PreviewAudio,
             ".mp4" or ".m4v" or ".mov" or ".mkv" or ".webm" or ".avi" or ".wmv" or ".asf" or ".mpg" or ".mpeg" or ".mpe"
                 or ".m2v" or ".mpv" or ".vob" or ".m2ts" or ".mts" or ".3gp" or ".3g2" or ".flv" or ".amv" or ".divx"
@@ -999,7 +1004,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".vol" or ".sud" or ".iaf" or ".pack" or ".lzs" or ".qpk" or ".spd" or ".cls" or ".gr2" or ".vic"
                 or ".apg" or ".wax" or ".six" or ".gx" or ".fx" or ".vx" or ".vpk" or ".mbf"
                 or ".vfs" or ".bmx" or ".pcarc" or ".sqz" or ".ani"
-                or ".pkd" or ".kpc" or ".dpm" or ".gpk" or ".det" or ".dsk" or ".axr" or ".pcf" or ".cgf" or ".pk" or ".vf" when nested
+                or ".pkd" or ".kpc" or ".dpm" or ".gpk" or ".det" or ".dsk" or ".axr" or ".pcf" or ".cgf" or ".pk" or ".vf"
+                or ".adf" or ".air" or ".amr" or ".anim" or ".ard" or ".ark" or ".bdf" or ".caf" or ".cct" or ".cml" or ".cpf" or ".csaf" or ".cxt" or ".dcr"
+                or ".dns" or ".dvn" or ".dxr" or ".eme" or ".epk" or ".fpd" or ".gdp" or ".jmv" or ".lax" or ".mbl" or ".mgs" or ".mip" or ".mma" or ".mpf"
+                or ".nfs" or ".npf" or ".pbx" or ".pcs" or ".pk0" or ".pka" or ".pkb" or ".pkc" or ".pke" or ".pkf" or ".pkz" or ".pma" or ".pmx" or ".pp"
+                or ".rec" or ".rre" or ".scb" or ".ska" or ".smv" or ".snl" or ".snn" or ".stx" or ".swf" or ".szs" or ".tac" or ".tcd" or ".tpk" or ".ttd"
+                or ".umpk" or ".wag" or ".wbp" or ".wpk" when nested
                 => ArchiveEntryCapabilities.NestedArchive,
             _ => ArchiveEntryCapabilities.None
         };

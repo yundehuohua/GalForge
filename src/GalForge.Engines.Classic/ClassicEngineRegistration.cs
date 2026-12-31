@@ -134,6 +134,11 @@ public static class ClassicEngineRegistration
         addArchive(new LightVnVndatArchiveFormat());
         ClassicWave6Registration.RegisterMagic(addArchive);
         ClassicLongTailRegistration.RegisterMagic(addArchive);
+        ClassicLongTailWave3Batch1Registration.RegisterMagic(addArchive);
+        ClassicLongTailWave3Batch2Registration.RegisterMagic(addArchive);
+        ClassicLongTailWave3Batch3Registration.RegisterMagic(addArchive);
+        ClassicLongTailWave3Batch4Registration.RegisterMagic(addArchive);
+        ClassicLongTailWave3Batch5Registration.RegisterMagic(addArchive);
         addArchive(new ZipGameArchiveFormat());
         addArchive(new UnrealPakArchiveFormat());
         addArchive(new UnrealIoStoreArchiveFormat());
@@ -165,6 +170,11 @@ public static class ClassicEngineRegistration
         ClassicAdditionalRegistration.Structural(addArchive);
         ClassicWave6Registration.RegisterStructural(addArchive);
         ClassicLongTailRegistration.RegisterStructural(addArchive);
+        ClassicLongTailWave3Batch1Registration.RegisterStructural(addArchive);
+        ClassicLongTailWave3Batch2Registration.RegisterStructural(addArchive);
+        ClassicLongTailWave3Batch3Registration.RegisterStructural(addArchive);
+        ClassicLongTailWave3Batch4Registration.RegisterStructural(addArchive);
+        ClassicLongTailWave3Batch5Registration.RegisterStructural(addArchive);
 
         addImage(new TlgImageDecoder());
         addImage(new G00ImageDecoder());
@@ -290,6 +300,11 @@ public static class ClassicEngineRegistration
         addImage(new Gpk2GfbImageDecoder());
         ClassicWave6Registration.RegisterImages(addImage);
         ClassicLongTailRegistration.RegisterImages(addImage);
+        ClassicLongTailWave3Batch1Registration.RegisterImages(addImage);
+        ClassicLongTailWave3Batch2Registration.RegisterImages(addImage);
+        ClassicLongTailWave3Batch3Registration.RegisterImages(addImage);
+        ClassicLongTailWave3Batch4Registration.RegisterImages(addImage);
+        ClassicLongTailWave3Batch5Registration.RegisterImages(addImage);
         ClassicAdditionalRegistration.Images(addImage);
         addImage(new StandardMagicImageDecoder());
 
@@ -330,6 +345,11 @@ public static class ClassicEngineRegistration
         addAudio?.Invoke(new KeyOggPakAudioDecoder());
         ClassicWave6Registration.RegisterAudio(addAudio);
         ClassicLongTailRegistration.RegisterAudio(addAudio);
+        ClassicLongTailWave3Batch1Registration.RegisterAudio(addAudio);
+        ClassicLongTailWave3Batch2Registration.RegisterAudio(addAudio);
+        ClassicLongTailWave3Batch3Registration.RegisterAudio(addAudio);
+        ClassicLongTailWave3Batch4Registration.RegisterAudio(addAudio);
+        ClassicLongTailWave3Batch5Registration.RegisterAudio(addAudio);
         addText?.Invoke(new BgiTextDecoder());
         addText?.Invoke(new EscudeTextDecoder());
         addText?.Invoke(new CatSceneTextDecoder());
@@ -339,6 +359,7 @@ public static class ClassicEngineRegistration
         addText?.Invoke(new PropellerMscTextDecoder());
         addText?.Invoke(new YukaYksTextDecoder());
         addText?.Invoke(new FavoriteHcbTextDecoder());
+        addText?.Invoke(new SiglusSceneTextDecoder());
         addText?.Invoke(new MesTextDecoder());
         addText?.Invoke(new YurisYstbTextDecoder());
         addText?.Invoke(new NexasTextDecoder());

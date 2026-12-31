@@ -2,7 +2,7 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**365 个归档和资源组读取器、235 个图像解码器、51 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、12 个文本解码器、20 个归档回封写入器与 6 个图像回转编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**498 个归档和资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、13 个文本解码器、20 个归档回封写入器与 6 个图像回转编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ---
 
@@ -12,7 +12,7 @@
 
 同时覆盖 Abogado、Ads、Aims、AnimeGameSystem、Banana、BeF、BellDa、BlackCyc、BlueGale、Carriere、Cherry、Cromwell、CsWare、DAC、DenSDK、elf、Ffa、GScripter、HSP、Ism、Kaas、KScript、LiveMaker、Macintosh、Maika、Mebius、NekoSDK、NipponIchi、Otemoto、Primel、PS1、Seraphim、Slg、Stack、Strikes、Studio e.go!、Sviu、Tanaka、TechGian、Triangle、uGOS、UMeSoft、VnEngine、Youkai、Artdink、DigitalWorks、Winters、VnSystem、Scoop、FrontierWorks、Foster、TechnoBrain、Musica、Hypatia、MicroVision 等经典引擎目录下的归档、图像、多帧容器与音频格式（含扩展后的 PAC VER-1.00；Patisserie RAW 包与其独立帧分别注册）。
 
-新增扩展包括：AdvDX `PKD`、BeF `ALO`/`VZY`、KScript `KPC`/`KGP`/`KSL`、Carriere Scenario ARC、Cherry `PACK v1/v2/v3` 与 `GRP`/`GRP3`/`GRP Enc`、HSP `DPMX`、Strikes `PCK`、Studio e.go! `PAK0`；elf `AI5WIN DAT/ARC`、`HED+BIN/DAT`、`GCC`/`GPH`；BlackCyc `GPK+GTB`、`VPK+VTB`、`VAW`、`DWQ`；uGOS `DET+NME+ATM/AT2`、专用 `BMP`/`TXT` 图块；Banana `PK`、`GEC`、`MAG`；Abogado `DSK+PFT`、`ADP`、`KG`；Macintosh QuickDraw `PICT`；Otemoto `MAKI02 MAG`；Kaas `PD`/`PIC`；Mebius `KOE`/`MCG`；Stack `GPK`；VnEngine `AXR`；Aims `PACK`；DAC `DPK`/`DGC`；GScripter `DATA+.info`；Maika `BK`/`MK2`；Primel `PCF`/`GBC`；TechGian `RFIL`；Triangle `CGF`/`IAF`；PS1 `TIM`；NekoSDK `NEKOPACK4A/4S`；以及 LiveMaker `VF` 与 `GAL`。
+新增扩展包括：AdvDX `PKD`、BeF `ALO`/`VZY`、KScript `KPC`/`KGP`/`KSL`、Carriere Scenario ARC、Cherry `PACK v1/v2/v3` 与 `GRP`/`GRP3`/`GRP Enc`、HSP `DPMX`、Strikes `PCK`、Studio e.go! `PAK0`；elf `AI5WIN DAT/ARC`、`HED+BIN/DAT`、`GCC`/`GPH`；BlackCyc `GPK+GTB`、`VPK+VTB`、`VAW`、`DWQ`；uGOS `DET+NME+ATM/AT2`、专用 `BMP`/`TXT` 图块；Banana `PK`、`GEC`、`MAG`；Abogado `DSK+PFT`、`ADP`、`KG`；Macintosh QuickDraw `PICT`；Otemoto `MAKI02 MAG`；Kaas `PD`/`PIC`；Mebius `KOE`/`MCG`；Stack `GPK`；VnEngine `AXR`；Aims `PACK`；DAC `DPK`/`DGC`；GScripter `DATA+.info`；Maika `BK`/`MK2`；Primel `PCF`/`GBC`；TechGian `RFIL`；Triangle `CGF`/`IAF`；PS1 `TIM`；NekoSDK `NEKOPACK4A/4S`；以及 LiveMaker `VF`/`GAL`/`GALX`、BellDa、Ellefin、Irrlicht、Kurumi、Masys、Scoop、Seraphim、Succubus、BlueGale、Dogenzaka、FamilyAdvSystem、Mixwill、StudioJikkenshitsu、SuperNekoX、Sviu、Tmr-Hiro、YaneSDK、Ads、Apricot、Bruns、Groover、Lambda、Slg、UMeSoft、Valkyria、Ail、Ankh、Ice、Artdink、DaiSystem、Headlock、PalmTree、Pandora、EmonEngine、Eternity、Ism、Littlewitch、MicroVision、ScrPlayer、SideB、Tanaka、TanukiSoft、CsWare、Fog、Mnp、MokoPro、Morning、Musica、Tail、Tamamo、TopCat、aNCHOR、Actgs、AdvRun、Bonk、ComicPlayer、Gss、Hexenhaus、Marble、NekoNyan、VnMaker、YuukiNovel、Abel、Amaterasu、Aoi、DjSystem、Emic、Hecate、MAI、Patisserie、Zyx、AdvScripter、GameSystem、Ipac、Origin、Speed、WildBug、ActiveSoft、AnimeGameSystem、GLib、JamCreation、Moonhir、SoftwareHouseParsley、Sohfu、Macromedia Director/SWF、Vitamin、AIRNovel、C4、Guyzware、Hypatia、Nags、Nonono、ScenePlayer、Tactics、Ucom、AdvSys、Antique、Dvn、Ffa、Illusion、RPM、TamaSoft 等引擎下的归档、图像与音频格式；同时升级 Selene `KCAP` 支持已知方案与默认口令自动探测及填充偏移。
 
 | 使用场景 | 已接入的格式与注意事项 |
 | --- | --- |
@@ -192,6 +192,12 @@
 
 - 读取首部 `u32` 元数据偏移与固定指令签名，校验尾部标题、内置函数符号表（`argCount + 长度 + 名称 + NUL`）；同时扫描代码区与符号表后可选的翻译追加段。
 - 字符串字面量按 `0x0E + (文本长度+1) + 字节 + NUL` 提取，过滤控制字符与非法多字节序列；按全文件字符串分布自动区分 CP932 日文与 GBK 中文（含中文补丁的 `.bch` / `.hcb`），并将 GBK 脚本中残留的个别 CP932 字符串按假名特征还原。输出带偏移的 `TEXT` 行。
+
+### Siglus Scene 场景脚本（`.ss`）
+
+- 识别从 Siglus `Scene.pck` 解出的 132 字节场景头（33 个小端 `u32` 偏移/数量字段），校验索引表、字符串区、脚本区与可选角色名表的边界；兼容 `str_list_ofs` 位于标签/名称表之后的旧版延迟布局。
+- 字符串索引以 UTF-16LE 码元为单位指向字符串池；按索引推导 16 位循环 XOR 密钥（`0x7087 * index`）还原文本，并在整表评分后自动兼容未编码（纯 UTF-16LE）的引擎版本。
+- 依据 `namae_list_ofs` / `namae_cnt` 指向的字符串索引将角色名输出为 `NAME`，其余对话、旁白与标识输出为 `TEXT`，每行附带字符串池偏移；支持预览、`--decode-scripts` 与 GUI 自动转标准格式。
 
 ### Circus MES 脚本（`.mes`）
 
