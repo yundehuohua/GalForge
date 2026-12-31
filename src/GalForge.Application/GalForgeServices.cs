@@ -31,7 +31,6 @@ public static class GalForgeServices
         {
             var catalog = new JsonSchemeCatalog();
             catalog.EngineSchemesChanged += ExternalSchemeOverlay.ApplyPacks;
-            ExternalSchemeOverlay.ApplyPacks(catalog.GetInstalledEngineSchemes());
             return catalog;
         });
         services.AddSingleton<ISchemeCatalog>(sp => sp.GetRequiredService<JsonSchemeCatalog>());

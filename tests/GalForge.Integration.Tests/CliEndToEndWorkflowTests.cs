@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using GalForge.Application;
+using GalForge.Cli;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
@@ -11,12 +12,10 @@ using GalForge.Infrastructure.IO;
 namespace GalForge.Integration.Tests;
 
 /// <summary>
-/// Runs the real compiled GalForge CLI as a child process in isolated temp directories.
-/// On Linux/macOS, XDG_DATA_HOME / HOME are redirected into the temp workspace. On Windows
-/// the per-user profile comes from the shell known-folder API (not the LOCALAPPDATA env var),
-/// so the test additionally detours SHGetKnownFolderPath inside the child process — before
-/// any GalForge code runs — to keep the real user profile (settings, personal schemes,
-/// installed scheme packs) untouched.
+/// Runs the real compiled GalForge CLI as a child process in isolated temp directories for
+/// script encoding, extraction, image conversion, and argument validation, and invokes
+/// <see cref="SchemePackCommand.RunStandalone"/> directly against an isolated temp packs
+/// directory for pack lifecycle tests so the real user profile is never touched.
 /// </summary>
 public sealed class CliEndToEndWorkflowTests
 {
@@ -192,7 +191,7 @@ public sealed class CliEndToEndWorkflowTests
         string packV1 = ws.WriteFile("pack-v1.json", PackJson("1.0.0"));
         string packV2 = ws.WriteFile("pack-v2.json", PackJson("2.0.0"));
 
-        var imported = await ws.RunCliAsync("schemes", "--import-pack", packV1, "--json");
+        var imported = ws.RunPackCommand("schemes", "--import-pack", packV1, "--json");
         Assert.Equal(0, imported.ExitCode);
         using (var doc = JsonDocument.Parse(imported.StdOut))
         {
@@ -206,7 +205,7 @@ public sealed class CliEndToEndWorkflowTests
         }
         Assert.True(File.Exists(ws.PackFilePath), "Imported pack file missing from isolated user data directory.");
 
-        var listed = await ws.RunCliAsync("schemes", "--list-packs", "--json");
+        var listed = ws.RunPackCommand("schemes", "--list-packs", "--json");
         Assert.Equal(0, listed.ExitCode);
         using (var doc = JsonDocument.Parse(listed.StdOut))
         {
@@ -219,13 +218,13 @@ public sealed class CliEndToEndWorkflowTests
         }
 
         // Duplicate import without --overwrite must fail without touching the installed pack.
-        var duplicate = await ws.RunCliAsync("schemes", "--import-pack", packV1, "--json");
+        var duplicate = ws.RunPackCommand("schemes", "--import-pack", packV1, "--json");
         Assert.NotEqual(0, duplicate.ExitCode);
         Assert.Contains("\"ok\": false", duplicate.StdOut, StringComparison.Ordinal);
         Assert.Contains("1.0.0", await File.ReadAllTextAsync(ws.PackFilePath), StringComparison.Ordinal);
 
         // --overwrite replaces the installed version atomically.
-        var replaced = await ws.RunCliAsync("schemes", "--import-pack", packV2, "--overwrite", "--json");
+        var replaced = ws.RunPackCommand("schemes", "--import-pack", packV2, "--overwrite", "--json");
         Assert.Equal(0, replaced.ExitCode);
         using (var doc = JsonDocument.Parse(replaced.StdOut))
         {
@@ -234,7 +233,7 @@ public sealed class CliEndToEndWorkflowTests
             Assert.True(root.GetProperty("replacedExisting").GetBoolean());
             Assert.Equal("2.0.0", root.GetProperty("pack").GetProperty("version").GetString());
         }
-        var afterReplace = await ws.RunCliAsync("schemes", "--list-packs", "--json");
+        var afterReplace = ws.RunPackCommand("schemes", "--list-packs", "--json");
         Assert.Equal(0, afterReplace.ExitCode);
         using (var doc = JsonDocument.Parse(afterReplace.StdOut))
         {
@@ -243,7 +242,7 @@ public sealed class CliEndToEndWorkflowTests
             Assert.Equal("2.0.0", pack.GetProperty("version").GetString());
         }
 
-        var removed = await ws.RunCliAsync("schemes", "--remove-pack", PackId, "--json");
+        var removed = ws.RunPackCommand("schemes", "--remove-pack", PackId, "--json");
         Assert.Equal(0, removed.ExitCode);
         using (var doc = JsonDocument.Parse(removed.StdOut))
         {
@@ -253,7 +252,7 @@ public sealed class CliEndToEndWorkflowTests
         }
         Assert.False(File.Exists(ws.PackFilePath), "Removed pack file still present.");
 
-        var afterRemove = await ws.RunCliAsync("schemes", "--list-packs", "--json");
+        var afterRemove = ws.RunPackCommand("schemes", "--list-packs", "--json");
         Assert.Equal(0, afterRemove.ExitCode);
         using (var doc = JsonDocument.Parse(afterRemove.StdOut))
         {
@@ -263,12 +262,12 @@ public sealed class CliEndToEndWorkflowTests
     }
 
     [Fact]
-    public async Task MalformedPackJsonIsRejected()
+    public void MalformedPackJsonIsRejected()
     {
         using var ws = new TempWorkspace();
         string brokenPath = ws.WriteFile("broken-pack.json", "{ \"schemaVersion\": 1, \"packId\": ");
 
-        var rejected = await ws.RunCliAsync("schemes", "--import-pack", brokenPath, "--json");
+        var rejected = ws.RunPackCommand("schemes", "--import-pack", brokenPath, "--json");
         Assert.Equal(1, rejected.ExitCode);
         using (var doc = JsonDocument.Parse(rejected.StdOut))
         {
@@ -319,8 +318,6 @@ public sealed class CliEndToEndWorkflowTests
 
     private sealed class TempWorkspace : IDisposable
     {
-        private static readonly Lazy<string> WindowsIsolationHook = new(BuildWindowsIsolationHook);
-
         public string Root { get; } =
             Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"galforge-cli-e2e-{Guid.NewGuid():N}")).FullName;
 
@@ -338,6 +335,14 @@ public sealed class CliEndToEndWorkflowTests
             return path;
         }
 
+        public (int ExitCode, string StdOut, string StdErr) RunPackCommand(params string[] args)
+        {
+            using var stdout = new StringWriter();
+            using var stderr = new StringWriter();
+            int exitCode = SchemePackCommand.RunStandalone(args, PacksDirectory, stdout, stderr);
+            return (exitCode, stdout.ToString(), stderr.ToString());
+        }
+
         public async Task<(int ExitCode, string StdOut, string StdErr)> RunCliAsync(params string[] args)
         {
             string cliDll = Path.Combine(
@@ -352,23 +357,15 @@ public sealed class CliEndToEndWorkflowTests
                 UseShellExecute = false,
                 CreateNoWindow = true
             };
-            if (OperatingSystem.IsWindows())
-            {
-                // Environment.GetFolderPath(LocalApplicationData) ignores the LOCALAPPDATA env var
-                // on Windows (it asks the shell), so a startup hook detours SHGetKnownFolderPath
-                // inside the child to GALFORGE_E2E_USER_DATA_ROOT before any GalForge code runs.
-                psi.Environment["DOTNET_STARTUP_HOOKS"] = WindowsIsolationHook.Value;
-            }
             psi.ArgumentList.Add(cliDll);
             foreach (string arg in args) psi.ArgumentList.Add(arg);
 
-            // Isolate every per-user data resolution path (Windows / XDG / HOME fallbacks).
+            // Isolate per-user data resolution paths (XDG / HOME / TEMP).
             psi.Environment["LOCALAPPDATA"] = UserDataRoot;
             psi.Environment["XDG_DATA_HOME"] = UserDataRoot;
             psi.Environment["HOME"] = UserDataRoot;
             psi.Environment["TEMP"] = Root;
             psi.Environment["TMP"] = Root;
-            psi.Environment["GALFORGE_E2E_USER_DATA_ROOT"] = UserDataRoot;
             if (!OperatingSystem.IsWindows())
             {
                 psi.Environment["TMPDIR"] = Root;
@@ -392,133 +389,6 @@ public sealed class CliEndToEndWorkflowTests
             {
                 // Best-effort cleanup; never fail a test run over a lingering temp handle.
             }
-        }
-
-        /// <summary>
-        /// Compiles a tiny DOTNET_STARTUP_HOOKS assembly whose StartupHook.Initialize runs in the
-        /// child before the CLI entry point. It swaps the shell32 ILT slot for SHGetKnownFolderPath
-        /// (the API behind Environment.GetFolderPath) with a redirect to GALFORGE_E2E_USER_DATA_ROOT,
-        /// so the real per-user profile is never read or written. Built once per test run with the
-        /// Roslyn compiler shipped in the SDK; the compiled copy lives in the build output.
-        /// </summary>
-        private static string BuildWindowsIsolationHook()
-        {
-            const string source = """
-                using System;
-                using System.Runtime.InteropServices;
-                using System.Text;
-
-                internal static class StartupHook
-                {
-                    // FOLDERID_LocalAppData {F1B32785-6FBA-4FCF-9D55-7B8E7F157091}
-                    private static readonly Guid LocalAppData = new("F1B32785-6FBA-4FCF-9D55-7B8E7F157091");
-                    private static SHGetKnownFolderPathDelegate? _hook;
-                    private static CoTaskMemAllocDelegate? _alloc;
-
-                    public static void Initialize()
-                    {
-                        try
-                        {
-                            string? root = Environment.GetEnvironmentVariable("GALFORGE_E2E_USER_DATA_ROOT");
-                            if (string.IsNullOrEmpty(root)) return;
-                            nint shell32 = NativeLibrary.Load("shell32.dll");
-                            nint ole32 = NativeLibrary.Load("ole32.dll");
-                            nint export = NativeLibrary.GetExport(shell32, "SHGetKnownFolderPath");
-                            // The export is an ILT thunk: 48 FF 25 disp32 -> IAT slot holding the
-                            // implementation address. Swap the slot pointer instead of patching
-                            // code so every caller (including GetFolderPath) hits the redirect.
-                            if (!(Marshal.ReadByte(export) == 0x48 &&
-                                  Marshal.ReadByte(export, 1) == 0xFF &&
-                                  Marshal.ReadByte(export, 2) == 0x25)) return;
-                            int disp = Marshal.ReadInt32(export, 3);
-                            nint slot = export + 7 + disp;
-                            _alloc = Marshal.GetDelegateForFunctionPointer<CoTaskMemAllocDelegate>(
-                                NativeLibrary.GetExport(ole32, "CoTaskMemAlloc"));
-                            _hook = Redirected; // rooted for the process lifetime
-                            nint hookPtr = Marshal.GetFunctionPointerForDelegate(_hook);
-                            if (!VirtualProtect(slot, (nuint)nint.Size, 0x04 /* RW */, out uint old)) return;
-                            Marshal.WriteIntPtr(slot, hookPtr);
-                            VirtualProtect(slot, (nuint)nint.Size, old, out _);
-                        }
-                        catch
-                        {
-                            // Leave the process untouched if the shell layout is unexpected;
-                            // the lifecycle test asserts on the isolated pack path and will fail
-                            // loudly rather than silently writing to the real profile.
-                        }
-                    }
-
-                    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-                    private delegate int SHGetKnownFolderPathDelegate(
-                        ref Guid rfid, uint dwFlags, nint hToken, out nint ppszPath);
-
-                    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
-                    private delegate nint CoTaskMemAllocDelegate(nuint size);
-
-                    private static int Redirected(ref Guid rfid, uint dwFlags, nint hToken, out nint ppszPath)
-                    {
-                        if (rfid == LocalAppData)
-                        {
-                            string root = Environment.GetEnvironmentVariable("GALFORGE_E2E_USER_DATA_ROOT")!;
-                            byte[] wide = Encoding.Unicode.GetBytes(root + "\0");
-                            ppszPath = _alloc!((nuint)wide.Length);
-                            if (ppszPath == 0) return unchecked((int)0x8007000E); // E_OUTOFMEMORY
-                            Marshal.Copy(wide, 0, ppszPath, wide.Length);
-                            return 0; // S_OK
-                        }
-                        // Other known folders report "not found"; callers fall back to their defaults.
-                        ppszPath = 0;
-                        return unchecked((int)0x80070002); // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND)
-                    }
-
-                    [DllImport("kernel32.dll")]
-                    private static extern bool VirtualProtect(nint address, nuint size, uint newProtect, out uint oldProtect);
-                }
-                """;
-
-            // Keep the compiled hook beside the test binaries for the whole run; deleting it
-            // between parallel tests would break children that are still loading it.
-            string dir = Path.Combine(
-                Path.GetDirectoryName(typeof(CliEndToEndWorkflowTests).Assembly.Location)!,
-                "e2e-isolation-hook");
-            Directory.CreateDirectory(dir);
-            string sourcePath = Path.Combine(dir, "hook.cs");
-            string outputPath = Path.Combine(dir, "GalForgeE2EIsolationHook.dll");
-            File.WriteAllText(sourcePath, source, Utf8NoBom);
-
-            string runtimeDir = Path.GetDirectoryName(typeof(object).Assembly.Location)!;
-            // csc.dll ships with the SDK, not the shared runtime; locate it via the dotnet root.
-            string dotnetRoot = Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(runtimeDir)))!;
-            string? cscPath = Directory.EnumerateDirectories(Path.Combine(dotnetRoot, "sdk"))
-                .OrderByDescending(static d => d, StringComparer.OrdinalIgnoreCase)
-                .Select(static d => Path.Combine(d, "Roslyn", "bincore", "csc.dll"))
-                .FirstOrDefault(File.Exists);
-            Assert.True(cscPath is not null, "Roslyn compiler (csc.dll) not found in the installed .NET SDKs.");
-
-            var psi = new ProcessStartInfo("dotnet")
-            {
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true
-            };
-            psi.ArgumentList.Add(cscPath!);
-            psi.ArgumentList.Add("-nologo");
-            psi.ArgumentList.Add("-target:library");
-            psi.ArgumentList.Add("-optimize+");
-            psi.ArgumentList.Add("-nullable:enable");
-            psi.ArgumentList.Add($"-out:{outputPath}");
-            psi.ArgumentList.Add($"-r:{Path.Combine(runtimeDir, "System.Private.CoreLib.dll")}");
-            psi.ArgumentList.Add($"-r:{Path.Combine(runtimeDir, "System.Runtime.dll")}");
-            psi.ArgumentList.Add($"-r:{Path.Combine(runtimeDir, "System.Runtime.InteropServices.dll")}");
-            psi.ArgumentList.Add(sourcePath);
-            using var proc = Process.Start(psi)!;
-            string stdout = proc.StandardOutput.ReadToEnd();
-            string stderr = proc.StandardError.ReadToEnd();
-            proc.WaitForExit();
-            Assert.True(proc.ExitCode == 0 && File.Exists(outputPath),
-                $"Failed to compile the Windows user-data isolation hook: {stdout} {stderr}");
-            return outputPath;
         }
     }
 }

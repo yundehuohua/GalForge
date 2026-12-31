@@ -857,7 +857,12 @@ public sealed partial class MainWindow : Window
     private async void OnCopySanitizedDiagnosticReportClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {
-            if (Vm is not { } vm || Clipboard is null) return;
+            if (Vm is not { } vm) return;
+            if (Clipboard is null)
+            {
+                vm.StatusText = "当前环境无法访问剪贴板，未能复制诊断报告";
+                return;
+            }
             string report = await vm.BuildSanitizedDiagnosticReportAsync();
             if (string.IsNullOrEmpty(report)) return;
             await Clipboard.SetTextAsync(report);

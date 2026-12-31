@@ -84,13 +84,14 @@ internal static class ActgsShared
 internal sealed class ActgsCgArchive()
     : LongTailArchive("Actgs", "CG", ".cg", ".arc")
 {
-    private static readonly List<byte[]> KnownKeys = ActgsShared.LoadKnownKeys("CG/ACTGS");
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeys =
+        Wave6Schemes.CreateCache(() => ActgsShared.LoadKnownKeys("CG/ACTGS"));
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
         if (!LongTailProbe.Possible(s, l, 0x30) || l.MaxProbeBytes < 0x30) return false;
         byte[] pattern = s.ReadBytesAt(4, 8);
-        byte[]? key = ActgsShared.FindKeyByPattern(KnownKeys, 4, pattern);
+        byte[]? key = ActgsShared.FindKeyByPattern(KnownKeys.Value, 4, pattern);
         if (key is null) return false;
 
         int count = unchecked((int)(s.ReadUInt32LE(0) ^ U32(key, 0)));
@@ -118,7 +119,7 @@ internal sealed class ActgsCgArchive()
         }
         else
         {
-            key = ActgsShared.FindKeyByPattern(KnownKeys, 4, s.ReadBytesAt(4, 8))
+            key = ActgsShared.FindKeyByPattern(KnownKeys.Value, 4, s.ReadBytesAt(4, 8))
                   ?? throw Protected(true, "actgs_key");
         }
 
@@ -148,7 +149,8 @@ internal sealed class ActgsCgArchive()
 internal sealed class ActgsCg2Archive()
     : LongTailArchive("Actgs", "CG2", ".cg", ".arc")
 {
-    private static readonly List<byte[]> KnownKeys = ActgsShared.LoadKnownKeys("CG/ACTGS/2");
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeys =
+        Wave6Schemes.CreateCache(() => ActgsShared.LoadKnownKeys("CG/ACTGS/2"));
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
@@ -156,7 +158,7 @@ internal sealed class ActgsCg2Archive()
         int count = s.ReadInt32LE(0);
         if (count <= 0 || count > l.MaxEntryCount) return false;
         byte[] pattern = s.ReadBytesAt(0x1018, 8);
-        byte[]? key = ActgsShared.FindKeyByPattern(KnownKeys, 0x18, pattern);
+        byte[]? key = ActgsShared.FindKeyByPattern(KnownKeys.Value, 0x18, pattern);
         if (key is null) return false;
 
         byte[] hdr = s.ReadBytesAt(0x1000, 0x20);
@@ -178,7 +180,7 @@ internal sealed class ActgsCg2Archive()
         }
         else
         {
-            key = ActgsShared.FindKeyByPattern(KnownKeys, 0x18, s.ReadBytesAt(0x1018, 8))
+            key = ActgsShared.FindKeyByPattern(KnownKeys.Value, 0x18, s.ReadBytesAt(0x1018, 8))
                   ?? throw Protected(true, "actgs_key");
         }
 
@@ -221,7 +223,8 @@ internal sealed class ActgsCg2Archive()
 internal sealed class ActgsDatArchive()
     : LongTailArchive("Actgs", "DAT", ".dat")
 {
-    private static readonly List<byte[]> KnownKeys = ActgsShared.LoadKnownKeys("DAT/ACTGS");
+    private static readonly Wave6Schemes.SchemeCache<List<byte[]>> KnownKeys =
+        Wave6Schemes.CreateCache(() => ActgsShared.LoadKnownKeys("DAT/ACTGS"));
 
     public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
 
@@ -240,7 +243,7 @@ internal sealed class ActgsDatArchive()
         if (actualOffset != firstOffset)
         {
             uint target = firstOffset ^ actualOffset;
-            key = KnownKeys.FirstOrDefault(k => k.Length >= 4 && U32(k, 0) == target);
+            key = KnownKeys.Value.FirstOrDefault(k => k.Length >= 4 && U32(k, 0) == target);
             if (key is null) return false;
         }
 
@@ -275,7 +278,7 @@ internal sealed class ActgsDatArchive()
             else
             {
                 uint target = firstOffset ^ actualOffset;
-                key = KnownKeys.FirstOrDefault(k => k.Length >= 4 && U32(k, 0) == target)
+                key = KnownKeys.Value.FirstOrDefault(k => k.Length >= 4 && U32(k, 0) == target)
                       ?? throw Protected(true, "actgs_key");
             }
         }

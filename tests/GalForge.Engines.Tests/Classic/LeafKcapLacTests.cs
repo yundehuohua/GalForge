@@ -5,6 +5,8 @@ namespace GalForge.Engines.Tests.Classic;
 
 public sealed class LeafKcapLacTests
 {
+    static LeafKcapLacTests() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+
     private static byte[] LiteralLzss(byte[] plain)
     {
         var output = new List<byte>();

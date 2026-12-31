@@ -43,7 +43,14 @@ public static class SchemePackCommand
     }
 
     public static int RunStandalone(string[] args, string? schemePacksDir = null, CancellationToken cancellationToken = default)
+        => RunStandalone(args, schemePacksDir, Console.Out, Console.Error, cancellationToken);
+
+    public static int RunStandalone(string[] args, string? schemePacksDir, TextWriter stdout, TextWriter stderr,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentNullException.ThrowIfNull(args);
+        ArgumentNullException.ThrowIfNull(stdout);
+        ArgumentNullException.ThrowIfNull(stderr);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         void Cancel(object? sender, ConsoleCancelEventArgs e)
         {
@@ -54,7 +61,7 @@ public static class SchemePackCommand
         Console.CancelKeyPress += Cancel;
         try
         {
-            return RunCore(args, null, Console.Out, Console.Error, schemePacksDir, cancellation.Token);
+            return RunCore(args, null, stdout, stderr, schemePacksDir, cancellation.Token);
         }
         finally
         {

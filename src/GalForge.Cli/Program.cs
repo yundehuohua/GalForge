@@ -8,6 +8,7 @@ using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
 using GalForge.Core.Vfs;
+using GalForge.Engines.Classic;
 using GalForge.Infrastructure.Security;
 using GalForge.Studio;
 using Microsoft.Extensions.DependencyInjection;
@@ -31,15 +32,19 @@ if (args.Length == 0 || args[0] is "-h" or "--help" or "help")
 string command = args[0].ToLowerInvariant();
 if (command == "encode-script")
 {
-    using var encodeSp = GalForgeServices.BuildServiceProvider();
-    return await EncodeScriptCommand.RunAsync(args[1..], encodeSp.GetRequiredService<ScriptWritebackService>());
+    string[] subArgs = args[1..];
+    if (subArgs is ["-h" or "--help" or "help"])
+    {
+        EncodeScriptCommand.PrintHelp();
+        return 0;
+    }
+    var encoders = new List<ITextEncoder>();
+    ClassicScriptEncoderRegistration.Register(encoders.Add);
+    return await EncodeScriptCommand.RunAsync(subArgs, new ScriptWritebackService(encoders));
 }
 if (command == "schemes" && SchemePackCommand.CanHandle(args))
 {
-    using var packSp = GalForgeServices.BuildServiceProvider();
-    var packCatalog = packSp.GetRequiredService<ISchemeCatalog>();
-    await packCatalog.ReloadAsync();
-    return SchemePackCommand.Run(args, packSp.GetRequiredService<ISchemePackCatalog>());
+    return SchemePackCommand.RunStandalone(args);
 }
 
 var parsed = CliArgs.Parse(args[1..]);

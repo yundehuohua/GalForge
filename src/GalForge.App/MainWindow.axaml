@@ -1645,8 +1645,8 @@
 
                   <StackPanel Spacing="6">
                     <TextBlock Classes="section" Text="已保存覆盖" />
-                    <TextBlock Classes="muted" Text="尚未保存任何密钥。" IsVisible="{Binding !HasUserOverrides}" />
-                    <ItemsControl ItemsSource="{Binding UserOverrides}">
+                    <TextBlock Classes="muted" Text="尚未保存任何密钥。" IsVisible="{Binding !HasPersonalUserOverrides}" />
+                    <ItemsControl ItemsSource="{Binding PersonalUserOverrides}">
                       <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="coreCat:UserKeyOverride">
                           <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
@@ -1661,6 +1661,25 @@
                                       Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveUserKeyOverrideCommand}"
                                       CommandParameter="{Binding}" />
                             </Grid>
+                          </Border>
+                        </DataTemplate>
+                      </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                  </StackPanel>
+
+                  <StackPanel Spacing="6" IsVisible="{Binding PackProvidedOverrides.Count, Converter={x:Static conv:GfConverters.IsPositive}}">
+                    <TextBlock Classes="section" Text="方案包提供覆盖（只读）" />
+                    <TextBlock Classes="muted" Text="以下覆盖由已安装的社区方案包提供，如需移除请在下方卸载对应方案包。" TextWrapping="Wrap" />
+                    <ItemsControl ItemsSource="{Binding PackProvidedOverrides}">
+                      <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="coreCat:UserKeyOverride">
+                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+                            <StackPanel Spacing="2">
+                              <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <TextBlock Classes="mono muted" Text="{Binding EngineId}" />
+                              <TextBlock Classes="muted" Text="{Binding MatchGameFolder}"
+                                         IsVisible="{Binding MatchGameFolder, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                            </StackPanel>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
@@ -1797,7 +1816,7 @@
               </TextBox>
               <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding DiagnosticsResultCountText}" VerticalAlignment="Center" Margin="0,0,8,0" />
               <Button Grid.Column="3" Classes="secondary small" Click="OnCopySanitizedDiagnosticReportClick" Margin="0,0,6,0"
-                      ToolTip.Tip="复制不含本机路径的脱敏诊断报告，可直接粘贴到 GitHub Issue" Content="复制脱敏报告" />
+                      ToolTip.Tip="复制脱敏后的诊断报告（自动替换常见路径并仅保留文件名），分享前仍建议复核" Content="复制脱敏报告" />
               <Button Grid.Column="4" Classes="ghost small" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" Content="复制全部" />
               <Button Grid.Column="5" Classes="ghost small" Command="{Binding ClearDiagnosticsCommand}" Content="清空" />
             </Grid>
