@@ -9,7 +9,7 @@ public sealed class BgiTextEncoder : ITextEncoder
     public string DisplayName => "BGI/Ethornell script";
     public string EngineFamily => "BGI / Ethornell";
     public string DefaultExtension => ".bgi";
-    public IReadOnlyList<string> SupportedExtensions => [".bgi", ".bsi", ".gdb", ".sdb"];
+    public IReadOnlyList<string> SupportedExtensions => [".bgi", ".bsi", "._bsi", ".gdb", ".sdb"];
     public bool RequiresOriginalTemplate => false;
     public bool SupportsCompression => true;
     public IReadOnlyList<string> SupportedVariants => ["auto", "bsi", "bitmap-db", "scenario-db", "v1"];

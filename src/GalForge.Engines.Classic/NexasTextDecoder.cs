@@ -95,12 +95,13 @@ public sealed class NexasTextDecoder()
                 .Append(header.CodeUnits.ToString(CultureInfo.InvariantCulture))
                 .Append(inline ? " instructions, " : " code words, ")
                 .Append(header.StringCount.ToString(CultureInfo.InvariantCulture)).Append(" strings, ")
-                .Append(entries.Count.ToString(CultureInfo.InvariantCulture)).AppendLine(" text entries");
+                .Append(entries.Count.ToString(CultureInfo.InvariantCulture)).AppendLine(" text entries")
+                .AppendLine(ScriptEncoding.EscapeHeader);
             foreach (var entry in entries)
             {
                 builder.Append(entry.Offset.ToString("X8", CultureInfo.InvariantCulture)).Append('\t')
                     .Append(entry.Kind).Append('\t')
-                    .AppendLine(Escape(entry.Text));
+                    .AppendLine(ScriptEncoding.Escape(entry.Text));
             }
 
             var metadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -355,7 +356,4 @@ public sealed class NexasTextDecoder()
 
     private static string DecodeString(ReadOnlySpan<byte> bytes, byte[]? chsTable) =>
         chsTable is null ? ScenarioText.Decode(bytes) : ScenarioText.DecodeMapped(bytes, chsTable);
-
-    private static string Escape(string value) =>
-        value.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n").Replace("\t", "\\t");
 }

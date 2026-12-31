@@ -53,7 +53,8 @@ public sealed class SiglusSceneTextEncoder : ITextEncoder
         bool outputXor = variant == "auto" ? sourceXor : variant == "xored";
         var changes = new Dictionary<int, string>();
         int next = 0;
-        foreach (string row in Rows(text, context))
+        var rows = Rows(text, context, out bool escaped);
+        foreach (string row in rows)
         {
             int number;
             string value;
@@ -97,10 +98,9 @@ public sealed class SiglusSceneTextEncoder : ITextEncoder
             if (sourceXor) Toggle(bytes, i);
             if (changes.TryGetValue(i, out string? value))
             {
-                // The decoder leaves backslashes literal. Keep unedited bytes even for ambiguous escapes.
-                string old = Wide.GetString(bytes).Replace("\0", "").ReplaceLineEndings("\n")
-                    .Replace("\n", "\\n").Replace("\t", "\\t");
-                if (old != value) bytes = Wide.GetBytes(Unescape(value));
+                string old = Wide.GetString(bytes).Replace("\0", "");
+                if ((escaped ? Escape(old) : LegacyEscape(old)) != value)
+                    bytes = Wide.GetBytes(ParseEdit(value, escaped));
             }
             if (i < 256 && bytes.Length != 0)
             {

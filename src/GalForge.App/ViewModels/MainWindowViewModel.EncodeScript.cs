@@ -46,6 +46,7 @@ public sealed partial class MainWindowViewModel
     private ITextEncoder? _selectedScriptEncoder;
 
     [ObservableProperty, NotifyPropertyChangedFor(nameof(EncodeScriptOutputHint))]
+    [NotifyCanExecuteChangedFor(nameof(EncodeScriptCommand))]
     private bool _encodeScriptIsDirectoryMode;
 
     [ObservableProperty, NotifyCanExecuteChangedFor(nameof(EncodeScriptCommand))]
@@ -73,6 +74,9 @@ public sealed partial class MainWindowViewModel
         "bitmap-db" => ".gdb",
         "scenario-db" => ".sdb",
         "bsi" => ".bsi",
+        "auto" when SelectedScriptEncoder?.FormatId == "text.bgi" &&
+            EncodeScriptInputPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase) =>
+            EncodeScriptInputPath.EndsWith("._bsi.json", StringComparison.OrdinalIgnoreCase) ? "._bsi" : ".bsi",
         _ => SelectedScriptEncoder?.DefaultExtension ?? string.Empty
     };
 
@@ -81,6 +85,8 @@ public sealed partial class MainWindowViewModel
         EncodeScriptOverwrite = false;
         if (Directory.Exists(value)) EncodeScriptIsDirectoryMode = true;
         else if (File.Exists(value)) EncodeScriptIsDirectoryMode = false;
+        OnPropertyChanged(nameof(ScriptOutputExtension));
+        EncodeScriptMessage = ScriptPathError();
     }
 
     partial void OnEncodeScriptIsDirectoryModeChanged(bool value)
@@ -88,6 +94,7 @@ public sealed partial class MainWindowViewModel
         EncodeScriptOverwrite = false;
         EncodeScriptOutputPath = value ? _scriptDirectoryOutput : _scriptFileOutput;
         EncodeScriptOriginalPath = value ? _scriptDirectoryTemplate : _scriptFileTemplate;
+        EncodeScriptMessage = ScriptPathError();
     }
 
     partial void OnEncodeScriptOutputPathChanged(string value)
@@ -95,6 +102,7 @@ public sealed partial class MainWindowViewModel
         EncodeScriptOverwrite = false;
         if (EncodeScriptIsDirectoryMode) _scriptDirectoryOutput = value;
         else _scriptFileOutput = value;
+        EncodeScriptMessage = ScriptPathError();
     }
 
     partial void OnEncodeScriptOriginalPathChanged(string value)
@@ -102,6 +110,7 @@ public sealed partial class MainWindowViewModel
         EncodeScriptOverwrite = false;
         if (EncodeScriptIsDirectoryMode) _scriptDirectoryTemplate = value;
         else _scriptFileTemplate = value;
+        EncodeScriptMessage = ScriptPathError();
     }
 
     partial void OnSelectedScriptEncoderChanged(ITextEncoder? value)
@@ -127,7 +136,9 @@ public sealed partial class MainWindowViewModel
 
     private void RefreshScriptExtension()
     {
-        if (SelectedScriptEncoder is null || string.IsNullOrWhiteSpace(_scriptFileOutput)) return;
+        OnPropertyChanged(nameof(ScriptOutputExtension));
+        if (SelectedScriptEncoder is null || string.IsNullOrWhiteSpace(_scriptFileOutput) ||
+            Directory.Exists(_scriptFileOutput)) return;
         _scriptFileOutput = Path.ChangeExtension(_scriptFileOutput, ScriptOutputExtension);
         if (!EncodeScriptIsDirectoryMode) EncodeScriptOutputPath = _scriptFileOutput;
     }
@@ -141,14 +152,35 @@ public sealed partial class MainWindowViewModel
     partial void OnEncodeScriptEncodingChanged(string? value) => EncodeScriptOverwrite = false;
     partial void OnEncodeScriptCompressChanged(bool value) => EncodeScriptOverwrite = false;
 
+    private string ScriptPathError()
+    {
+        bool directory = EncodeScriptIsDirectoryMode;
+        if (!string.IsNullOrWhiteSpace(EncodeScriptInputPath) &&
+            !(directory ? Directory.Exists(EncodeScriptInputPath) : File.Exists(EncodeScriptInputPath)))
+            return directory ? "请选择已有的输入目录。" : "请选择已有的输入脚本文件。";
+        if (directory && File.Exists(EncodeScriptOutputPath))
+            return "批量回写需要输出目录，当前路径是文件。";
+        if (!directory && (Directory.Exists(EncodeScriptOutputPath) || Path.EndsInDirectorySeparator(EncodeScriptOutputPath)))
+            return "单文件回写需要输出文件，请指定完整文件名。";
+        if (!string.IsNullOrWhiteSpace(EncodeScriptOriginalPath) &&
+            !(directory ? Directory.Exists(EncodeScriptOriginalPath) : File.Exists(EncodeScriptOriginalPath)))
+            return directory ? "批量回写需要已有的原始模板目录。" : "单文件回写需要已有的原始模板文件。";
+        return string.Empty;
+    }
+
     private bool CanEncodeScript() => CanOpenRoot && SelectedScriptEncoder is not null &&
         !string.IsNullOrWhiteSpace(EncodeScriptInputPath) && !string.IsNullOrWhiteSpace(EncodeScriptOutputPath) &&
         (!ScriptTemplateRequired || !string.IsNullOrWhiteSpace(EncodeScriptOriginalPath)) &&
-        EncodeScriptVariant is not null && EncodeScriptEncoding is not null;
+        EncodeScriptVariant is not null && EncodeScriptEncoding is not null && ScriptPathError().Length == 0;
 
     [RelayCommand(CanExecute = nameof(CanEncodeScript))]
     private async Task EncodeScriptAsync()
     {
+        if (ScriptPathError() is { Length: > 0 } error)
+        {
+            EncodeScriptMessage = error;
+            return;
+        }
         if (!CanEncodeScript() || _scriptWritebackService is not { } service || SelectedScriptEncoder is not { } encoder) return;
         string source = EncodeScriptInputPath;
         string target = EncodeScriptOutputPath;

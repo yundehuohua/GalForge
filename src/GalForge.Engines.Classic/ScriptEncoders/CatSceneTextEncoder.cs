@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using static GalForge.Engines.Classic.ScriptEncoding;
 
 namespace GalForge.Engines.Classic;
@@ -32,13 +33,24 @@ public sealed class CatSceneTextEncoder : ITextEncoder
             var raw = original.Span;
             Require(raw.Length >= 16 && raw.StartsWith("CatScene"u8), "Invalid CatScene template.");
             Bounds(16, U32(raw, 8), raw.Length);
-            byte[] data = Inflate(raw.Slice(16, (int)U32(raw, 8)).ToArray(), U32(raw, 12), budget);
+            // Inflate directly into the reusable body. Only the prefix survives the rebuild.
+            var packedBody = original.Slice(16, (int)U32(raw, 8));
+            Require(packedBody.Length >= 6, "Truncated CatScene template.");
+            using var source = MemoryMarshal.TryGetArray(packedBody, out var segment)
+                ? new MemoryStream(segment.Array!, segment.Offset, segment.Count, writable: false)
+                : new MemoryStream(packedBody.ToArray(), writable: false);
+            using var inflater = new ZLibStream(source, CompressionMode.Decompress);
+            body.SetLength(Size(U32(raw, 12), budget));
+            var data = body.GetBuffer().AsSpan(0, (int)body.Length);
+            inflater.ReadExactly(data);
+            Require(inflater.ReadByte() == -1 && BinaryPrimitives.ReadUInt32BigEndian(packedBody.Span[^4..]) == Adler(data),
+                "Invalid CatScene zlib length or checksum.");
             Require(data.Length >= 16 && U32(data, 0) == data.Length - 16 &&
                 U32(data, 12) <= data.Length - 16 && U32(data, 8) + 4L * rows.Count == U32(data, 12),
                 "CatScene template table or entry count mismatch.");
-            body.Write(data.AsSpan(0, 16 + I32(data, 8)));
+            body.SetLength(16 + I32(data, 8));
         }
-        else body.Write(new byte[16]);
+        else body.SetLength(16);
 
         int offsets = (int)body.Length;
         int strings = Size(offsets + 4L * rows.Count, budget);

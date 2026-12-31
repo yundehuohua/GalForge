@@ -25,14 +25,15 @@ public sealed class NexasTextEncoder : ITextEncoder
                 if (variant != "auto" && layout.Variant != variant)
                     throw Unsupported("Selected NeXAS layout does not match the template.");
                 var edits = new Dictionary<int, string>();
-                foreach (string row in Rows(scriptText, context))
+                var rows = Rows(scriptText, context, out bool escaped);
+                foreach (string row in rows)
                 {
                     var (offset, kind, value) = OffsetRow(row);
                     Require(kind is "LABEL" or "TEXT" && edits.TryAdd(offset, value), "Invalid or duplicate NeXAS entry.");
                 }
                 var table = options.ExtraOptions?.TryGetValue("chs_tbl", out string? path) == true
                     ? new ChsTable(path) : null;
-                var patch = new Patch(edits, encoding, table, context);
+                var patch = new Patch(edits, escaped, encoding, table, context);
                 byte[] result = layout.Variant == "inline-c"
                     ? patch.Inline(raw, layout.Start)
                     : patch.Pool(raw, layout.Start, layout.Count);
@@ -75,7 +76,7 @@ public sealed class NexasTextEncoder : ITextEncoder
         throw Unsupported("Unrecognized NeXAS template layout.");
     }
 
-    private sealed class Patch(Dictionary<int, string> edits, Encoding encoding, ChsTable? table, OperationContext context)
+    private sealed class Patch(Dictionary<int, string> edits, bool escaped, Encoding encoding, ChsTable? table, OperationContext context)
     {
         private byte[] Replace(int offset, ReadOnlySpan<byte> original)
         {
@@ -83,9 +84,9 @@ public sealed class NexasTextEncoder : ITextEncoder
             if (!edits.Remove(offset, out string? value))
                 throw new InvalidDataException($"Missing NeXAS entry at 0x{offset:X8}.");
             string previous = table is null ? ScenarioText.Decode(original) : ScenarioText.DecodeMapped(original, table.Data);
-            if (previous.ReplaceLineEndings("\n").Replace("\n", "\\n").Replace("\t", "\\t") == value)
+            if ((escaped ? Escape(previous) : LegacyEscape(previous)) == value)
                 return original.ToArray();
-            string plain = Unescape(value);
+            string plain = ParseEdit(value, escaped);
             return table is null ? encoding.GetBytes(plain) : table.Encode(plain);
         }
 

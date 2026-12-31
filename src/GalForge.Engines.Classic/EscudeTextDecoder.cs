@@ -64,11 +64,12 @@ public sealed class EscudeTextDecoder()
             var builder = new StringBuilder();
             builder.Append("# Escu:de message table — ")
                 .Append(messageTexts.Length.ToString(CultureInfo.InvariantCulture))
-                .AppendLine(" messages");
+                .AppendLine(" messages")
+                .AppendLine(ScriptEncoding.EscapeHeader);
             for (int i = 0; i < messageTexts.Length; i++)
             {
                 builder.Append(i.ToString("D4", CultureInfo.InvariantCulture)).Append('\t')
-                    .Append(messageTexts[i].Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n"))
+                    .Append(ScriptEncoding.Escape(messageTexts[i]))
                     .AppendLine();
             }
 

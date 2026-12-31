@@ -61,13 +61,43 @@ internal static class ScriptEncoding
         }
     }
 
-    internal static List<string> Rows(string text, OperationContext context)
+    internal const string EscapeHeader = "# escape: v2";
+
+    internal static string Escape(string value) =>
+        value.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+
+    internal static string LegacyEscape(string value, bool escapeTabs = true)
     {
+        string line = value.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\\n");
+        return escapeTabs ? line.Replace("\t", "\\t") : line;
+    }
+
+    internal static bool HasAmbiguousEscape(string value)
+    {
+        for (int i = 0; i + 1 < value.Length; i++)
+            if (value[i] == '\\' && value[i + 1] is 'n' or 'r' or 't' or '\\') return true;
+        return false;
+    }
+
+    internal static string ParseEdit(string value, bool escaped)
+    {
+        if (escaped) return Unescape(value);
+        Require(!HasAmbiguousEscape(value),
+            "Ambiguous backslash in legacy text. Re-export the original with '# escape: v2' before editing.");
+        return value;
+    }
+
+    internal static List<string> Rows(string text, OperationContext context) => Rows(text, context, out _);
+
+    internal static List<string> Rows(string text, OperationContext context, out bool escaped)
+    {
+        escaped = false;
         var rows = new List<string>();
         using var reader = new StringReader(text);
         while (reader.ReadLine() is { } line)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
+            if (rows.Count == 0 && line == EscapeHeader) escaped = true;
             if (line.StartsWith('#') || string.IsNullOrWhiteSpace(line)) continue;
             Size(rows.Count + 1, context.Limits.MaxEntryCount);
             rows.Add(line);
