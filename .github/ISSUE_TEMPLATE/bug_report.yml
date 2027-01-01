@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: GalForge 版本
-      description: 发布包版本号或自行构建的提交号（例如 v1.2.2）。
-      placeholder: v1.2.2
+      description: 发布包版本号或自行构建的提交号（例如 v1.3.0）。
+      placeholder: v1.3.0
     validations:
       required: true
   - type: input
