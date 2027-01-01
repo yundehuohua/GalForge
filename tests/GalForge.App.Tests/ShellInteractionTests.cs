@@ -24,20 +24,31 @@ public sealed class ShellInteractionTests(HeadlessAppFixture fixture)
             await settings.SaveAsync(new AppSettings(IsDarkTheme: false, IsRailExpanded: true, AutoCheckUpdates: false));
             string overrides = Path.Combine(dir, "overrides.json");
             if (corrupt) await File.WriteAllTextAsync(overrides, "{");
+            var catalog = new JsonSchemeCatalog(userOverridesPath: overrides);
             await using var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(services,
-                new JsonSchemeCatalog(userOverridesPath: overrides),
+                catalog,
                 new RecentPathsStore(Path.Combine(dir, "recent.json")), settings);
             try
             {
                 var startup = vm.InitializeAsync();
                 window.DataContext = vm;
-                if (corrupt) await Assert.ThrowsAsync<System.Text.Json.JsonException>(() => startup);
-                else await startup;
+                await startup;
                 HeadlessAppFixture.Layout(window);
                 Assert.False(vm.IsInitializing);
                 Assert.True(vm.CanOpenRoot);
                 Assert.False(vm.AutoCheckUpdates);
                 Assert.Equal(ThemeVariant.Light, global::Avalonia.Application.Current!.RequestedThemeVariant);
+                if (corrupt)
+                {
+                    Assert.True(vm.HasWarningsOrErrors);
+                    Assert.True(vm.HasCorruptUserOverridesWarning);
+                    Assert.NotEmpty(Directory.GetFiles(dir, "overrides.json.corrupt-*.bak"));
+                    await Assert.ThrowsAsync<InvalidDataException>(() =>
+                        catalog.SaveUserOverrideAsync(new GalForge.Core.Catalog.UserKeyOverride(
+                            "new-1", "New Key", "archive.xp3", null,
+                            new Dictionary<string, string> { ["xp3_xor_key"] = "0x42" })).AsTask());
+                    Assert.Equal("{", await File.ReadAllTextAsync(overrides));
+                }
                 var shell = window.FindControl<Grid>("ShellGrid")!;
                 Assert.True(shell.IsEffectivelyVisible);
                 Assert.Equal(168, shell.ColumnDefinitions[0].ActualWidth, 1);

@@ -15,6 +15,14 @@ public sealed partial class MainWindowViewModel
     public bool HasPersonalUserOverrides => PersonalUserOverrides.Count > 0;
     public IReadOnlyList<UserKeyOverride> PackProvidedOverrides =>
         (_catalog as ISchemeOverrideSources)?.PackProvidedOverrides ?? [];
+    public IReadOnlyList<PackOverrideEntry> PackProvidedOverrideEntries =>
+        (_catalog as ISchemeOverrideSources)?.PackProvidedOverrideEntries ?? [];
+    public bool HasPackProvidedOverrides => PackProvidedOverrideEntries.Count > 0;
+
+    [ObservableProperty] private int _schemesRightTabIndex;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasCorruptUserOverridesWarning))] private string _corruptUserOverridesWarningText = string.Empty;
+    public bool HasCorruptUserOverridesWarning => !string.IsNullOrEmpty(CorruptUserOverridesWarningText);
+    private string? _lastReportedCatalogHealthError;
 
     [ObservableProperty] private int _schemeFilterIndex;
     [ObservableProperty] private string _schemeResultCountText = string.Empty;
@@ -82,6 +90,7 @@ public sealed partial class MainWindowViewModel
             : $"正在为「{hint.NodeName}」（{hint.EngineFamily}）填写 {hint.KeyName}";
         _pendingKeyRetry = hint.NodeId;
         HasPendingKeyRetry = false;
+        SchemesRightTabIndex = 0;
         SelectedTabIndex = 2;
         KeyEntryFocusRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -96,6 +105,7 @@ public sealed partial class MainWindowViewModel
         if (SelectedKeyScheme == entry) OnSelectedKeySchemeChanged(entry);
         else SelectedKeyScheme = entry;
         RevealKeyPassword = false;
+        SchemesRightTabIndex = 0;
         KeyFormContext = $"为 {entry.DisplayName} 填写 {entry.Parameters.FirstOrDefault()?.KeyName}";
         KeyEntryFocusRequested?.Invoke(this, EventArgs.Empty);
     }
@@ -616,9 +626,55 @@ public sealed partial class MainWindowViewModel
         UserOverrides.ReplaceAll(_catalog.UserOverrides);
         OnPropertyChanged(nameof(HasPersonalUserOverrides));
         OnPropertyChanged(nameof(PackProvidedOverrides));
+        OnPropertyChanged(nameof(PackProvidedOverrideEntries));
+        OnPropertyChanged(nameof(HasPackProvidedOverrides));
+        RefreshCatalogHealthBanner();
         RemoveUserKeyOverrideCommand.NotifyCanExecuteChanged();
         RefreshRepackSchemeOptions();
         ApplySchemeFilter();
+    }
+
+    private void RefreshCatalogHealthBanner()
+    {
+        if (_catalog is ISchemeCatalogHealth { UserOverridesLoadError: { Length: > 0 } err } health)
+        {
+            string backupName = string.IsNullOrWhiteSpace(health.CorruptUserOverridesBackupPath)
+                ? string.Empty
+                : $"（已备份为 {Path.GetFileName(health.CorruptUserOverridesBackupPath)}）";
+            CorruptUserOverridesWarningText = $"本机 schemes.user.json 读取失败，已阻止覆盖以保护原文件{backupName}：{err}";
+        }
+        else
+        {
+            CorruptUserOverridesWarningText = string.Empty;
+        }
+    }
+
+    private void SyncCatalogHealthWarnings()
+    {
+        RefreshCatalogHealthBanner();
+        if (_catalog is ISchemeCatalogHealth { UserOverridesLoadError: { Length: > 0 } err } health)
+        {
+            string key = $"{err}|{health.CorruptUserOverridesBackupPath}";
+            if (!string.Equals(_lastReportedCatalogHealthError, key, StringComparison.Ordinal))
+            {
+                _lastReportedCatalogHealthError = key;
+                AddDiagnosticIfNotDuplicate(DiagnosticMessage.Warn(
+                    DiagnosticCode.MalformedData, CorruptUserOverridesWarningText, "schemes.user.json"));
+            }
+        }
+        else
+        {
+            _lastReportedCatalogHealthError = null;
+        }
+
+        if (PackCatalog is { } packCatalog)
+        {
+            foreach (var skipped in packCatalog.GetSkippedPacks())
+            {
+                AddDiagnosticIfNotDuplicate(DiagnosticMessage.Warn(
+                    skipped.Code, $"已跳过社区方案包 {skipped.FileName}：{skipped.Reason}", skipped.FileName));
+            }
+        }
     }
 
     private void ApplySchemeFilter()

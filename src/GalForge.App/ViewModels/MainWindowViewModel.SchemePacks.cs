@@ -11,6 +11,8 @@ public sealed partial class MainWindowViewModel
 {
     public ObservableCollection<SchemePackSummary> InstalledSchemePacks { get; } = [];
     public bool HasInstalledSchemePacks => InstalledSchemePacks.Count > 0;
+    public ObservableCollection<SkippedSchemePack> SkippedSchemePacks { get; } = [];
+    public bool HasSkippedSchemePacks => SkippedSchemePacks.Count > 0;
     [ObservableProperty] private string _schemePackStatusText = string.Empty;
 
     private ISchemePackCatalog? PackCatalog => _catalog as ISchemePackCatalog;
@@ -18,9 +20,11 @@ public sealed partial class MainWindowViewModel
     public void RefreshSchemePacks()
     {
         InstalledSchemePacks.Clear();
+        SkippedSchemePacks.Clear();
         if (PackCatalog is not { } packCatalog)
         {
             OnPropertyChanged(nameof(HasInstalledSchemePacks));
+            OnPropertyChanged(nameof(HasSkippedSchemePacks));
             SchemePackStatusText = "当前方案目录不支持外部社区方案包。";
             return;
         }
@@ -30,11 +34,18 @@ public sealed partial class MainWindowViewModel
         {
             InstalledSchemePacks.Add(pack);
         }
+        IReadOnlyList<SkippedSchemePack> skipped = packCatalog.GetSkippedPacks();
+        foreach (SkippedSchemePack bad in skipped)
+        {
+            SkippedSchemePacks.Add(bad);
+        }
         OnPropertyChanged(nameof(HasInstalledSchemePacks));
+        OnPropertyChanged(nameof(HasSkippedSchemePacks));
 
+        string skippedSuffix = skipped.Count == 0 ? string.Empty : $"；已跳过 {skipped.Count} 个无效方案包";
         SchemePackStatusText = packs.Count == 0
-            ? "尚未安装外部社区方案包。"
-            : $"已安装 {packs.Count} 个外部社区方案包（目录条目 {packs.Sum(static p => p.CatalogSchemeCount)}，密钥覆盖 {packs.Sum(static p => p.OverrideCount)}，引擎方案 {packs.Sum(static p => p.EngineSchemeCount)}）。";
+            ? $"尚未安装外部社区方案包{skippedSuffix}。"
+            : $"已安装 {packs.Count} 个外部社区方案包（目录条目 {packs.Sum(static p => p.CatalogSchemeCount)}，密钥覆盖 {packs.Sum(static p => p.OverrideCount)}，引擎方案 {packs.Sum(static p => p.EngineSchemeCount)}）{skippedSuffix}。";
     }
 
     public async Task ImportSchemePackAsync(string filePath, bool overwrite = false)

@@ -15,8 +15,8 @@ public sealed partial class StudioLayerViewModel : ObservableObject
     private readonly IReadOnlyDictionary<string, string>? _metadata;
 
     [ObservableProperty] private bool _visible;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetX;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText))] private int _offsetY;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText), nameof(HasNonZeroOffset))] private int _offsetX;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(OffsetText), nameof(HasNonZeroOffset))] private int _offsetY;
     [ObservableProperty] private int _zIndex;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(OpacityText), nameof(IsTranslucent))] private float _opacity;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(BlendModeShortLabel))] private SpriteBlendMode _blendMode;
@@ -32,6 +32,7 @@ public sealed partial class StudioLayerViewModel : ObservableObject
     };
 
     public bool HasGroup => !string.IsNullOrEmpty(GroupId);
+    public bool HasNonZeroOffset => OffsetX != 0 || OffsetY != 0;
     public string OffsetText => $"{OffsetX:+0;-0;0}, {OffsetY:+0;-0;0}";
     public string OpacityText => $"{Opacity * 100:0}%";
     public bool IsTranslucent => Opacity < 0.999f;

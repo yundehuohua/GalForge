@@ -49,6 +49,7 @@ public static class GfConverters
     public static readonly IValueConverter IntToDecimal = new IntToDecimalConverter();
     public static readonly IValueConverter EnumEquals = new EqualsConverter();
     public static readonly IValueConverter FlagSet = new FlagSetConverter();
+    public static readonly IValueConverter FlagNotSet = new FlagNotSetConverter();
 
     internal static Geometry? Icon(string key) =>
         global::Avalonia.Application.Current is { } app && app.TryFindResource(key, out var v) ? v as Geometry : null;
@@ -121,6 +122,13 @@ public static class GfConverters
     {
         public object Convert(object? value, Type t, object? p, CultureInfo c) =>
             value is Enum v && p is Enum f && v.GetType() == f.GetType() && v.HasFlag(f);
+        public object ConvertBack(object? value, Type t, object? p, CultureInfo c) => throw new NotSupportedException();
+    }
+
+    private sealed class FlagNotSetConverter : IValueConverter
+    {
+        public object Convert(object? value, Type t, object? p, CultureInfo c) =>
+            !(value is Enum v && p is Enum f && v.GetType() == f.GetType() && v.HasFlag(f));
         public object ConvertBack(object? value, Type t, object? p, CultureInfo c) => throw new NotSupportedException();
     }
 }

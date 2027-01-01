@@ -89,8 +89,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     // Tab navigation (explicit clamping so Avalonia selection never drops to -1 / blank page)
     [ObservableProperty] private int _selectedTabIndex;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(ThemeLabel))] private bool _isDarkTheme = true;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ThemeLabel), nameof(SelectedThemeIndex))] private bool _isDarkTheme = true;
     public string ThemeLabel => IsDarkTheme ? "暗色" : "亮色";
+    public int SelectedThemeIndex
+    {
+        get => IsDarkTheme ? 0 : 1;
+        set
+        {
+            if (value is 0 or 1) IsDarkTheme = value == 0;
+        }
+    }
+    public string FormatCoverageSummaryText =>
+        $"{_registry.ArchiveFormats.Count:N0} 种归档 · {_registry.ImageDecoders.Count:N0} 种图像 · {_registry.AudioDecoders.Count:N0} 种音频";
     [ObservableProperty] private bool _isDragOver;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowDragHintInHeader))] private bool _hasOpenedRoot;
     public bool ShowDragHintInHeader => !HasOpenedRoot && !IsBusy;
@@ -145,6 +155,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _filterTextLabel = "文本/脚本";
     [ObservableProperty] private string _filterSpriteLabel = "立绘元数据";
     [ObservableProperty] private string _filterArchiveLabel = "封包";
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowImageFilter))] private bool _hasImageEntries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowAudioFilter))] private bool _hasAudioEntries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowVideoFilter))] private bool _hasVideoEntries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowTextFilter))] private bool _hasTextEntries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowSpriteFilter))] private bool _hasSpriteEntries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(ShowArchiveFilter))] private bool _hasArchiveEntries;
+    public bool ShowImageFilter => HasImageEntries || MediaFilterIndex == 1;
+    public bool ShowAudioFilter => HasAudioEntries || MediaFilterIndex == 2;
+    public bool ShowVideoFilter => HasVideoEntries || MediaFilterIndex == 3;
+    public bool ShowTextFilter => HasTextEntries || MediaFilterIndex == 4;
+    public bool ShowSpriteFilter => HasSpriteEntries || MediaFilterIndex == 5;
+    public bool ShowArchiveFilter => HasArchiveEntries || MediaFilterIndex == 6;
 
     // Smart jump hint when root/current folder has no direct archives but scan found samples inside subfolders
     [ObservableProperty, NotifyPropertyChangedFor(nameof(HasSuggestedJump))] private string? _suggestedJumpSamplePath;
@@ -188,6 +210,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public string PreviewZoomText => $"{(PreviewFitToPane ? PreviewFitScale : PreviewZoom) * 100:0}%";
     [ObservableProperty] private bool _previewCheckerboard = true;
     [ObservableProperty] private bool _previewTruncated;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(PreviewTextWrapping))] private bool _previewTextWrap = true;
+    public Avalonia.Media.TextWrapping PreviewTextWrapping => PreviewTextWrap ? Avalonia.Media.TextWrapping.Wrap : Avalonia.Media.TextWrapping.NoWrap;
     [ObservableProperty] private string _previewHex = string.Empty;
     [ObservableProperty] private string? _previewNote;
     [ObservableProperty] private string _previewErrorText = string.Empty;
@@ -349,7 +373,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _audioTimer.Tick += UpdateAudioPosition;
         _audioPlayer.PlaybackEnded += OnAudioPlaybackEnded;
         _audioPlayer.PlaybackFailed += OnAudioPlaybackFailed;
-        DetectedEngines.CollectionChanged += (_, _) => OnPropertyChanged(nameof(PrimaryEngineBadgeText));
+        DetectedEngines.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(PrimaryEngineBadgeText));
+            OnPropertyChanged(nameof(PrimaryEngineStatus));
+            OnPropertyChanged(nameof(HasPrimaryEngine));
+        };
 
         StudioLayers.CollectionChanged += (_, e) =>
         {
@@ -417,6 +446,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             if (IsClosing) return;
             RefreshCatalogCollections();
             RefreshSchemePacks();
+            SyncCatalogHealthWarnings();
             if (AutoCheckUpdates && _updateService is not NullAppUpdateService)
                 _ = Track(RunAutoUpdateCheckAsync(ct));
         }
@@ -467,8 +497,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             await ImportStudioImagesAsync(decision.Paths);
     }
 
-    private Task<bool> ConfirmAsync(string title, string message, string confirmText) =>
-        InteractionService?.ConfirmAsync(title, message, confirmText, _lifetime.Token) ?? Task.FromResult(true);
+    private Task<bool> ConfirmAsync(string title, string message, string confirmText, bool defaultWhenNoService = false) =>
+        InteractionService?.ConfirmAsync(title, message, confirmText, _lifetime.Token) ?? Task.FromResult(defaultWhenNoService);
 
     public Task<bool> ConfirmCanCloseWindowAsync()
     {
@@ -484,7 +514,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             string warning = (IsStudioDirty ? "立绘项目有未保存的修改。" : "") + (IsBusy ? "正在进行的任务将被取消。" : "");
             try
             {
-                if (!await ConfirmAsync("确认关闭", warning + "确定关闭窗口吗？", "关闭")) return false;
+                if (!await ConfirmAsync("确认关闭", warning + "确定关闭窗口吗？", "关闭", defaultWhenNoService: true)) return false;
             }
             catch (OperationCanceledException) { return false; }
             catch (Exception ex)
@@ -519,12 +549,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         NotifyUpdateState();
     }
 
-    public void ReportError(string message, bool isWarning = false)
+    public void ReportError(string message, bool isWarning = false, DiagnosticCode code = DiagnosticCode.IoError)
     {
         StatusText = message;
         AddDiagnostic(isWarning
-            ? DiagnosticMessage.Warn(DiagnosticCode.IoError, message)
-            : DiagnosticMessage.Error(DiagnosticCode.IoError, message));
+            ? DiagnosticMessage.Warn(code, message)
+            : DiagnosticMessage.Error(code, message));
     }
 
     partial void OnSelectedTabIndexChanged(int value)
@@ -547,6 +577,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     partial void OnMediaFilterIndexChanged(int value)
     {
         OnPropertyChanged(nameof(HasActiveEntryFilter));
+        OnPropertyChanged(nameof(ShowImageFilter));
+        OnPropertyChanged(nameof(ShowAudioFilter));
+        OnPropertyChanged(nameof(ShowVideoFilter));
+        OnPropertyChanged(nameof(ShowTextFilter));
+        OnPropertyChanged(nameof(ShowSpriteFilter));
+        OnPropertyChanged(nameof(ShowArchiveFilter));
         if (_suppressSearchFilter) return;
         CancelSearchDebounce();
         ApplyEntryFilter();

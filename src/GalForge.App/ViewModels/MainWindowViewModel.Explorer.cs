@@ -18,6 +18,8 @@ public sealed partial class MainWindowViewModel
     public int SelectedEntryCount => _selectedFileNodes.Count > 0 ? _selectedFileNodes.Count : SelectedFileNode is null ? 0 : 1;
     public string SelectionSummaryText => SelectedEntryCount > 0 ? $"已选 {SelectedEntryCount:N0} 项" : "";
     public string PrimaryEngineBadgeText => DetectedEngines.FirstOrDefault()?.EngineFamily ?? "";
+    public GalForge.Core.Catalog.EngineSupportStatus? PrimaryEngineStatus => DetectedEngines.FirstOrDefault()?.Status;
+    public bool HasPrimaryEngine => DetectedEngines.Count > 0;
     private int _lastEntryIndex = -1;
     private int EntryIndex
     {
@@ -760,6 +762,12 @@ public sealed partial class MainWindowViewModel
         FilterTextLabel = "文本/脚本";
         FilterSpriteLabel = "立绘元数据";
         FilterArchiveLabel = "封包";
+        HasImageEntries = false;
+        HasAudioEntries = false;
+        HasVideoEntries = false;
+        HasTextEntries = false;
+        HasSpriteEntries = false;
+        HasArchiveEntries = false;
         ExtractListButtonText = "解包当前列表";
         EntryCountText = string.Empty;
         EntryEmptyText = emptyText;
@@ -1073,6 +1081,12 @@ public sealed partial class MainWindowViewModel
         FilterTextLabel = $"文本/脚本 ({cTxt:N0})";
         FilterSpriteLabel = $"立绘元数据 ({cSpr:N0})";
         FilterArchiveLabel = $"封包 ({cArch:N0})";
+        HasImageEntries = cImg > 0;
+        HasAudioEntries = cAud > 0;
+        HasVideoEntries = cVid > 0;
+        HasTextEntries = cTxt > 0;
+        HasSpriteEntries = cSpr > 0;
+        HasArchiveEntries = cArch > 0;
 
         int visibleCount = filtered.Count;
         try { ReplaceVisibleEntries(filtered); }

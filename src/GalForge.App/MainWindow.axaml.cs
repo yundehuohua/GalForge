@@ -299,6 +299,7 @@ public sealed partial class MainWindow : Window
         Dispatcher.UIThread.Post(() =>
         {
             if (!ReferenceEquals(vm, _boundVm) || vm.SelectedTabIndex != 2) return;
+            vm.SchemesRightTabIndex = 0;
             KeyValueBox.Focus();
             KeyValueBox.SelectAll();
         }, DispatcherPriority.Input);
@@ -390,28 +391,28 @@ public sealed partial class MainWindow : Window
         => await RunSafeAsync(async () =>
         {
             if (Vm is not { CanOpenRoot: true } vm) return;
-            vm.RepackOverwrite = false;
-            vm.RepackMessage = string.Empty;
+            vm.RepackDialogVm.RepackOverwrite = false;
+            vm.RepackDialogVm.SetStatus(string.Empty);
             vm.RefreshRepackSchemeOptions();
-            await new RepackDialog { DataContext = vm }.ShowDialog(this);
+            await new RepackDialog { DataContext = vm.RepackDialogVm }.ShowDialog(this);
         }, "打包封包");
 
     private async void OnConvertImageClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {
             if (Vm is not { CanOpenRoot: true } vm) return;
-            vm.ConvertImageOverwrite = false;
-            vm.ConvertImageMessage = string.Empty;
-            await new ConvertImageDialog { DataContext = vm }.ShowDialog(this);
-        }, "图像回转");
+            vm.ConvertImageDialogVm.ConvertImageOverwrite = false;
+            vm.ConvertImageDialogVm.SetStatus(string.Empty);
+            await new ConvertImageDialog { DataContext = vm.ConvertImageDialogVm }.ShowDialog(this);
+        }, "转为游戏图像");
 
     private async void OnEncodeScriptClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>
         {
             if (Vm is not { CanOpenRoot: true } vm) return;
-            vm.EncodeScriptOverwrite = false;
-            vm.EncodeScriptMessage = string.Empty;
-            await new EncodeScriptDialog { DataContext = vm }.ShowDialog(this);
+            vm.EncodeScriptDialogVm.EncodeScriptOverwrite = false;
+            vm.EncodeScriptDialogVm.SetStatus(string.Empty);
+            await new EncodeScriptDialog { DataContext = vm.EncodeScriptDialogVm }.ShowDialog(this);
         }, "脚本回写");
 
     private async void OnOpenUpdateDialogClick(object? sender, RoutedEventArgs e)

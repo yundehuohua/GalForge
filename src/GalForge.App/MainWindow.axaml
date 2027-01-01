@@ -21,59 +21,40 @@
       <ProgressBar Width="180" Height="4" IsIndeterminate="{Binding IsInitializing}" />
     </StackPanel>
 
-    <!-- ===== Top Command Bar (38px, flat chrome) ===== -->
+    <!-- ===== Top Command Bar (44px, flat chrome) ===== -->
     <Border Grid.Row="0" Classes="command-bar" IsVisible="{Binding !IsInitializing}">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*,Auto">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto">
         <PathIcon Classes="i16 secondary" Data="{StaticResource GF.LogoMark}" VerticalAlignment="Center" Margin="0,0,8,0"
                   ToolTip.Tip="GalForge" />
-        <Border Grid.Column="1" Classes="vsep" Margin="0,0,8,0" IsVisible="{Binding HasOpenedRoot}" />
-        <Button Grid.Column="2" Classes="ghost small" Click="OnOpenFolderClick" IsEnabled="{Binding CanOpenRoot}"
-                IsVisible="{Binding HasOpenedRoot}"
-                Margin="0,0,4,0" ToolTip.Tip="打开游戏安装目录 (Ctrl+O)">
-          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <PathIcon Classes="i14 folder" Data="{StaticResource Icon.Folder}" VerticalAlignment="Center" />
-            <TextBlock Text="打开目录…" VerticalAlignment="Center" />
+        <Border Grid.Column="1" Classes="vsep" Margin="0,0,8,0" />
+        <DropDownButton Grid.Column="2" Classes="ghost" IsEnabled="{Binding CanOpenRoot}"
+                        Margin="0,0,8,0" ToolTip.Tip="打开游戏目录、资源包或剪贴板路径">
+          <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <PathIcon Classes="i16 folder" Data="{StaticResource Icon.Folder}" VerticalAlignment="Center" />
+            <TextBlock Text="打开" VerticalAlignment="Center" />
           </StackPanel>
-        </Button>
-        <Button Grid.Column="3" Classes="ghost small" Click="OnOpenArchiveClick" IsEnabled="{Binding CanOpenRoot}"
-                IsVisible="{Binding HasOpenedRoot}"
-                Margin="0,0,8,0" ToolTip.Tip="打开资源包、图像或元数据文件 (Ctrl+Shift+O)">
-          <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-            <PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" VerticalAlignment="Center" />
-            <TextBlock Text="打开资源包…" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
-
-        <Button Grid.Column="4" Classes="ghost small" Click="OnRepackClick" IsEnabled="{Binding CanOpenRoot}"
-                Margin="0,0,4,0" ToolTip.Tip="将目录中的文件打包为资源封包">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" VerticalAlignment="Center" />
-            <TextBlock Text="打包封包…" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
-
-        <Button Grid.Column="5" Classes="ghost small" Click="OnConvertImageClick" IsEnabled="{Binding CanOpenRoot}"
-                Margin="0,0,4,0" ToolTip.Tip="将图像转换为游戏引擎私有图像格式">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <PathIcon Classes="i14 image" Data="{StaticResource Icon.Image}" VerticalAlignment="Center" />
-            <TextBlock Text="图像回转…" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
-
-        <Button Grid.Column="6" Classes="ghost small" Click="OnEncodeScriptClick" IsEnabled="{Binding CanOpenRoot}"
-                Margin="0,0,8,0" ToolTip.Tip="将翻译或编辑后的脚本文本回写为引擎脚本格式">
-          <StackPanel Orientation="Horizontal" Spacing="4">
-            <PathIcon Classes="i14" Data="{StaticResource Icon.Log}" VerticalAlignment="Center" />
-            <TextBlock Text="脚本回写…" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
+          <DropDownButton.Flyout>
+            <MenuFlyout Placement="BottomEdgeAlignedLeft">
+              <MenuItem Header="打开游戏目录…  (Ctrl+O)" Click="OnOpenFolderClick">
+                <MenuItem.Icon><PathIcon Classes="i14 folder" Data="{StaticResource Icon.Folder}" /></MenuItem.Icon>
+              </MenuItem>
+              <MenuItem Header="打开资源包…  (Ctrl+Shift+O)" Click="OnOpenArchiveClick">
+                <MenuItem.Icon><PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" /></MenuItem.Icon>
+              </MenuItem>
+              <Separator />
+              <MenuItem Header="粘贴路径打开" Click="OnPastePathOpenClick">
+                <MenuItem.Icon><PathIcon Classes="i14 muted" Data="{StaticResource Icon.Paste}" /></MenuItem.Icon>
+              </MenuItem>
+            </MenuFlyout>
+          </DropDownButton.Flyout>
+        </DropDownButton>
 
         <!-- Current Root Path Dropdown (switches recent paths / returns to Start view) -->
-        <Button Grid.Column="7" Classes="ghost small" HorizontalAlignment="Left" VerticalAlignment="Center"
+        <Button Grid.Column="3" Classes="ghost" HorizontalAlignment="Left" VerticalAlignment="Center"
                 IsVisible="{Binding HasOpenedRoot}" ToolTip.Tip="{Binding OpenedRootPath}">
           <StackPanel Orientation="Horizontal" Spacing="6">
-            <TextBlock Classes="mono muted" Text="{Binding RootLabel}" MaxWidth="380" TextTrimming="CharacterEllipsis" />
-            <PathIcon Classes="i10 muted" Data="{StaticResource Icon.ChevronDown}" />
+            <TextBlock Classes="mono secondary" Text="{Binding RootLabel}" MaxWidth="380" TextTrimming="CharacterEllipsis" />
+            <PathIcon Classes="i12 muted" Data="{StaticResource Icon.ChevronDown}" />
           </StackPanel>
           <Button.Flyout>
             <Flyout Placement="BottomEdgeAlignedLeft">
@@ -81,14 +62,14 @@
                 <Button Classes="ghost small" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                         Command="{Binding CloseRootCommand}">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <PathIcon Classes="i12" Data="{StaticResource Icon.Home}" />
+                    <PathIcon Classes="i14" Data="{StaticResource Icon.Home}" />
                     <TextBlock Text="返回开始页" />
                   </StackPanel>
                 </Button>
                 <Button Classes="ghost small" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
                         Click="OnRevealRootInExplorerClick">
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <PathIcon Classes="i12" Data="{StaticResource Icon.External}" />
+                    <PathIcon Classes="i14" Data="{StaticResource Icon.External}" />
                     <TextBlock Text="在资源管理器中显示根目录" />
                   </StackPanel>
                 </Button>
@@ -103,7 +84,7 @@
                                 Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentPathCommand}"
                                 CommandParameter="{Binding}"
                                 ToolTip.Tip="{Binding FullPath}">
-                          <StackPanel Spacing="1">
+                          <StackPanel Spacing="2">
                             <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="mono hint" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
                           </StackPanel>
@@ -117,31 +98,35 @@
           </Button.Flyout>
         </Button>
 
-        <StackPanel Grid.Column="8" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-          <Button x:Name="UpdateBadgeButton" Classes="ghost small" Click="OnOpenUpdateDialogClick"
+        <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+          <Button x:Name="UpdateBadgeButton" Classes="ghost" Click="OnOpenUpdateDialogClick"
                   IsVisible="{Binding ShowTopBarUpdateBadge}"
                   ToolTip.Tip="发现新版本，点击查看更新说明并下载">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <PathIcon Classes="i12 accent" Data="{StaticResource Icon.Refresh}" />
-              <TextBlock Classes="accent-text" Text="{Binding UpdateBadgeText}" />
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <Border Classes="status-dot" VerticalAlignment="Center" />
+              <TextBlock Classes="accent-text" Text="{Binding UpdateBadgeText}" VerticalAlignment="Center" />
             </StackPanel>
           </Button>
-          <Button x:Name="UserDataButton" Classes="ghost small" Click="OnOpenUserDataClick"
-                  ToolTip.Tip="打开本机用户数据文件夹（设置、最近记录、已保存密钥与方案）。请勿随程序分享。">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <PathIcon Classes="i12" Data="{StaticResource Icon.Folder}" />
-              <TextBlock Text="用户数据" />
+          <DropDownButton x:Name="ToolboxButton" Classes="ghost" IsEnabled="{Binding CanOpenRoot}"
+                          ToolTip.Tip="封包打包、图像转换与脚本回写工具">
+            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <PathIcon Classes="i16 secondary" Data="{StaticResource Icon.Tools}" VerticalAlignment="Center" />
+              <TextBlock Text="工具箱" VerticalAlignment="Center" />
             </StackPanel>
-          </Button>
-          <Button Classes="ghost small" Command="{Binding CloseRootCommand}"
-                  IsVisible="{Binding HasOpenedRoot}" ToolTip.Tip="关闭当前目录并返回开始页">
-            <StackPanel Orientation="Horizontal" Spacing="4">
-              <PathIcon Classes="i12" Data="{StaticResource Icon.Home}" />
-              <TextBlock Text="开始页" />
-            </StackPanel>
-          </Button>
-          <TextBlock Classes="hint" Text="Ctrl+1..5 切换工作区" VerticalAlignment="Center" Margin="8,0,0,0"
-                     IsVisible="{Binding !HasOpenedRoot}" />
+            <DropDownButton.Flyout>
+              <MenuFlyout Placement="BottomEdgeAlignedRight">
+                <MenuItem Header="打包封包…" Click="OnRepackClick">
+                  <MenuItem.Icon><PathIcon Classes="i14 archive" Data="{StaticResource Icon.Pack}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="转为游戏图像…" Click="OnConvertImageClick">
+                  <MenuItem.Icon><PathIcon Classes="i14 image" Data="{StaticResource Icon.Image}" /></MenuItem.Icon>
+                </MenuItem>
+                <MenuItem Header="脚本回写…" Click="OnEncodeScriptClick">
+                  <MenuItem.Icon><PathIcon Classes="i14 info" Data="{StaticResource Icon.Script}" /></MenuItem.Icon>
+                </MenuItem>
+              </MenuFlyout>
+            </DropDownButton.Flyout>
+          </DropDownButton>
         </StackPanel>
       </Grid>
     </Border>
@@ -150,13 +135,55 @@
     <Grid x:Name="ShellGrid" Grid.Row="1" ColumnDefinitions="48,*" IsVisible="{Binding !IsInitializing}">
       <Border x:Name="LeftNavRail" Grid.Column="0" Classes="rail">
         <DockPanel>
-          <Button DockPanel.Dock="Top" Classes="icon" HorizontalAlignment="Stretch" Height="32"
+          <Button DockPanel.Dock="Top" Classes="icon" HorizontalAlignment="Stretch" Height="36"
                   CornerRadius="0" Command="{Binding ToggleRailExpandedCommand}"
                   AutomationProperties.Name="展开或收起导航栏"
                   ToolTip.Tip="展开 / 收起导航栏">
-            <PathIcon Classes="i14 muted" Data="{Binding IsRailExpanded, Converter={x:Static conv:GfConverters.RailToggleIcon}}" />
+            <PathIcon Classes="i16 muted" Data="{Binding IsRailExpanded, Converter={x:Static conv:GfConverters.RailToggleIcon}}" />
           </Button>
           <Border DockPanel.Dock="Top" Classes="section-divider" />
+
+          <StackPanel DockPanel.Dock="Bottom" Margin="0,4,0,6" Spacing="2">
+            <Border Classes="section-divider" Margin="0,0,0,4" />
+            <Button x:Name="UserDataButton" Classes="ghost" Height="36" Padding="0"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Click="OnOpenUserDataClick"
+                    AutomationProperties.Name="打开用户数据文件夹"
+                    ToolTip.Tip="打开本机用户数据文件夹（设置、最近记录、已保存密钥与方案）。请勿随程序分享。">
+              <Grid ColumnDefinitions="48,*">
+                <PathIcon Grid.Column="0" Classes="i16 secondary" Data="{StaticResource Icon.Folder}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="用户数据" VerticalAlignment="Center" Margin="0,0,8,0"
+                           IsVisible="{Binding IsRailExpanded}" />
+              </Grid>
+            </Button>
+            <Button x:Name="ThemeToggleButton" Classes="ghost" Height="36" Padding="0"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                    Command="{Binding ToggleThemeCommand}"
+                    AutomationProperties.Name="切换主题"
+                    ToolTip.Tip="{Binding ThemeLabel, StringFormat='当前：{0}（点击切换）'}">
+              <Grid ColumnDefinitions="48,*">
+                <PathIcon Grid.Column="0" Classes="i16 secondary" Data="{Binding IsDarkTheme, Converter={x:Static conv:GfConverters.ThemeIcon}}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding ThemeLabel}" VerticalAlignment="Center" Margin="0,0,8,0"
+                           IsVisible="{Binding IsRailExpanded}" />
+              </Grid>
+            </Button>
+            <Button x:Name="VersionUpdateButton" Classes="ghost" Height="30" Padding="0"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                    Click="OnOpenUpdateDialogClick"
+                    AutomationProperties.Name="版本与检查更新"
+                    ToolTip.Tip="{Binding VersionFooterText, StringFormat='当前版本：{0}（点击检查更新）'}">
+              <Panel>
+                <TextBlock Classes="mono muted" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           Classes.accent-text="{Binding ShowTopBarUpdateBadge}"
+                           IsVisible="{Binding !IsRailExpanded}"
+                           Text="{Binding CurrentAppVersionText}" TextTrimming="CharacterEllipsis" MaxWidth="44" />
+                <TextBlock Classes="mono muted" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="12,0,8,0"
+                           Classes.accent-text="{Binding ShowTopBarUpdateBadge}"
+                           IsVisible="{Binding IsRailExpanded}"
+                           Text="{Binding VersionFooterText}" TextTrimming="CharacterEllipsis" />
+              </Panel>
+            </Button>
+          </StackPanel>
 
           <ListBox Classes="rail"
                    SelectionMode="Single,AlwaysSelected"
@@ -164,7 +191,7 @@
             <ListBoxItem ToolTip.Tip="资源解包  Ctrl+1" AutomationProperties.Name="资源解包">
               <Grid ColumnDefinitions="Auto,48,*">
                 <Border Classes="rail-bar" IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
-                <PathIcon Grid.Column="1" Classes="i20" Data="{StaticResource Icon.Archive}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <PathIcon Grid.Column="1" Classes="i16" Data="{StaticResource Icon.Archive}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="资源解包" VerticalAlignment="Center" Margin="0,0,8,0"
                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded}" />
               </Grid>
@@ -173,29 +200,43 @@
               <Grid ColumnDefinitions="Auto,48,*,Auto">
                 <Border Classes="rail-bar" IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
                 <Panel Grid.Column="1" Width="48" Height="44">
-                  <PathIcon Classes="i20" Data="{StaticResource Icon.Layers}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                  <Border Classes="count-badge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
-                          IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).HasStudioLayers}">
+                  <PathIcon Classes="i16" Data="{StaticResource Icon.Layers}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <Border Classes="count-badge" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0">
+                    <Border.IsVisible>
+                      <MultiBinding Converter="{x:Static BoolConverters.And}">
+                        <Binding Path="$parent[Window].((vm:MainWindowViewModel)DataContext).HasStudioLayers" />
+                        <Binding Path="!$parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded" />
+                      </MultiBinding>
+                    </Border.IsVisible>
                     <TextBlock Text="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).StudioLayerCount}" />
                   </Border>
                 </Panel>
-                <TextBlock Grid.Column="2" Text="立绘合成" VerticalAlignment="Center" Margin="0,0,8,0"
+                <TextBlock Grid.Column="2" Text="立绘合成" VerticalAlignment="Center"
                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded}" />
+                <Border Grid.Column="3" Classes="count-badge" VerticalAlignment="Center" Margin="4,0,8,0">
+                  <Border.IsVisible>
+                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                      <Binding Path="$parent[Window].((vm:MainWindowViewModel)DataContext).HasStudioLayers" />
+                      <Binding Path="$parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded" />
+                    </MultiBinding>
+                  </Border.IsVisible>
+                  <TextBlock Text="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).StudioLayerCount}" />
+                </Border>
               </Grid>
             </ListBoxItem>
             <ListBoxItem ToolTip.Tip="密钥与方案  Ctrl+3" AutomationProperties.Name="密钥与方案">
               <Grid ColumnDefinitions="Auto,48,*">
                 <Border Classes="rail-bar" IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
-                <PathIcon Grid.Column="1" Classes="i20" Data="{StaticResource Icon.Key}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <PathIcon Grid.Column="1" Classes="i16" Data="{StaticResource Icon.Key}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                 <TextBlock Grid.Column="2" Text="密钥与方案" VerticalAlignment="Center" Margin="0,0,8,0"
                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded}" />
               </Grid>
             </ListBoxItem>
-            <ListBoxItem ToolTip.Tip="外部工具  Ctrl+4" AutomationProperties.Name="外部工具">
+            <ListBoxItem ToolTip.Tip="设置  Ctrl+4" AutomationProperties.Name="设置">
               <Grid ColumnDefinitions="Auto,48,*">
                 <Border Classes="rail-bar" IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
-                <PathIcon Grid.Column="1" Classes="i20" Data="{StaticResource Icon.Tools}" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                <TextBlock Grid.Column="2" Text="外部工具" VerticalAlignment="Center" Margin="0,0,8,0"
+                <PathIcon Grid.Column="1" Classes="i16" Data="{StaticResource Icon.Settings}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="2" Text="设置" VerticalAlignment="Center" Margin="0,0,8,0"
                            IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).IsRailExpanded}" />
               </Grid>
             </ListBoxItem>
@@ -203,7 +244,7 @@
               <Grid ColumnDefinitions="Auto,48,*">
                 <Border Classes="rail-bar" IsVisible="{Binding $parent[ListBoxItem].IsSelected}" />
                 <Panel Grid.Column="1" Width="48" Height="44">
-                  <PathIcon Classes="i20" Data="{StaticResource Icon.Log}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  <PathIcon Classes="i16" Data="{StaticResource Icon.Log}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                   <Border Classes="status-dot" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,10,0"
                           Classes.danger="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).HasErrors}"
                           IsVisible="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).HasWarningsOrErrors}" />
@@ -222,115 +263,117 @@
         <!-- ==================== Page 0: Explorer ==================== -->
         <Panel IsVisible="{Binding SelectedTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=0}">
 
-          <!-- A. Start View (calm desktop workspace, zero hero gradient, zero marketing cards) -->
+          <!-- A. Start View (calm centered workspace, logo, dashed drop zone) -->
           <ScrollViewer IsVisible="{Binding !HasOpenedRoot}" Background="{DynamicResource GF.SurfaceBrush}">
-            <StackPanel MaxWidth="880" HorizontalAlignment="Left" Margin="32,48,32,32" Spacing="24">
-              <StackPanel Spacing="8">
-                <TextBlock Classes="start-title" Text="开始" />
-                <TextBlock Classes="muted" FontSize="12" Text="打开游戏目录或资源包，自动识别引擎与封包格式。" />
+            <StackPanel MaxWidth="760" HorizontalAlignment="Center" Margin="32,48,32,32" Spacing="24">
+              <StackPanel Spacing="8" HorizontalAlignment="Center">
+                <Image Source="{StaticResource GF.Logo}" Width="40" Height="40" HorizontalAlignment="Center" />
+                <TextBlock Classes="start-title" Text="GalForge" HorizontalAlignment="Center" />
+                <TextBlock Classes="muted" Text="打开游戏目录或资源封包，自动识别引擎与资源格式。" HorizontalAlignment="Center" />
               </StackPanel>
 
-              <WrapPanel VerticalAlignment="Center">
-                <Button Classes="primary" Click="OnOpenFolderClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,8,8">
-                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <PathIcon Classes="i14" Data="{StaticResource Icon.Folder}" VerticalAlignment="Center" />
-                    <TextBlock Text="打开游戏目录…" VerticalAlignment="Center" />
-                    <TextBlock Classes="mono" FontSize="11" Opacity="0.8" Text="Ctrl+O" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="secondary" Click="OnOpenArchiveClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,8,8">
-                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" VerticalAlignment="Center" />
-                    <TextBlock Text="打开资源包…" VerticalAlignment="Center" />
-                    <TextBlock Classes="mono hint" Text="Ctrl+Shift+O" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="ghost" Click="OnPastePathOpenClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,0,8">
-                  <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                    <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Paste}" VerticalAlignment="Center" />
-                    <TextBlock Text="粘贴路径打开" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-              </WrapPanel>
+              <Border Classes="start-dropzone" Padding="24">
+                <StackPanel Spacing="16" HorizontalAlignment="Center">
+                  <TextBlock Classes="secondary" Text="将游戏目录或封包文件拖放到此处，或从下方选择" HorizontalAlignment="Center" />
+                  <WrapPanel HorizontalAlignment="Center">
+                    <Button Classes="primary" Click="OnOpenFolderClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,8,8">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <PathIcon Classes="i16" Data="{StaticResource Icon.Folder}" VerticalAlignment="Center" />
+                        <TextBlock Text="打开游戏目录…" VerticalAlignment="Center" />
+                        <TextBlock Classes="mono" Opacity="0.8" Text="Ctrl+O" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button Classes="secondary" Click="OnOpenArchiveClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,8,8">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <PathIcon Classes="i16 archive" Data="{StaticResource Icon.Archive}" VerticalAlignment="Center" />
+                        <TextBlock Text="打开资源包…" VerticalAlignment="Center" />
+                        <TextBlock Classes="mono hint" Text="Ctrl+Shift+O" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button Classes="ghost" Click="OnPastePathOpenClick" IsEnabled="{Binding CanOpenRoot}" Margin="0,0,0,8">
+                      <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <PathIcon Classes="i16 muted" Data="{StaticResource Icon.Paste}" VerticalAlignment="Center" />
+                        <TextBlock Text="粘贴路径打开" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                  </WrapPanel>
+                </StackPanel>
+              </Border>
 
-              <!-- Recent Paths Table -->
-              <StackPanel Spacing="0">
-                <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+              <!-- Recent Paths List (full clickable two-line rows) -->
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
                   <TextBlock Classes="h2" Text="最近" VerticalAlignment="Center" />
                   <Button Grid.Column="1" Classes="link" Content="清空记录"
                           IsVisible="{Binding HasRecentPaths}"
                           Command="{Binding ClearRecentPathsCommand}" />
                 </Grid>
-                <Border Classes="section-divider" />
 
-                <TextBlock Classes="muted" Margin="0,14,0,0"
+                <TextBlock Classes="muted" Margin="0,8,0,0"
                            IsVisible="{Binding !HasRecentPaths}"
                            Text="尚无最近打开的目录或资源包。" />
 
-                <StackPanel IsVisible="{Binding HasRecentPaths}">
-                  <Border Classes="table-header">
-                    <Grid ColumnDefinitions="24,180,*,84,56" Margin="12,0">
-                      <TextBlock Grid.Column="1" Classes="section" Text="名称" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="2" Classes="section" Text="路径" VerticalAlignment="Center" Margin="8,0,16,0" />
-                      <TextBlock Grid.Column="3" Classes="section" Text="类型" VerticalAlignment="Center" />
-                      <TextBlock Grid.Column="4" Classes="section" Text="操作" VerticalAlignment="Center" HorizontalAlignment="Right" />
-                    </Grid>
-                  </Border>
-                  <ItemsControl ItemsSource="{Binding RecentPaths}">
-                    <ItemsControl.ItemTemplate>
-                      <DataTemplate x:DataType="vm:RecentPathEntry">
-                        <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" MinHeight="32">
-                          <Grid ColumnDefinitions="24,180,*,84,56" Margin="12,0">
-                            <PathIcon Classes="i14 folder" Data="{StaticResource Icon.Folder}" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center" />
-                            <PathIcon Classes="i14 archive" Data="{StaticResource Icon.Archive}" IsVisible="{Binding !IsDirectory}" VerticalAlignment="Center" />
-                            <Button Grid.Column="1" Classes="link" HorizontalAlignment="Left" VerticalAlignment="Center" Padding="0"
-                                    Content="{Binding DisplayName}"
-                                    IsEnabled="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CanOpenRoot}"
-                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentPathCommand}"
-                                    CommandParameter="{Binding}"
-                                    ToolTip.Tip="{Binding FullPath}" />
-                            <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding FullPath}"
-                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="8,0,16,0"
-                                       ToolTip.Tip="{Binding FullPath}" />
-                            <TextBlock Grid.Column="3" Classes="muted" Text="{Binding KindLabel}" VerticalAlignment="Center" />
-                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
-                              <Button Classes="icon" Click="OnRevealRecentInExplorerClick"
-                                      AutomationProperties.Name="在资源管理器中显示"
-                                      ToolTip.Tip="在资源管理器中显示">
-                                <PathIcon Classes="i12 muted" Data="{StaticResource Icon.External}" />
-                              </Button>
-                              <Button Classes="icon"
-                                      AutomationProperties.Name="从最近记录移除"
-                                      ToolTip.Tip="从最近记录移除"
-                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveRecentPathCommand}"
-                                      CommandParameter="{Binding}">
-                                <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Close}" />
-                              </Button>
-                            </StackPanel>
-                          </Grid>
-                        </Border>
-                      </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                  </ItemsControl>
-                </StackPanel>
+                <ItemsControl ItemsSource="{Binding RecentPaths}" IsVisible="{Binding HasRecentPaths}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:RecentPathEntry">
+                      <Border CornerRadius="{StaticResource GF.RadiusControl}" Margin="0,0,0,2" MinHeight="48">
+                        <Grid ColumnDefinitions="*,Auto">
+                          <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                                  MinHeight="48" Padding="12,6"
+                                  IsEnabled="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).CanOpenRoot}"
+                                  Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentPathCommand}"
+                                  CommandParameter="{Binding}"
+                                  ToolTip.Tip="{Binding FullPath}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                              <PathIcon Classes="i16 folder" Data="{StaticResource Icon.Folder}" IsVisible="{Binding IsDirectory}" VerticalAlignment="Center" />
+                              <PathIcon Classes="i16 archive" Data="{StaticResource Icon.Archive}" IsVisible="{Binding !IsDirectory}" VerticalAlignment="Center" />
+                              <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                <TextBlock Classes="h3" Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                <TextBlock Classes="mono muted" Text="{Binding FullPath}" TextTrimming="CharacterEllipsis" />
+                              </StackPanel>
+                              <TextBlock Grid.Column="2" Classes="muted" Text="{Binding KindLabel}" VerticalAlignment="Center" />
+                            </Grid>
+                          </Button>
+                          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center" Margin="4,0,8,0">
+                            <Button Classes="icon" Click="OnRevealRecentInExplorerClick"
+                                    AutomationProperties.Name="在资源管理器中显示"
+                                    ToolTip.Tip="在资源管理器中显示">
+                              <PathIcon Classes="i14 muted" Data="{StaticResource Icon.External}" />
+                            </Button>
+                            <Button Classes="icon"
+                                    AutomationProperties.Name="从最近记录移除"
+                                    ToolTip.Tip="从最近记录移除"
+                                    Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveRecentPathCommand}"
+                                    CommandParameter="{Binding}">
+                              <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Close}" />
+                            </Button>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
               </StackPanel>
 
-              <TextBlock Classes="muted" Text="也可将游戏目录或封包文件拖放到窗口任意位置。" />
+              <TextBlock Classes="muted" HorizontalAlignment="Center" Text="{Binding FormatCoverageSummaryText}" />
             </StackPanel>
           </ScrollViewer>
 
           <!-- B. Active Explorer Workbench (docked 3-pane hairlines) -->
           <Grid RowDefinitions="Auto,*" IsVisible="{Binding HasOpenedRoot}">
 
-            <!-- Single-row 28px Engine Summary Strip (replaces 3 stacked banners) -->
+            <!-- Single-row Engine Summary Strip -->
             <Border x:Name="EngineStripBar" Grid.Row="0" Classes="engine-strip">
               <Grid ColumnDefinitions="Auto,*,Auto">
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Border Classes="status-dot" VerticalAlignment="Center"
+                          Classes.danger="{Binding PrimaryEngineStatus, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.UnsupportedVariant}}"
+                          IsVisible="{Binding HasPrimaryEngine}" />
                   <TextBlock Classes="h3" Text="{Binding PrimaryEngineBadgeText}"
                              IsVisible="{Binding PrimaryEngineBadgeText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                   <TextBlock Classes="muted" Text="·"
                              IsVisible="{Binding PrimaryEngineBadgeText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                  <TextBlock Classes="secondary" FontSize="12" Text="{Binding InspectionSummary}"
+                  <TextBlock Classes="secondary" Text="{Binding InspectionSummary}"
                              TextTrimming="CharacterEllipsis" MaxWidth="520" VerticalAlignment="Center"
                              ToolTip.Tip="{Binding InspectionSummary}" />
                 </StackPanel>
@@ -342,13 +385,13 @@
                           Command="{Binding JumpToSuggestedSampleCommand}"
                           ToolTip.Tip="{Binding SuggestedJumpLabel}">
                     <StackPanel Orientation="Horizontal" Spacing="4">
-                      <PathIcon Classes="i12 accent" Data="{StaticResource Icon.Locate}" />
+                      <PathIcon Classes="i14 accent" Data="{StaticResource Icon.Locate}" />
                       <TextBlock Text="跳转封包目录" />
                     </StackPanel>
                   </Button>
                   <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasDiscoveredPlaintextKey}">
-                    <PathIcon Classes="i12 warning" Data="{StaticResource Icon.Key}" VerticalAlignment="Center" />
-                    <TextBlock Classes="warning-text" FontSize="12" Text="检测到明文密钥" VerticalAlignment="Center"
+                    <PathIcon Classes="i14 warning" Data="{StaticResource Icon.Key}" VerticalAlignment="Center" />
+                    <TextBlock Classes="warning-text" Text="检测到明文密钥" VerticalAlignment="Center"
                                ToolTip.Tip="{Binding DiscoveredPlaintextKeySummary}" />
                     <Button Classes="link" Content="应用" Command="{Binding ImportDiscoveredPlaintextKeyCommand}" />
                   </StackPanel>
@@ -363,7 +406,7 @@
                           ToolTip.Tip="查看识别到的引擎详情与样本定位">
                     <StackPanel Orientation="Horizontal" Spacing="4">
                       <TextBlock Text="详情" />
-                      <PathIcon Classes="i10 muted" Data="{StaticResource Icon.ChevronDown}" />
+                      <PathIcon Classes="i12 muted" Data="{StaticResource Icon.ChevronDown}" />
                     </StackPanel>
                     <Button.Flyout>
                       <Flyout Placement="BottomEdgeAlignedRight">
@@ -383,7 +426,7 @@
                                         <TextBlock FontWeight="SemiBold" Text="{Binding EngineFamily}" />
                                         <TextBlock Classes="mono muted" Text="{Binding FormatId}" />
                                       </StackPanel>
-                                      <TextBlock Grid.Column="1" VerticalAlignment="Center" FontSize="11.5"
+                                      <TextBlock Grid.Column="1" VerticalAlignment="Center"
                                                  Classes.success-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.Supported}}"
                                                  Classes.info-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.PartiallySupported}}"
                                                  Classes.warning-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.ProtectedResource}}"
@@ -417,13 +460,7 @@
               <Border x:Name="ExplorerTreePane" Grid.Column="0" Classes="pane">
                 <DockPanel>
                   <Border DockPanel.Dock="Top" Classes="pane-header">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Classes="pane-title" Text="目录" VerticalAlignment="Center" />
-                      <Button Grid.Column="1" Classes="icon" Command="{Binding RefreshCurrentFolderCommand}"
-                              AutomationProperties.Name="刷新当前目录" ToolTip.Tip="刷新当前目录 (F5)">
-                        <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Refresh}" />
-                      </Button>
-                    </Grid>
+                    <TextBlock Classes="pane-title" Text="目录" VerticalAlignment="Center" />
                   </Border>
                   <TreeView Classes="vfs" ItemsSource="{Binding TreeRoots}" SelectedItem="{Binding SelectedTreeNode}">
                     <TreeView.Styles>
@@ -514,40 +551,40 @@
                   </Border>
 
                   <!-- Shrink-to-Fit Segmented Filter + Elastic Search Row -->
-                  <Border DockPanel.Dock="Top" Padding="8,4" BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,0,8,0">
+                  <Border DockPanel.Dock="Top" Padding="8,6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <ListBox Classes="segmented" HorizontalAlignment="Left" SelectionMode="Single,AlwaysSelected"
                                  SelectedIndex="{Binding MediaFilterIndex, Mode=TwoWay}">
                           <ListBoxItem Content="{Binding FilterAllLabel}" />
-                          <ListBoxItem Content="{Binding FilterImageLabel}" />
-                          <ListBoxItem Content="{Binding FilterAudioLabel}" />
-                          <ListBoxItem Content="{Binding FilterVideoLabel}" />
-                          <ListBoxItem Content="{Binding FilterTextLabel}" />
-                          <ListBoxItem Content="{Binding FilterSpriteLabel}" />
-                          <ListBoxItem Content="{Binding FilterArchiveLabel}" />
+                          <ListBoxItem Content="{Binding FilterImageLabel}" IsVisible="{Binding ShowImageFilter}" />
+                          <ListBoxItem Content="{Binding FilterAudioLabel}" IsVisible="{Binding ShowAudioFilter}" />
+                          <ListBoxItem Content="{Binding FilterVideoLabel}" IsVisible="{Binding ShowVideoFilter}" />
+                          <ListBoxItem Content="{Binding FilterTextLabel}" IsVisible="{Binding ShowTextFilter}" />
+                          <ListBoxItem Content="{Binding FilterSpriteLabel}" IsVisible="{Binding ShowSpriteFilter}" />
+                          <ListBoxItem Content="{Binding FilterArchiveLabel}" IsVisible="{Binding ShowArchiveFilter}" />
                         </ListBox>
                       </ScrollViewer>
-                      <TextBox x:Name="SearchBox" Grid.Column="1" MinWidth="120" MaxWidth="200" Width="168"
+                      <TextBox x:Name="SearchBox" Grid.Column="1" MinWidth="140" MaxWidth="260"
                                Text="{Binding SearchQuery}" PlaceholderText="筛选文件名 (Ctrl+F)">
                         <TextBox.InnerLeftContent>
-                          <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Search}" Margin="8,0,0,0" />
+                          <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Search}" Margin="8,0,0,0" />
                         </TextBox.InnerLeftContent>
                         <TextBox.InnerRightContent>
                           <Button Classes="icon" Width="20" Height="20" MinWidth="20" MinHeight="20"
                                   Command="{Binding ClearSearchCommand}"
                                   IsVisible="{Binding HasSearchQuery}"
                                   AutomationProperties.Name="清除搜索" ToolTip.Tip="清除搜索 (Esc)">
-                            <PathIcon Classes="i10 muted" Data="{StaticResource Icon.Close}" />
+                            <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Close}" />
                           </Button>
                         </TextBox.InnerRightContent>
                       </TextBox>
                     </Grid>
                   </Border>
 
-                  <!-- Clickable Sortable Table Header -->
+                  <!-- Clickable Sortable Table Header (aligned with row text) -->
                   <Border DockPanel.Dock="Top" Classes="table-header">
-                    <Grid ColumnDefinitions="2,24,*,96,80" Margin="8,0">
+                    <Grid ColumnDefinitions="2,24,*,96,80" Margin="4,0,12,0">
                       <Button Grid.Column="2" Classes="col-header" HorizontalAlignment="Left"
                               Content="{Binding SortNameHeader}"
                               Command="{Binding SortByCommand}" CommandParameter="{x:Static vm:EntrySortColumn.Name}" />
@@ -560,14 +597,14 @@
                     </Grid>
                   </Border>
 
-                  <!-- Bottom Action Bar (34px, flat) -->
+                  <!-- Bottom Action Bar -->
                   <Border DockPanel.Dock="Bottom" Classes="action-bar">
                     <Grid ColumnDefinitions="*,Auto">
                       <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                         <TextBlock Classes="muted" Text="{Binding EntryCountText}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Classes="accent-text" FontSize="11.5" Text="{Binding SelectionSummaryText}"
+                        <TextBlock Classes="accent-text" Text="{Binding SelectionSummaryText}"
                                    IsVisible="{Binding IsMultiSelection}" />
-                        <CheckBox Content="转标准格式" IsChecked="{Binding DecodeImagesOnExtract}" FontSize="11.5"
+                        <CheckBox Content="转标准格式" IsChecked="{Binding DecodeImagesOnExtract}"
                                   ToolTip.Tip="解包时自动将私有图像/音频转为 PNG / OGG / TXT" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -622,9 +659,13 @@
                             </Panel>
                             <TextBlock Grid.Column="2" Text="{Binding ListLabel}" TextTrimming="CharacterEllipsis"
                                        VerticalAlignment="Center" Margin="4,0,6,0" />
-                            <TextBlock Grid.Column="3" Classes="mono muted" Text="{Binding Converter={x:Static conv:GfConverters.NodeKindLabel}}"
-                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                       Classes.warning-text="{Binding Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.Protected}}" />
+                            <Panel Grid.Column="3" VerticalAlignment="Center">
+                              <TextBlock Classes="warning-text" Text="需密钥" TextTrimming="CharacterEllipsis"
+                                         IsVisible="{Binding Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.Protected}}" />
+                              <TextBlock Classes="mono muted" Text="{Binding Converter={x:Static conv:GfConverters.NodeKindLabel}}"
+                                         TextTrimming="CharacterEllipsis"
+                                         IsVisible="{Binding Capabilities, Converter={x:Static conv:GfConverters.FlagNotSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.Protected}}" />
+                            </Panel>
                             <TextBlock Grid.Column="4" Classes="mono muted" HorizontalAlignment="Right" VerticalAlignment="Center"
                                        Text="{Binding Size, Converter={x:Static conv:GfConverters.FileSize}}" />
                           </Grid>
@@ -757,7 +798,7 @@
                         <TextBlock Classes="muted" HorizontalAlignment="Center" Text="双击或按 Enter 进入此目录" />
                         <Button Classes="primary" Command="{Binding OpenSelectedEntryCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="进入目录" />
                         <Button Classes="secondary" Click="OnExtractSelectedClick" IsEnabled="{Binding CanExtractSelected}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="解包整个目录…" />
-                        <CheckBox Content="同时展开其中的未加密封包" IsChecked="{Binding ExtractIncludeArchives}" FontSize="12" />
+                        <CheckBox Content="同时展开其中的未加密封包" IsChecked="{Binding ExtractIncludeArchives}" />
                       </StackPanel>
                     </ScrollViewer>
 
@@ -786,7 +827,7 @@
                                     <PathIcon Classes="i16 warning" Data="{StaticResource Icon.ArchiveLock}" VerticalAlignment="Top" Margin="0,1,8,0" />
                                     <StackPanel Grid.Column="1" Spacing="2">
                                       <TextBlock Classes="warning-text" FontWeight="SemiBold" Text="需要密钥才能读取此封包" />
-                                      <TextBlock Classes="secondary" FontSize="12" Text="{Binding Explanation}" TextWrapping="Wrap" LineHeight="18" />
+                                      <TextBlock Classes="secondary" Text="{Binding Explanation}" TextWrapping="Wrap" LineHeight="18" />
                                     </StackPanel>
                                   </Grid>
                                 </Border>
@@ -816,7 +857,7 @@
                                 <TextBlock Classes="muted" Text="{Binding SiblingSuggestion}" TextWrapping="Wrap"
                                            IsVisible="{Binding HasSiblingSuggestion}" />
                                 <Expander Classes="flat" Header="密钥获取方法" IsVisible="{Binding HasKeyGuide}">
-                                  <TextBlock Classes="secondary" FontSize="12" Text="{Binding KeyGuide}" TextWrapping="Wrap" LineHeight="18" />
+                                  <TextBlock Classes="secondary" Text="{Binding KeyGuide}" TextWrapping="Wrap" LineHeight="18" />
                                 </Expander>
                                 <Expander Classes="flat" Header="技术细节" IsVisible="{Binding HasTechnicalDetail}">
                                   <TextBlock Classes="mono muted" Text="{Binding TechnicalDetail}" TextWrapping="Wrap" />
@@ -829,7 +870,7 @@
                         <StackPanel Spacing="6" IsVisible="{Binding RuntimeKeyStatus, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
                           <Border Classes="section-divider" />
                           <TextBlock Classes="section" Text="运行时提取状态" />
-                          <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding RuntimeKeyStatus}" TextWrapping="Wrap" />
+                          <TextBlock Classes="secondary" Text="{Binding RuntimeKeyStatus}" TextWrapping="Wrap" />
                           <ItemsControl ItemsSource="{Binding RuntimeKeyCandidates}" IsVisible="{Binding HasRuntimeKeyCandidates}">
                             <ItemsControl.ItemTemplate>
                               <DataTemplate x:DataType="vm:RuntimeKeyCandidateView">
@@ -838,7 +879,7 @@
                                     <StackPanel Spacing="2">
                                       <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Classes="mono" Text="{Binding MaskedValue}" FontWeight="SemiBold" />
-                                        <TextBlock FontSize="11" Text="{Binding BadgeText}"
+                                        <TextBlock Text="{Binding BadgeText}"
                                                    Classes.success-text="{Binding Verified}"
                                                    Classes.warning-text="{Binding !Verified}" />
                                       </StackPanel>
@@ -865,7 +906,7 @@
                             <StackPanel Spacing="12">
                               <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                 <TextBlock Classes="detail-title" Text="{Binding EngineFamily}" />
-                                <TextBlock FontSize="12" VerticalAlignment="Center"
+                                <TextBlock VerticalAlignment="Center"
                                            Classes.success-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.Supported}}"
                                            Classes.info-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.PartiallySupported}}"
                                            Classes.warning-text="{Binding Status, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.ProtectedResource}}"
@@ -873,7 +914,7 @@
                                            Text="{Binding Status, Converter={x:Static conv:GfConverters.EngineStatusLabel}}" />
                               </StackPanel>
                               <TextBlock Classes="mono muted" Text="{Binding FormatId}" />
-                              <TextBlock Classes="secondary" FontSize="12">
+                              <TextBlock Classes="secondary">
                                 <Run Text="置信度：" /><Run Text="{Binding Confidence, Converter={x:Static conv:GfConverters.Percent}}" />
                               </TextBlock>
                               <Button Classes="primary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
@@ -885,7 +926,7 @@
                               <ItemsControl ItemsSource="{Binding Evidence}">
                                 <ItemsControl.ItemTemplate>
                                   <DataTemplate x:DataType="x:String">
-                                    <TextBlock Classes="secondary" FontSize="12" Text="{Binding}" TextWrapping="Wrap" Margin="0,2" />
+                                    <TextBlock Classes="secondary" Text="{Binding}" TextWrapping="Wrap" Margin="0,2" />
                                   </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                               </ItemsControl>
@@ -918,67 +959,73 @@
                       <TextBlock Classes="muted" Text="正在读取资源…" HorizontalAlignment="Center" />
                     </StackPanel>
 
-                    <!-- State: Image (edge-to-edge Canvas well + floating overlay bar) -->
+                    <!-- State: Image (solid canvas well + checkerboard strictly inside image bounds) -->
                     <Border x:Name="PreviewFocusHost" Focusable="True" Background="Transparent"
                             IsVisible="{Binding InspectorState, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:InspectorState.Image}}">
-                      <Panel>
-                        <Border x:Name="PreviewSurface" Classes="preview-surface" Classes.checker="{Binding PreviewCheckerboard}"
-                                DoubleTapped="OnPreviewDoubleTapped">
-                          <Panel>
-                            <Viewbox x:Name="PreviewFitBox" IsVisible="{Binding PreviewFitToPane}" Stretch="Uniform" StretchDirection="DownOnly" Margin="12,12,12,56">
-                              <Image x:Name="PreviewFitImage" Source="{Binding PreviewBitmap}" Stretch="None" />
-                            </Viewbox>
-                            <ScrollViewer x:Name="PreviewScroller" IsVisible="{Binding !PreviewFitToPane}"
-                                          HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                              <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,12,12,56"
-                                                      LayoutTransform="{Binding PreviewZoom, Converter={x:Static conv:GfConverters.ZoomToTransform}}">
-                                <Image Source="{Binding PreviewBitmap}" Stretch="None" />
-                              </LayoutTransformControl>
-                            </ScrollViewer>
-                          </Panel>
+                      <DockPanel>
+                        <!-- Dedicated Skeletal Animation Timeline Strip -->
+                        <Border DockPanel.Dock="Bottom" Classes="action-bar" IsVisible="{Binding HasAnimationPreview}">
+                          <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,8,*">
+                              <ComboBox ItemsSource="{Binding AnimationClips}" SelectedItem="{Binding SelectedAnimationClip}"
+                                        HorizontalAlignment="Stretch" MinWidth="110">
+                                <ComboBox.ItemTemplate>
+                                  <DataTemplate>
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                  </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                              </ComboBox>
+                              <ComboBox Grid.Column="2" ItemsSource="{Binding AnimationSkins}" SelectedItem="{Binding SelectedAnimationSkin}"
+                                        HorizontalAlignment="Stretch" MinWidth="90" />
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" IsVisible="{Binding HasAnimationDuration}">
+                              <Button Classes="icon" Command="{Binding StepAnimationPrevCommand}"
+                                      AutomationProperties.Name="上一帧" ToolTip.Tip="上一帧">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.ChevronLeft}" />
+                              </Button>
+                              <Button Grid.Column="1" Classes="primary small" Command="{Binding ToggleAnimationPlaybackCommand}"
+                                      Content="{Binding AnimationPlayButtonLabel}" MinWidth="48" Margin="2,0" />
+                              <Button Grid.Column="2" Classes="icon" Command="{Binding StepAnimationNextCommand}"
+                                      AutomationProperties.Name="下一帧" ToolTip.Tip="下一帧">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.ChevronRight}" />
+                              </Button>
+                              <Slider Grid.Column="3" Minimum="0" Maximum="{Binding AnimationDurationSeconds}"
+                                      Value="{Binding AnimationTimeSeconds}" VerticalAlignment="Center" MinWidth="90" Margin="6,0"
+                                      AutomationProperties.Name="骨骼动画时间轴" />
+                              <TextBlock Grid.Column="4" Classes="mono muted" Text="{Binding AnimationTimeLabel}" VerticalAlignment="Center" />
+                            </Grid>
+                          </StackPanel>
                         </Border>
 
-                        <!-- Top Floating Note -->
-                        <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,10,12,0"
-                                IsVisible="{Binding PreviewNote, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
-                          <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding PreviewNote}" TextWrapping="Wrap" MaxWidth="440" />
-                        </Border>
+                        <Panel>
+                          <Border x:Name="PreviewSurface" Classes="preview-surface"
+                                  DoubleTapped="OnPreviewDoubleTapped">
+                            <Panel>
+                              <Viewbox x:Name="PreviewFitBox" IsVisible="{Binding PreviewFitToPane}" Stretch="Uniform" StretchDirection="DownOnly" Margin="12,12,12,56">
+                                <Border Classes="artboard" Classes.checker="{Binding PreviewCheckerboard}">
+                                  <Image x:Name="PreviewFitImage" Source="{Binding PreviewBitmap}" Stretch="None" />
+                                </Border>
+                              </Viewbox>
+                              <ScrollViewer x:Name="PreviewScroller" IsVisible="{Binding !PreviewFitToPane}"
+                                            HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                                <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,12,12,56"
+                                                        LayoutTransform="{Binding PreviewZoom, Converter={x:Static conv:GfConverters.ZoomToTransform}}">
+                                  <Border Classes="artboard" Classes.checker="{Binding PreviewCheckerboard}">
+                                    <Image Source="{Binding PreviewBitmap}" Stretch="None" />
+                                  </Border>
+                                </LayoutTransformControl>
+                              </ScrollViewer>
+                            </Panel>
+                          </Border>
 
-                        <!-- Bottom Floating Controls (Image / Subimages / Skeletal Animation) -->
-                        <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12">
-                          <StackPanel Spacing="4">
-                            <!-- Animation row -->
-                            <StackPanel Spacing="4" IsVisible="{Binding HasAnimationPreview}">
-                              <Grid ColumnDefinitions="*,6,*">
-                                <ComboBox ItemsSource="{Binding AnimationClips}" SelectedItem="{Binding SelectedAnimationClip}"
-                                          HorizontalAlignment="Stretch" FontSize="11.5" MinWidth="110">
-                                  <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                      <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
-                                    </DataTemplate>
-                                  </ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <ComboBox Grid.Column="2" ItemsSource="{Binding AnimationSkins}" SelectedItem="{Binding SelectedAnimationSkin}"
-                                          HorizontalAlignment="Stretch" FontSize="11.5" MinWidth="90" />
-                              </Grid>
-                              <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto" IsVisible="{Binding HasAnimationDuration}">
-                                <Button Classes="icon" Command="{Binding StepAnimationPrevCommand}"
-                                        AutomationProperties.Name="上一帧" ToolTip.Tip="上一帧">
-                                  <PathIcon Classes="i12" Data="{StaticResource Icon.ChevronLeft}" />
-                                </Button>
-                                <Button Grid.Column="1" Classes="primary small" Command="{Binding ToggleAnimationPlaybackCommand}"
-                                        Content="{Binding AnimationPlayButtonLabel}" MinWidth="48" Margin="2,0" />
-                                <Button Grid.Column="2" Classes="icon" Command="{Binding StepAnimationNextCommand}"
-                                        AutomationProperties.Name="下一帧" ToolTip.Tip="下一帧">
-                                  <PathIcon Classes="i12" Data="{StaticResource Icon.ChevronRight}" />
-                                </Button>
-                                <Slider Grid.Column="3" Minimum="0" Maximum="{Binding AnimationDurationSeconds}"
-                                        Value="{Binding AnimationTimeSeconds}" VerticalAlignment="Center" MinWidth="90" Margin="6,0" />
-                                <TextBlock Grid.Column="4" Classes="mono muted" Text="{Binding AnimationTimeLabel}" VerticalAlignment="Center" />
-                              </Grid>
-                            </StackPanel>
+                          <!-- Top Floating Note -->
+                          <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,10,12,0"
+                                  IsVisible="{Binding PreviewNote, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
+                            <TextBlock Classes="secondary" Text="{Binding PreviewNote}" TextWrapping="Wrap" MaxWidth="440" />
+                          </Border>
 
-                            <!-- Subimage + Zoom row -->
+                          <!-- Bottom Floating Zoom Controls -->
+                          <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12">
                             <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Center">
                               <StackPanel Orientation="Horizontal" Spacing="2" IsVisible="{Binding HasMultiplePreviewFrames}" Margin="0,0,6,0">
                                 <Button Classes="icon" Command="{Binding PrevPreviewFrameCommand}"
@@ -997,24 +1044,24 @@
                               </ToggleButton>
                               <Button Classes="icon" Command="{Binding PreviewZoomOutCommand}"
                                       AutomationProperties.Name="缩小" ToolTip.Tip="缩小 (Ctrl+- / 滚轮)">
-                                <PathIcon Classes="i12" Data="{StaticResource Icon.Minus}" />
+                                <PathIcon Classes="i14" Data="{StaticResource Icon.Minus}" />
                               </Button>
                               <TextBlock Classes="mono secondary" Text="{Binding PreviewZoomText}" VerticalAlignment="Center"
-                                         MinWidth="40" TextAlignment="Center" />
+                                         MinWidth="44" TextAlignment="Center" />
                               <Button Classes="icon" Command="{Binding PreviewZoomInCommand}"
                                       AutomationProperties.Name="放大" ToolTip.Tip="放大 (Ctrl++ / 滚轮)">
-                                <PathIcon Classes="i12" Data="{StaticResource Icon.Plus}" />
+                                <PathIcon Classes="i14" Data="{StaticResource Icon.Plus}" />
                               </Button>
                               <Button Classes="ghost small" Command="{Binding PreviewZoomResetCommand}" Content="1:1" ToolTip.Tip="1:1 缩放 (Ctrl+0)" />
                               <Border Classes="vsep" />
                               <ToggleButton Classes="icon" IsChecked="{Binding PreviewCheckerboard}"
                                             AutomationProperties.Name="切换棋盘格背景" ToolTip.Tip="切换透明棋盘格">
-                                <PathIcon Classes="i12" Data="{StaticResource Icon.Checker}" />
+                                <PathIcon Classes="i14" Data="{StaticResource Icon.Checker}" />
                               </ToggleButton>
                             </StackPanel>
-                          </StackPanel>
-                        </Border>
-                      </Panel>
+                          </Border>
+                        </Panel>
+                      </DockPanel>
                     </Border>
 
                     <!-- State: Audio -->
@@ -1023,7 +1070,7 @@
                       <StackPanel Spacing="14" MaxWidth="380" HorizontalAlignment="Stretch" VerticalAlignment="Center">
                         <PathIcon Classes="i32 audio" Data="{StaticResource Icon.Audio}" HorizontalAlignment="Center" />
                         <TextBlock Classes="detail-title" Text="{Binding SelectedFileNode.Name}" HorizontalAlignment="Center" TextWrapping="Wrap" />
-                        <TextBlock Classes="secondary" FontSize="12" Text="{Binding AudioStatus}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{Binding AudioStatus}" HorizontalAlignment="Center" TextWrapping="Wrap" />
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10" Margin="4,0">
                           <TextBlock Classes="mono secondary" Text="{Binding AudioPositionLabel}" VerticalAlignment="Center" />
                           <Slider x:Name="AudioSeekSlider" Grid.Column="1" Minimum="0" Maximum="{Binding AudioDurationSeconds}"
@@ -1058,16 +1105,16 @@
                       <StackPanel Spacing="14" MaxWidth="340" HorizontalAlignment="Center" VerticalAlignment="Center">
                         <PathIcon Classes="i32 video" Data="{StaticResource Icon.Video}" HorizontalAlignment="Center" />
                         <TextBlock Classes="detail-title" Text="{Binding SelectedFileNode.Name}" HorizontalAlignment="Center" TextWrapping="Wrap" />
-                        <TextBlock Classes="secondary" FontSize="12" Text="{Binding VideoStatus}" HorizontalAlignment="Center" TextWrapping="Wrap" />
+                        <TextBlock Classes="secondary" Text="{Binding VideoStatus}" HorizontalAlignment="Center" TextWrapping="Wrap" />
                         <Button Classes="primary" Command="{Binding OpenVideoExternallyCommand}" HorizontalAlignment="Center">
                           <StackPanel Orientation="Horizontal" Spacing="6">
                             <PathIcon Classes="i12" Data="{StaticResource Icon.External}" />
                             <TextBlock Text="用外部播放器打开" />
                           </StackPanel>
                         </Button>
-                        <TextBlock Classes="muted" FontSize="11.5" TextAlignment="Center" TextWrapping="Wrap"
+                        <TextBlock Classes="muted" TextAlignment="Center" TextWrapping="Wrap"
                                    Text="{Binding PreviewNote}" />
-                        <TextBlock Classes="muted" FontSize="11" TextAlignment="Center" TextWrapping="Wrap"
+                        <TextBlock Classes="hint" TextAlignment="Center" TextWrapping="Wrap"
                                    Text="原文件不会被修改；临时副本会保留一段时间供播放器读取，并在后续打开视频时自动清理。" />
                       </StackPanel>
                     </ScrollViewer>
@@ -1075,31 +1122,36 @@
                     <!-- State: Text -->
                     <DockPanel Margin="12"
                                IsVisible="{Binding InspectorState, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:InspectorState.Text}}">
-                      <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,6">
-                        <TextBlock Classes="warning-text" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"
-                                   IsVisible="{Binding PreviewTruncated}"
-                                   Text="内容较大，仅预览前段字符，请解包查看完整文件。" />
-                        <Button Grid.Column="1" Classes="ghost small" Click="OnCopyPreviewTextClick">
-                          <StackPanel Orientation="Horizontal" Spacing="4">
-                            <PathIcon Classes="i12" Data="{StaticResource Icon.Copy}" />
-                            <TextBlock Text="复制文本" />
-                          </StackPanel>
-                        </Button>
-                      </Grid>
+                      <StackPanel DockPanel.Dock="Top" Spacing="6" Margin="0,0,0,8">
+                        <Border Classes="inline-banner warning" IsVisible="{Binding PreviewTruncated}">
+                          <TextBlock Classes="warning-text" TextWrapping="Wrap"
+                                     Text="内容较大，仅预览前段字符，请解包查看完整文件。" />
+                        </Border>
+                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                          <ToggleButton Grid.Column="1" Classes="ghost small" IsChecked="{Binding PreviewTextWrap}" Content="自动换行" />
+                          <Button Grid.Column="2" Classes="ghost small" Click="OnCopyPreviewTextClick">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                              <PathIcon Classes="i14" Data="{StaticResource Icon.Copy}" />
+                              <TextBlock Text="复制文本" />
+                            </StackPanel>
+                          </Button>
+                        </Grid>
+                      </StackPanel>
                       <TextBox Classes="mono" Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
-                               TextWrapping="Wrap" FontSize="12" VerticalContentAlignment="Top" />
+                               BorderThickness="0" Background="{DynamicResource GF.SurfaceSubtleBrush}"
+                               TextWrapping="{Binding PreviewTextWrapping}" VerticalContentAlignment="Top" />
                     </DockPanel>
 
                     <!-- State: Binary (hex peek) -->
                     <DockPanel Margin="12"
                                IsVisible="{Binding InspectorState, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:InspectorState.Binary}}">
                       <StackPanel DockPanel.Dock="Top" Spacing="4" Margin="0,0,0,6">
-                        <TextBlock Classes="warning-text" FontSize="11.5" Text="{Binding PreviewNote}" TextWrapping="Wrap"
+                        <TextBlock Classes="warning-text" Text="{Binding PreviewNote}" TextWrapping="Wrap"
                                    IsVisible="{Binding PreviewNote, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Classes="muted" Text="十六进制预览（前 512 字节）" />
                       </StackPanel>
                       <TextBox Classes="mono" Text="{Binding PreviewHex}" IsReadOnly="True" AcceptsReturn="True"
-                               TextWrapping="NoWrap" FontSize="12" VerticalContentAlignment="Top" />
+                               TextWrapping="NoWrap" VerticalContentAlignment="Top" />
                     </DockPanel>
 
                     <!-- State: Error -->
@@ -1110,7 +1162,7 @@
                           <PathIcon Classes="i16 danger" Data="{StaticResource Icon.Error}" VerticalAlignment="Top" Margin="0,1,8,0" />
                           <StackPanel Grid.Column="1" Spacing="4">
                             <TextBlock Classes="danger-text" FontWeight="SemiBold" Text="无法读取或预览此资源" />
-                            <TextBlock Classes="secondary" FontSize="12" Text="{Binding PreviewErrorText}" TextWrapping="Wrap" />
+                            <TextBlock Classes="secondary" Text="{Binding PreviewErrorText}" TextWrapping="Wrap" />
                           </StackPanel>
                         </Grid>
                       </Border>
@@ -1125,18 +1177,17 @@
         <!-- ==================== Page 1: Sprite Studio ==================== -->
         <Grid RowDefinitions="Auto,*"
               IsVisible="{Binding SelectedTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=1}">
-          <!-- 36px Flat Studio Toolbar -->
+          <!-- 40px Flat Studio Toolbar -->
           <Border Grid.Row="0" Classes="toolbar-strip">
             <DockPanel>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <CheckBox Content="裁切透明边" IsChecked="{Binding TrimOnExport}" FontSize="11.5" Margin="0,0,8,0" />
                 <ToggleButton Classes="icon" IsChecked="{Binding ShowStudioLayersPane}"
                               AutomationProperties.Name="显示或隐藏图层列表" ToolTip.Tip="显示 / 隐藏图层列表">
-                  <PathIcon Classes="i12" Data="{StaticResource Icon.PanelLeft}" />
+                  <PathIcon Classes="i14" Data="{StaticResource Icon.PanelLeft}" />
                 </ToggleButton>
                 <ToggleButton Classes="icon" IsChecked="{Binding ShowStudioPropertiesPane}"
                               AutomationProperties.Name="显示或隐藏属性栏" ToolTip.Tip="显示 / 隐藏属性栏">
-                  <PathIcon Classes="i12" Data="{StaticResource Icon.PanelRight}" />
+                  <PathIcon Classes="i14" Data="{StaticResource Icon.PanelRight}" />
                 </ToggleButton>
                 <Border Classes="vsep" />
                 <DropDownButton Classes="primary small" IsEnabled="{Binding CanExportStudio}">
@@ -1155,28 +1206,37 @@
               </StackPanel>
 
               <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                <Button Classes="ghost small" Click="OnImportStudioImagesClick" IsEnabled="{Binding CanImportStudio}">
-                  <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                    <PathIcon Classes="i12" Data="{StaticResource Icon.Plus}" VerticalAlignment="Center" />
-                    <TextBlock Text="导入图层…" VerticalAlignment="Center" />
-                  </StackPanel>
-                </Button>
-                <Button Classes="ghost small" Click="OnImportStudioFolderClick" IsEnabled="{Binding CanImportStudio}" Content="智能分组目录…" />
-                <Border Classes="vsep" />
-                <Button Classes="ghost small" Click="OnOpenStudioProjectClick" IsEnabled="{Binding CanImportStudio}" Content="打开项目…" />
-                <Button Classes="ghost small" Click="OnSaveStudioProjectClick" IsEnabled="{Binding CanExportStudio}" Content="保存项目…" />
+                <DropDownButton Classes="ghost small">
+                  <TextBlock Text="项目" VerticalAlignment="Center" />
+                  <DropDownButton.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                      <MenuItem Header="打开项目…" Click="OnOpenStudioProjectClick" IsEnabled="{Binding CanImportStudio}" />
+                      <MenuItem Header="保存项目…" Click="OnSaveStudioProjectClick" IsEnabled="{Binding CanExportStudio}" />
+                    </MenuFlyout>
+                  </DropDownButton.Flyout>
+                </DropDownButton>
+                <DropDownButton Classes="ghost small" IsEnabled="{Binding CanImportStudio}">
+                  <TextBlock Text="导入" VerticalAlignment="Center" />
+                  <DropDownButton.Flyout>
+                    <MenuFlyout Placement="BottomEdgeAlignedLeft">
+                      <MenuItem Header="导入图层…" Click="OnImportStudioImagesClick" />
+                      <MenuItem Header="智能分组目录…" Click="OnImportStudioFolderClick" />
+                    </MenuFlyout>
+                  </DropDownButton.Flyout>
+                </DropDownButton>
                 <Border Classes="vsep" />
                 <Button Classes="icon" Command="{Binding UndoStudioCommand}"
                         AutomationProperties.Name="撤销" ToolTip.Tip="撤销 (Ctrl+Z)">
-                  <PathIcon Classes="i12" Data="{StaticResource Icon.Undo}" />
+                  <PathIcon Classes="i14" Data="{StaticResource Icon.Undo}" />
                 </Button>
                 <Button Classes="icon" Command="{Binding FitStudioCanvasToLayersCommand}"
                         AutomationProperties.Name="画布适配图层" ToolTip.Tip="按图层范围适配画布">
-                  <PathIcon Classes="i12" Data="{StaticResource Icon.FitCanvas}" />
+                  <PathIcon Classes="i14" Data="{StaticResource Icon.FitCanvas}" />
                 </Button>
                 <Border Classes="vsep" />
-                <TextBlock Classes="h3" Text="{Binding StudioTitle}" VerticalAlignment="Center" MaxWidth="200" TextTrimming="CharacterEllipsis" />
-                <TextBlock Classes="warning-text" Text="*" IsVisible="{Binding IsStudioDirty}" VerticalAlignment="Center" ToolTip.Tip="项目有未保存更改" />
+                <TextBlock Classes="h3" Text="{Binding StudioTitle}" VerticalAlignment="Center" MaxWidth="220" TextTrimming="CharacterEllipsis" />
+                <Border Classes="status-dot" IsVisible="{Binding IsStudioDirty}" VerticalAlignment="Center" Margin="4,0,0,0"
+                        ToolTip.Tip="项目有未保存更改" />
               </StackPanel>
             </DockPanel>
           </Border>
@@ -1202,36 +1262,39 @@
                     </StackPanel>
                     <Button Grid.Column="1" Classes="icon" Command="{Binding ShowAllLayersCommand}"
                             AutomationProperties.Name="全部显示" ToolTip.Tip="显示全部非互斥图层">
-                      <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Eye}" />
+                      <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Eye}" />
                     </Button>
-                    <Button Grid.Column="2" Classes="icon" Command="{Binding ClearStudioCommand}"
-                            AutomationProperties.Name="清空全部图层" ToolTip.Tip="清空全部图层">
-                      <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Trash}" />
-                    </Button>
+                    <DropDownButton Grid.Column="2" Classes="icon"
+                                    AutomationProperties.Name="更多图层操作" ToolTip.Tip="更多图层操作">
+                      <PathIcon Classes="i14 muted" Data="{StaticResource Icon.More}" />
+                      <DropDownButton.Flyout>
+                        <MenuFlyout Placement="BottomEdgeAlignedRight">
+                          <MenuItem Header="清空全部图层" Command="{Binding ClearStudioCommand}">
+                            <MenuItem.Icon><PathIcon Classes="i14 danger" Data="{StaticResource Icon.Trash}" /></MenuItem.Icon>
+                          </MenuItem>
+                        </MenuFlyout>
+                      </DropDownButton.Flyout>
+                    </DropDownButton>
                   </Grid>
                 </Border>
                 <Border DockPanel.Dock="Bottom" Classes="action-bar">
                   <StackPanel Orientation="Horizontal" Spacing="2">
                     <Button Classes="icon" Command="{Binding MoveSelectedLayerUpCommand}"
                             AutomationProperties.Name="上移图层" ToolTip.Tip="上移图层">
-                      <PathIcon Classes="i12" Data="{StaticResource Icon.ArrowUp}" />
+                      <PathIcon Classes="i14" Data="{StaticResource Icon.ArrowUp}" />
                     </Button>
                     <Button Classes="icon" Command="{Binding MoveSelectedLayerDownCommand}"
                             AutomationProperties.Name="下移图层" ToolTip.Tip="下移图层">
-                      <PathIcon Classes="i12" Data="{StaticResource Icon.ArrowDown}" />
-                    </Button>
-                    <Button Classes="icon" Command="{Binding ResetSelectedLayerOffsetCommand}"
-                            AutomationProperties.Name="归零偏移" ToolTip.Tip="归零偏移 (0, 0)">
-                      <PathIcon Classes="i12" Data="{StaticResource Icon.Locate}" />
+                      <PathIcon Classes="i14" Data="{StaticResource Icon.ArrowDown}" />
                     </Button>
                     <Button Classes="icon" Command="{Binding RefreshStudioPreviewCommand}"
                             AutomationProperties.Name="刷新预览" ToolTip.Tip="刷新立绘预览">
-                      <PathIcon Classes="i12" Data="{StaticResource Icon.Refresh}" />
+                      <PathIcon Classes="i14" Data="{StaticResource Icon.Refresh}" />
                     </Button>
                     <Border Classes="vsep" />
                     <Button Classes="icon danger" Command="{Binding RemoveSelectedLayerCommand}"
                             AutomationProperties.Name="删除选中图层" ToolTip.Tip="删除选中图层 (Delete)">
-                      <PathIcon Classes="i12" Data="{StaticResource Icon.Trash}" />
+                      <PathIcon Classes="i14" Data="{StaticResource Icon.Trash}" />
                     </Button>
                   </StackPanel>
                 </Border>
@@ -1250,9 +1313,9 @@
                   </ListBox.ContextMenu>
                   <ListBox.ItemTemplate>
                     <DataTemplate x:DataType="vm:StudioLayerViewModel">
-                      <Grid ColumnDefinitions="2,Auto,*,Auto" MinHeight="44" Margin="0,2,8,2" Background="Transparent">
+                      <Grid ColumnDefinitions="2,Auto,*,Auto" MinHeight="48" Margin="0,1,8,1" Background="Transparent">
                         <Border Grid.Column="0" Classes="row-accent-bar" />
-                        <ToggleButton Grid.Column="1" Classes="icon" IsChecked="{Binding Visible}" Margin="4,0,4,0"
+                        <ToggleButton Grid.Column="1" Classes="icon visibility" IsChecked="{Binding Visible}" Margin="4,0,4,0"
                                       AutomationProperties.Name="切换图层可见性" ToolTip.Tip="显示 / 隐藏图层">
                           <Panel>
                             <PathIcon Classes="i14" Data="{StaticResource Icon.Eye}" IsVisible="{Binding Visible}" />
@@ -1261,13 +1324,14 @@
                         </ToggleButton>
                         <StackPanel Grid.Column="2" VerticalAlignment="Center" Margin="4,0" Spacing="2">
                           <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" Classes.muted="{Binding !Visible}" />
-                          <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasGroup}">
+                          <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasGroup}">
                             <TextBlock Classes="hint" Text="{Binding GroupId}" MaxWidth="110" TextTrimming="CharacterEllipsis" />
                             <TextBlock Classes="hint warning-text" Text="互斥" IsVisible="{Binding MutuallyExclusive}" />
                           </StackPanel>
                         </StackPanel>
                         <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right" Spacing="2">
-                          <TextBlock Classes="mono hint" Text="{Binding OffsetText}" HorizontalAlignment="Right" />
+                          <TextBlock Classes="mono hint" Text="{Binding OffsetText}" HorizontalAlignment="Right"
+                                     IsVisible="{Binding HasNonZeroOffset}" />
                           <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Right">
                             <TextBlock Classes="mono hint" Text="{Binding BlendModeShortLabel}"
                                        IsVisible="{Binding BlendModeShortLabel, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
@@ -1293,29 +1357,36 @@
                       PointerReleased="OnStudioCanvasPointerReleased"
                       PointerCaptureLost="OnStudioCanvasPointerCaptureLost">
                 <Panel>
-                  <Viewbox x:Name="StudioFitBox" IsVisible="{Binding StudioFitToView}" Stretch="Uniform" StretchDirection="DownOnly" Margin="20,28,20,56">
-                    <Border Classes.artboard="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
+                  <Viewbox x:Name="StudioFitBox" IsVisible="{Binding StudioFitToView}" Stretch="Uniform" StretchDirection="DownOnly" Margin="20,40,20,56">
+                    <Border Classes="artboard" Classes.checker="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
                       <Image x:Name="StudioFitImage" Source="{Binding StudioPreviewBitmap}" Stretch="None" />
                     </Border>
                   </Viewbox>
                   <ScrollViewer x:Name="StudioScroller" IsVisible="{Binding !StudioFitToView}"
                                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-                    <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,28,20,56"
+                    <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,40,20,56"
                                             LayoutTransform="{Binding StudioZoom, Converter={x:Static conv:GfConverters.ZoomToTransform}}">
-                      <Border Classes.artboard="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
+                      <Border Classes="artboard" Classes.checker="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
                         <Image x:Name="StudioZoomImage" Source="{Binding StudioPreviewBitmap}" Stretch="None" />
                       </Border>
                     </LayoutTransformControl>
                   </ScrollViewer>
 
-                  <!-- Top-left floating dimension label -->
-                  <Border Classes="floating-bar" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="12,10,0,0"
-                          IsVisible="{Binding HasStudioLayers}">
-                    <TextBlock Classes="mono muted" Text="{Binding StudioCanvasDimensionText}" VerticalAlignment="Center" />
+                  <!-- Inline Pending Align Confirmation Bar -->
+                  <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="12,10,12,0"
+                          IsVisible="{Binding HasPendingAlign}">
+                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                      <TextBlock Classes="secondary" Text="{Binding AlignResultText}" MaxWidth="360"
+                                 TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding AlignResultText}" VerticalAlignment="Center" />
+                      <Button Classes="ghost small" Command="{Binding RevertPendingAlignCommand}"
+                              IsEnabled="{Binding CanRevertPendingAlign}" Content="撤销" />
+                      <Button Classes="primary small" Command="{Binding ApplyPendingAlignCommand}"
+                              IsEnabled="{Binding CanApplyPendingAlign}" Content="应用" />
+                    </StackPanel>
                   </Border>
 
                   <!-- Empty state -->
-                  <StackPanel IsVisible="{Binding !HasStudioLayers}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" MaxWidth="360">
+                  <StackPanel IsVisible="{Binding !HasStudioLayers}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" MaxWidth="380">
                     <PathIcon Classes="i32 muted" Data="{StaticResource Icon.Layers}" HorizontalAlignment="Center" />
                     <TextBlock Classes="detail-title" Text="尚无图层" HorizontalAlignment="Center" />
                     <TextBlock Classes="muted" TextWrapping="Wrap" TextAlignment="Center" LineHeight="18"
@@ -1324,26 +1395,31 @@
                       <Button Classes="primary" Click="OnImportStudioImagesClick" IsEnabled="{Binding CanImportStudio}" Content="导入图层…" />
                       <Button Classes="secondary" Click="OnImportStudioFolderClick" IsEnabled="{Binding CanImportStudio}" Content="智能分组目录…" />
                     </StackPanel>
+                    <TextBlock Classes="hint" TextWrapping="Wrap" TextAlignment="Center"
+                               Text="左键拖动移动选中层 · 中键或 Space+左键平移 · 方向键微调 1px (Shift 10px)" />
                   </StackPanel>
 
-                  <!-- Floating zoom bar -->
+                  <!-- Floating zoom + dimension bar -->
                   <Border Classes="floating-bar" HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,12">
                     <StackPanel Orientation="Horizontal" Spacing="2">
+                      <TextBlock Classes="mono muted" Text="{Binding StudioCanvasDimensionText}"
+                                 IsVisible="{Binding HasStudioLayers}" VerticalAlignment="Center" Margin="4,0,6,0" />
+                      <Border Classes="vsep" IsVisible="{Binding HasStudioLayers}" />
                       <ToggleButton Classes="ghost small" IsChecked="{Binding StudioFitToView}" Content="适应" />
                       <Button Classes="icon" Command="{Binding StudioZoomOutCommand}"
                               AutomationProperties.Name="缩小画布" ToolTip.Tip="缩小 (Ctrl+-)">
-                        <PathIcon Classes="i12" Data="{StaticResource Icon.Minus}" />
+                        <PathIcon Classes="i14" Data="{StaticResource Icon.Minus}" />
                       </Button>
-                      <TextBlock Classes="mono secondary" Text="{Binding StudioZoomText}" VerticalAlignment="Center" MinWidth="40" TextAlignment="Center" />
+                      <TextBlock Classes="mono secondary" Text="{Binding StudioZoomText}" VerticalAlignment="Center" MinWidth="44" TextAlignment="Center" />
                       <Button Classes="icon" Command="{Binding StudioZoomInCommand}"
                               AutomationProperties.Name="放大画布" ToolTip.Tip="放大 (Ctrl++)">
-                        <PathIcon Classes="i12" Data="{StaticResource Icon.Plus}" />
+                        <PathIcon Classes="i14" Data="{StaticResource Icon.Plus}" />
                       </Button>
                       <Button Classes="ghost small" Command="{Binding StudioZoomResetCommand}" Content="1:1" ToolTip.Tip="1:1 缩放 (Ctrl+0)" />
                       <Border Classes="vsep" />
                       <ToggleButton Classes="icon" IsChecked="{Binding ShowCheckerboard}"
                                     AutomationProperties.Name="切换棋盘格" ToolTip.Tip="切换棋盘格">
-                        <PathIcon Classes="i12" Data="{StaticResource Icon.Checker}" />
+                        <PathIcon Classes="i14" Data="{StaticResource Icon.Checker}" />
                       </ToggleButton>
                     </StackPanel>
                   </Border>
@@ -1363,46 +1439,44 @@
                 </Border>
                 <ScrollViewer>
                   <StackPanel>
-                    <Expander Classes="flat" Header="画布" IsExpanded="True">
-                      <Grid ColumnDefinitions="64,*,Auto,*" Margin="0,6,0,0">
-                        <TextBlock Classes="field-label" Text="尺寸 (px)" />
-                        <NumericUpDown Grid.Column="1" ShowButtonSpinner="False" Minimum="1" Maximum="16384" Increment="1" FormatString="0"
-                                       ParsingNumberStyle="Integer" ClipValueToMinMax="True"
-                                       Value="{Binding StudioCanvasWidth, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
-                        <TextBlock Grid.Column="2" Classes="muted" Text="×" VerticalAlignment="Center" Margin="6,0" />
-                        <NumericUpDown Grid.Column="3" ShowButtonSpinner="False" Minimum="1" Maximum="16384" Increment="1" FormatString="0"
-                                       ParsingNumberStyle="Integer" ClipValueToMinMax="True"
-                                       Value="{Binding StudioCanvasHeight, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
-                      </Grid>
-                    </Expander>
+                    <Border Padding="12,12" IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNull}}">
+                      <TextBlock Classes="muted" Text="选择左侧图层以编辑变换与外观" />
+                    </Border>
 
-                    <Expander Classes="flat" Header="变换" IsExpanded="True">
+                    <Expander Classes="flat" Header="变换" IsExpanded="True"
+                              IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
                       <StackPanel Spacing="8" Margin="0,6,0,0">
-                        <TextBlock Classes="muted" Text="选择左侧图层以编辑"
-                                   IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNull}}" />
-                        <StackPanel Spacing="8" IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
-                          <TextBlock Classes="h3" Text="{Binding SelectedStudioLayer.DisplayName}" TextWrapping="Wrap" />
-                          <Grid ColumnDefinitions="64,*,8,*">
-                            <TextBlock Classes="field-label" Text="偏移 X/Y" />
-                            <NumericUpDown Grid.Column="1" ShowButtonSpinner="False" Minimum="-32768" Maximum="32768" Increment="1" FormatString="0"
-                                           ParsingNumberStyle="Integer" ClipValueToMinMax="True"
-                                           Value="{Binding SelectedStudioLayer.OffsetX, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
-                            <NumericUpDown Grid.Column="3" ShowButtonSpinner="False" Minimum="-32768" Maximum="32768" Increment="1" FormatString="0"
-                                           ParsingNumberStyle="Integer" ClipValueToMinMax="True"
-                                           Value="{Binding SelectedStudioLayer.OffsetY, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
-                          </Grid>
-                          <Button Classes="link" HorizontalAlignment="Right" Command="{Binding ResetSelectedLayerOffsetCommand}" Content="归零偏移 (0, 0)" />
-                        </StackPanel>
+                        <TextBlock Classes="h3" Text="{Binding SelectedStudioLayer.DisplayName}" TextWrapping="Wrap" />
+                        <Grid ColumnDefinitions="64,*,6,*,Auto">
+                          <TextBlock Classes="field-label" Text="偏移 X/Y" />
+                          <NumericUpDown Grid.Column="1" ShowButtonSpinner="False" Minimum="-32768" Maximum="32768" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding SelectedStudioLayer.OffsetX, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                          <NumericUpDown Grid.Column="3" ShowButtonSpinner="False" Minimum="-32768" Maximum="32768" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding SelectedStudioLayer.OffsetY, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                          <Button Grid.Column="4" Classes="icon" Margin="4,0,0,0"
+                                  Command="{Binding ResetSelectedLayerOffsetCommand}"
+                                  AutomationProperties.Name="归零偏移" ToolTip.Tip="归零偏移 (0, 0)">
+                            <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Locate}" />
+                          </Button>
+                        </Grid>
                       </StackPanel>
                     </Expander>
 
-                    <Expander Classes="flat" Header="外观" IsExpanded="True">
-                      <StackPanel Spacing="8" Margin="0,6,0,0"
-                                  IsEnabled="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
-                        <Grid ColumnDefinitions="64,*,Auto">
+                    <Expander Classes="flat" Header="外观" IsExpanded="True"
+                              IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
+                      <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <Grid ColumnDefinitions="64,*,64">
                           <TextBlock Classes="field-label" Text="不透明度" />
-                          <Slider Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding SelectedStudioLayer.Opacity}" Margin="0,0,8,0" />
-                          <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding SelectedStudioLayer.OpacityText}" VerticalAlignment="Center" MinWidth="34" TextAlignment="Right" />
+                          <Slider Grid.Column="1" Minimum="0" Maximum="1"
+                                  Value="{Binding SelectedStudioLayer.Opacity}" Margin="0,0,8,0"
+                                  AutomationProperties.Name="图层不透明度" />
+                          <NumericUpDown Grid.Column="2" ShowButtonSpinner="False" Minimum="0" Maximum="100" Increment="1" FormatString="0'%'"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         HorizontalContentAlignment="Right"
+                                         Value="{Binding SelectedStudioLayer.Opacity, Mode=TwoWay, Converter={x:Static conv:GfConverters.OpacityPercent}}"
+                                         AutomationProperties.Name="图层不透明度百分比" />
                         </Grid>
                         <Grid ColumnDefinitions="64,*">
                           <TextBlock Classes="field-label" Text="混合模式" />
@@ -1417,29 +1491,38 @@
                       </StackPanel>
                     </Expander>
 
-                    <Expander Classes="flat" Header="对齐" IsExpanded="True">
+                    <Expander Classes="flat" Header="画布" IsExpanded="True">
+                      <Grid ColumnDefinitions="64,*,Auto,*" Margin="0,6,0,0">
+                        <TextBlock Classes="field-label" Text="尺寸 (px)" />
+                        <NumericUpDown Grid.Column="1" ShowButtonSpinner="False" Minimum="1" Maximum="16384" Increment="1" FormatString="0"
+                                       ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                       Value="{Binding StudioCanvasWidth, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                        <TextBlock Grid.Column="2" Classes="muted" Text="×" VerticalAlignment="Center" Margin="6,0" />
+                        <NumericUpDown Grid.Column="3" ShowButtonSpinner="False" Minimum="1" Maximum="16384" Increment="1" FormatString="0"
+                                       ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                       Value="{Binding StudioCanvasHeight, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                      </Grid>
+                    </Expander>
+
+                    <Expander Classes="flat" Header="对齐" IsExpanded="False">
                       <StackPanel Spacing="8" Margin="0,6,0,0">
                         <Button Classes="secondary" Command="{Binding AutoAlignSelectedLayerCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                                 Content="自动对齐选中层" />
-                        <TextBlock Classes="muted" FontSize="11.5" Text="{Binding AlignResultText}" TextWrapping="Wrap"
+                        <TextBlock Classes="muted" Text="{Binding AlignResultText}" TextWrapping="Wrap"
                                    IsVisible="{Binding AlignResultText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                        <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasPendingAlign}">
-                          <Button Classes="primary small" Command="{Binding ApplyPendingAlignCommand}" IsEnabled="{Binding CanApplyPendingAlign}" Content="应用对齐" />
-                          <Button Classes="secondary small" Command="{Binding RevertPendingAlignCommand}" IsEnabled="{Binding CanRevertPendingAlign}" Content="撤销对齐" />
-                        </StackPanel>
                       </StackPanel>
                     </Expander>
 
-                    <Expander Classes="flat" Header="批量导出" IsExpanded="True">
+                    <Expander Classes="flat" Header="导出" IsExpanded="False">
                       <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <CheckBox Content="导出时裁切透明边" IsChecked="{Binding TrimOnExport}" />
+                        <TextBlock Classes="field-label" Text="批量命名模板" />
                         <TextBox Classes="mono" Text="{Binding BatchTemplate}" PlaceholderText="{}{name}_{index:D4}.png" />
-                        <TextBlock Classes="secondary" FontSize="11.5" Text="{Binding StudioBatchComboSummary}" TextWrapping="Wrap"
+                        <TextBlock Classes="secondary" Text="{Binding StudioBatchComboSummary}" TextWrapping="Wrap"
                                    IsVisible="{Binding StudioBatchComboSummary, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                        <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="17"
-                                   Text="左键拖动画布移动选中层；中键或 Space+左键平移；方向键微调 1px (Shift 10px)。" />
                       </StackPanel>
                     </Expander>
-                    <TextBlock Classes="muted" Margin="12,10" Text="{Binding StudioHint}" TextWrapping="Wrap" LineHeight="17" />
+                    <TextBlock Classes="muted" Margin="12,10" Text="{Binding StudioHint}" TextWrapping="Wrap" LineHeight="18" />
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>
@@ -1492,7 +1575,7 @@
                     <Grid ColumnDefinitions="*,Auto" Margin="12,8" MinHeight="44">
                       <StackPanel Spacing="3">
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                          <TextBlock FontSize="13" FontWeight="SemiBold" Text="{Binding DisplayName}" />
+                          <TextBlock Classes="h3" Text="{Binding DisplayName}" />
                           <TextBlock Classes="muted" Text="{Binding EngineFamily}" VerticalAlignment="Center" />
                         </StackPanel>
                         <TextBlock Classes="mono muted" Text="{Binding FormatId}" />
@@ -1500,7 +1583,7 @@
                                    IsVisible="{Binding Notes, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                       </StackPanel>
                       <StackPanel Grid.Column="1" Spacing="4" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="10,0,0,0">
-                        <TextBlock FontSize="11.5" HorizontalAlignment="Right"
+                        <TextBlock HorizontalAlignment="Right"
                                    Classes.success-text="{Binding DefaultStatus, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.Supported}}"
                                    Classes.info-text="{Binding DefaultStatus, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.PartiallySupported}}"
                                    Classes.warning-text="{Binding DefaultStatus, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreCat:EngineSupportStatus.ProtectedResource}}"
@@ -1523,71 +1606,22 @@
                         ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                         DoubleTapped="OnResetSchemesSplit" ToolTip.Tip="拖动调整密钥编辑栏宽度，双击恢复默认" />
 
-          <!-- Right: Key Editor -->
+          <!-- Right: Segmented Key & Pack Panel -->
           <Border Grid.Column="2" Classes="pane">
             <DockPanel>
               <Border DockPanel.Dock="Top" Classes="pane-header">
-                <TextBlock Classes="pane-title" Text="密钥配置" VerticalAlignment="Center" />
+                <ListBox Classes="segmented" SelectionMode="Single,AlwaysSelected" HorizontalAlignment="Stretch"
+                         SelectedIndex="{Binding SchemesRightTabIndex, Mode=TwoWay}">
+                  <ListBoxItem Content="填写密钥" />
+                  <ListBoxItem Content="已保存" />
+                  <ListBoxItem Content="方案包" />
+                </ListBox>
               </Border>
               <ScrollViewer Padding="16">
-                <StackPanel Spacing="14">
-                  <!-- Runtime key extraction -->
-                  <StackPanel Spacing="8">
-                    <TextBlock Classes="section" Text="运行时密钥" />
-                    <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="17"
-                               Text="优先离线恢复；需要运行时扫描时启动目标程序，只读扫描并强校验候选，全程不联网。" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                      <TextBlock Classes="muted" Text="等待" VerticalAlignment="Center" />
-                      <NumericUpDown Width="56" ShowButtonSpinner="False" HorizontalContentAlignment="Center"
-                                     Minimum="0" Maximum="60" Increment="1" FormatString="0"
-                                     ParsingNumberStyle="Integer" ClipValueToMinMax="True"
-                                     Value="{Binding RuntimeKeyDelaySeconds, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
-                      <TextBlock Classes="muted" Text="秒后扫描" VerticalAlignment="Center" />
-                    </StackPanel>
-                    <TextBox Classes="mono" Text="{Binding RuntimeKeyArguments}" PlaceholderText="可选启动参数" />
-                    <Button Classes="secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Click="OnExtractRuntimeKeyClick" Content="选择游戏程序并提取…" />
-                    <TextBlock Classes="muted" Text="{Binding RuntimeKeyStatus}" TextWrapping="Wrap"
-                               IsVisible="{Binding RuntimeKeyStatus, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                    <ItemsControl ItemsSource="{Binding RuntimeKeyCandidates}" IsVisible="{Binding HasRuntimeKeyCandidates}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:RuntimeKeyCandidateView">
-                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <StackPanel Spacing="2">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                  <TextBlock Classes="mono" Text="{Binding MaskedValue}" FontWeight="SemiBold" />
-                                  <TextBlock FontSize="11" Text="{Binding BadgeText}"
-                                             Classes.success-text="{Binding Verified}"
-                                             Classes.warning-text="{Binding !Verified}" />
-                                </StackPanel>
-                                <TextBlock Classes="muted" Text="{Binding Evidence}" TextWrapping="Wrap" />
-                              </StackPanel>
-                              <Button Grid.Column="1" Classes="secondary small" Content="采用" VerticalAlignment="Center"
-                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApplyRuntimeKeyCandidateCommand}"
-                                      CommandParameter="{Binding}" />
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-
-                  <Border Classes="section-divider" />
-
-                  <!-- Manual Key Override -->
-                  <StackPanel Spacing="8">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Classes="section" Text="密钥覆盖" VerticalAlignment="Center" />
-                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                        <Button Classes="link" Click="OnImportSystemJsonClick" Content="导入 System.json" />
-                        <TextBlock Classes="muted" Text="·" VerticalAlignment="Center" />
-                        <Button Classes="link" Click="OnImportKeyOverridesJsonClick" Content="导入 JSON" />
-                        <TextBlock Classes="muted" Text="·" VerticalAlignment="Center" />
-                        <Button Classes="link" Click="OnExportKeyOverridesJsonClick" Content="导出" />
-                      </StackPanel>
-                    </Grid>
-                    <TextBlock Classes="accent-text" FontSize="12" Text="{Binding KeyFormContext}" TextWrapping="Wrap"
+                <Panel>
+                  <!-- Right Tab 0: Manual key form + collapsed guide/extract/advanced -->
+                  <StackPanel Spacing="12" IsVisible="{Binding SchemesRightTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=0}">
+                    <TextBlock Classes="accent-text" Text="{Binding KeyFormContext}" TextWrapping="Wrap"
                                IsVisible="{Binding KeyFormContext, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
 
                     <Grid ColumnDefinitions="80,*">
@@ -1610,21 +1644,15 @@
                       <ToggleButton Grid.Column="2" Classes="secondary small" IsChecked="{Binding RevealKeyPassword}"
                                     Content="{Binding RevealKeyPasswordLabel}" MinWidth="48" />
                     </Grid>
-                    <TextBlock Classes="danger-text" FontSize="11.5" Text="{Binding KeyValidationError}" TextWrapping="Wrap"
+                    <TextBlock Classes="danger-text" Text="{Binding KeyValidationError}" TextWrapping="Wrap"
                                IsVisible="{Binding KeyValidationError, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
 
-                    <Expander Classes="flat" Header="高级字段（标签 / 目录 / ID / 参数）">
-                      <StackPanel Spacing="8" Margin="0,4,0,0">
-                        <TextBox PlaceholderText="标签（例如：某作品）" Text="{Binding NewOverrideLabel}" />
-                        <TextBox PlaceholderText="游戏目录名匹配（可选）" Text="{Binding NewOverrideFolderMatch}" />
-                        <TextBox Classes="mono" PlaceholderText="引擎 FormatId" Text="{Binding NewOverrideEngineId}" />
-                        <TextBox Classes="mono" PlaceholderText="参数名" Text="{Binding NewOverrideKeyName}" />
-                      </StackPanel>
-                    </Expander>
-
-                    <Button Classes="primary" Command="{Binding AddUserKeyOverrideCommand}"
-                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                            Content="保存到本机 schemes.user.json" />
+                    <StackPanel Spacing="6">
+                      <Button Classes="primary" Command="{Binding AddUserKeyOverrideCommand}"
+                              HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                              Content="保存密钥" />
+                      <TextBlock Classes="muted" Text="保存至本机用户目录中的 schemes.user.json。" TextWrapping="Wrap" />
+                    </StackPanel>
 
                     <Border Classes="inline-banner success" IsVisible="{Binding HasPendingKeyRetry}">
                       <StackPanel Spacing="6">
@@ -1634,157 +1662,291 @@
                                 Content="{Binding KeyReturnButtonText}" />
                       </StackPanel>
                     </Border>
+
+                    <Border Classes="section-divider" Margin="0,4" />
+
+                    <Expander Classes="flat" Header="如何获取" IsExpanded="False"
+                              IsVisible="{Binding SelectedKeyGuide, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
+                      <TextBlock Classes="secondary" Text="{Binding SelectedKeyGuide}" TextWrapping="Wrap" LineHeight="18" />
+                    </Expander>
+
+                    <Expander Classes="flat" Header="从游戏自动提取" IsExpanded="False">
+                      <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="18"
+                                   Text="优先离线恢复；无法离线恢复时将启动目标程序进行只读内存扫描或按需注入探针，并强校验候选，全程不联网。" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                          <TextBlock Classes="muted" Text="等待" VerticalAlignment="Center" />
+                          <NumericUpDown Width="64" ShowButtonSpinner="False" HorizontalContentAlignment="Center"
+                                         Minimum="0" Maximum="60" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding RuntimeKeyDelaySeconds, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                          <TextBlock Classes="muted" Text="秒后扫描" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBox Classes="mono" Text="{Binding RuntimeKeyArguments}" PlaceholderText="可选启动参数" />
+                        <Button Classes="secondary" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Click="OnExtractRuntimeKeyClick" Content="选择游戏程序并提取…" />
+                        <TextBlock Classes="muted" Text="{Binding RuntimeKeyStatus}" TextWrapping="Wrap"
+                                   IsVisible="{Binding RuntimeKeyStatus, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                        <ItemsControl ItemsSource="{Binding RuntimeKeyCandidates}" IsVisible="{Binding HasRuntimeKeyCandidates}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:RuntimeKeyCandidateView">
+                              <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <StackPanel Spacing="2">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                      <TextBlock Classes="mono" Text="{Binding MaskedValue}" FontWeight="SemiBold" />
+                                      <TextBlock Text="{Binding BadgeText}"
+                                                 Classes.success-text="{Binding Verified}"
+                                                 Classes.warning-text="{Binding !Verified}" />
+                                    </StackPanel>
+                                    <TextBlock Classes="muted" Text="{Binding Evidence}" TextWrapping="Wrap" />
+                                  </StackPanel>
+                                  <Button Grid.Column="1" Classes="secondary small" Content="采用" VerticalAlignment="Center"
+                                          Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).ApplyRuntimeKeyCandidateCommand}"
+                                          CommandParameter="{Binding}" />
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Expander>
+
+                    <Expander Classes="flat" Header="高级字段" IsExpanded="False">
+                      <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <Grid ColumnDefinitions="80,*">
+                          <TextBlock Classes="field-label" Text="标签" />
+                          <TextBox Grid.Column="1" PlaceholderText="例如：某作品" Text="{Binding NewOverrideLabel}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="80,*">
+                          <TextBlock Classes="field-label" Text="目录匹配" />
+                          <TextBox Grid.Column="1" PlaceholderText="可选游戏目录名" Text="{Binding NewOverrideFolderMatch}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="80,*">
+                          <TextBlock Classes="field-label" Text="格式 ID" />
+                          <TextBox Grid.Column="1" Classes="mono" PlaceholderText="引擎 FormatId" Text="{Binding NewOverrideEngineId}" />
+                        </Grid>
+                        <Grid ColumnDefinitions="80,*">
+                          <TextBlock Classes="field-label" Text="参数名" />
+                          <TextBox Grid.Column="1" Classes="mono" PlaceholderText="参数名" Text="{Binding NewOverrideKeyName}" />
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
+                          <Button Classes="link" Click="OnImportSystemJsonClick" Content="导入 System.json" />
+                          <TextBlock Classes="muted" Text="·" VerticalAlignment="Center" />
+                          <Button Classes="link" Click="OnImportKeyOverridesJsonClick" Content="导入 JSON" />
+                          <TextBlock Classes="muted" Text="·" VerticalAlignment="Center" />
+                          <Button Classes="link" Click="OnExportKeyOverridesJsonClick" Content="导出" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Expander>
                   </StackPanel>
 
-                  <Expander Classes="flat" Header="获取方法"
-                            IsVisible="{Binding SelectedKeyGuide, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
-                    <TextBlock Classes="secondary" FontSize="12" Text="{Binding SelectedKeyGuide}" TextWrapping="Wrap" LineHeight="18" />
-                  </Expander>
+                  <!-- Right Tab 1: Saved personal keys & read-only pack overrides -->
+                  <StackPanel Spacing="14" IsVisible="{Binding SchemesRightTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=1}">
+                    <Border Classes="inline-banner warning" IsVisible="{Binding HasCorruptUserOverridesWarning}">
+                      <TextBlock Classes="warning-text" Text="{Binding CorruptUserOverridesWarningText}" TextWrapping="Wrap" />
+                    </Border>
 
-                  <Border Classes="section-divider" />
+                    <StackPanel Spacing="8">
+                      <TextBlock Classes="section" Text="我的密钥" />
+                      <TextBlock Classes="muted" Text="尚未保存任何密钥。" IsVisible="{Binding !HasPersonalUserOverrides}" />
+                      <ItemsControl ItemsSource="{Binding PersonalUserOverrides}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="coreCat:UserKeyOverride">
+                            <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,8">
+                              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <PathIcon Classes="i14 accent" Data="{StaticResource Icon.Key}" VerticalAlignment="Top" Margin="0,3,0,0" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                  <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Classes="mono muted" Text="{Binding EngineId}" />
+                                  <TextBlock Classes="muted" Text="{Binding MatchGameFolder}"
+                                             IsVisible="{Binding MatchGameFolder, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                                </StackPanel>
+                                <Button Grid.Column="2" Classes="danger ghost small" Content="删除" VerticalAlignment="Center"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveUserKeyOverrideCommand}"
+                                        CommandParameter="{Binding}" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
 
-                  <StackPanel Spacing="6">
-                    <TextBlock Classes="section" Text="已保存覆盖" />
-                    <TextBlock Classes="muted" Text="尚未保存任何密钥。" IsVisible="{Binding !HasPersonalUserOverrides}" />
-                    <ItemsControl ItemsSource="{Binding PersonalUserOverrides}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="coreCat:UserKeyOverride">
-                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <StackPanel Spacing="2">
-                                <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="mono muted" Text="{Binding EngineId}" />
-                                <TextBlock Classes="muted" Text="{Binding MatchGameFolder}"
-                                           IsVisible="{Binding MatchGameFolder, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                              </StackPanel>
-                              <Button Grid.Column="1" Classes="danger ghost small" Content="删除" VerticalAlignment="Center"
-                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveUserKeyOverrideCommand}"
-                                      CommandParameter="{Binding}" />
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <StackPanel Spacing="8" IsVisible="{Binding HasPackProvidedOverrides}">
+                      <TextBlock Classes="section" Text="方案包提供" />
+                      <ItemsControl ItemsSource="{Binding PackProvidedOverrideEntries}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="coreCat:PackOverrideEntry">
+                            <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,8">
+                              <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Lock}" VerticalAlignment="Top" Margin="0,3,0,0" />
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                  <TextBlock Text="{Binding Override.Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Classes="mono muted" Text="{Binding Override.EngineId}" />
+                                  <TextBlock Classes="muted" Text="{Binding PackName, StringFormat='来源：{0}'}" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="2" Classes="muted" Text="只读" VerticalAlignment="Center" />
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
                   </StackPanel>
 
-                  <StackPanel Spacing="6" IsVisible="{Binding PackProvidedOverrides.Count, Converter={x:Static conv:GfConverters.IsPositive}}">
-                    <TextBlock Classes="section" Text="方案包提供覆盖（只读）" />
-                    <TextBlock Classes="muted" Text="以下覆盖由已安装的社区方案包提供，如需移除请在下方卸载对应方案包。" TextWrapping="Wrap" />
-                    <ItemsControl ItemsSource="{Binding PackProvidedOverrides}">
+                  <!-- Right Tab 2: Community scheme packs -->
+                  <StackPanel Spacing="12" IsVisible="{Binding SchemesRightTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=2}">
+                    <Grid ColumnDefinitions="*,Auto">
+                      <TextBlock Classes="section" Text="已安装方案包" VerticalAlignment="Center" />
+                      <Button Grid.Column="1" Classes="secondary small" Click="OnImportSchemePackClick" Content="导入方案包…" />
+                    </Grid>
+                    <TextBlock Classes="muted" Text="{Binding SchemePackStatusText}" TextWrapping="Wrap"
+                               IsVisible="{Binding SchemePackStatusText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+
+                    <Border Classes="inline-banner warning" IsVisible="{Binding HasSkippedSchemePacks}">
+                      <StackPanel Spacing="6">
+                        <TextBlock Classes="warning-text" FontWeight="SemiBold" Text="已跳过无效方案包" />
+                        <ItemsControl ItemsSource="{Binding SkippedSchemePacks}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="coreCat:SkippedSchemePack">
+                              <TextBlock Classes="secondary" TextWrapping="Wrap" Margin="0,0,0,2">
+                                <Run Classes="mono" Text="{Binding FileName}" /><Run Text="：" /><Run Text="{Binding Reason}" />
+                              </TextBlock>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
+
+                    <TextBlock Classes="muted" Text="尚未安装任何社区方案包。" IsVisible="{Binding !HasInstalledSchemePacks}" />
+                    <ItemsControl ItemsSource="{Binding InstalledSchemePacks}">
                       <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="coreCat:UserKeyOverride">
-                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
-                            <StackPanel Spacing="2">
-                              <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                              <TextBlock Classes="mono muted" Text="{Binding EngineId}" />
-                              <TextBlock Classes="muted" Text="{Binding MatchGameFolder}"
-                                         IsVisible="{Binding MatchGameFolder, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                        <DataTemplate x:DataType="coreCat:SchemePackSummary">
+                          <Border Classes="card" Padding="12" Margin="0,0,0,8">
+                            <StackPanel Spacing="6">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                  <TextBlock Classes="h3" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Classes="mono muted" Text="{Binding Version}" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Classes="danger ghost small" Content="卸载"
+                                        Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveSchemePackCommand}"
+                                        CommandParameter="{Binding}" />
+                              </Grid>
+                              <TextBlock Classes="muted" Text="{Binding Author, StringFormat='作者：{0}'}"
+                                         IsVisible="{Binding Author, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                              <TextBlock Classes="secondary" Text="{Binding Description}" TextWrapping="Wrap"
+                                         IsVisible="{Binding Description, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                              <TextBlock Classes="mono muted">
+                                <Run Text="方案 " /><Run Text="{Binding CatalogSchemeCount}" />
+                                <Run Text=" · 密钥 " /><Run Text="{Binding OverrideCount}" />
+                                <Run Text=" · 引擎 " /><Run Text="{Binding EngineSchemeCount}" />
+                                <Run Text=" · " /><Run Text="{Binding FileBytes, Converter={x:Static conv:GfConverters.FileSize}}" />
+                              </TextBlock>
                             </StackPanel>
                           </Border>
                         </DataTemplate>
                       </ItemsControl.ItemTemplate>
                     </ItemsControl>
                   </StackPanel>
-
-                  <Border Classes="section-divider" />
-
-                  <StackPanel Spacing="6">
-                    <Grid ColumnDefinitions="*,Auto">
-                      <TextBlock Classes="section" Text="社区方案包" VerticalAlignment="Center" />
-                      <Button Grid.Column="1" Classes="link" Click="OnImportSchemePackClick" Content="导入方案包…" />
-                    </Grid>
-                    <TextBlock Classes="muted" Text="{Binding SchemePackStatusText}" TextWrapping="Wrap"
-                               IsVisible="{Binding SchemePackStatusText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                    <TextBlock Classes="muted" Text="尚未安装任何社区方案包。" IsVisible="{Binding !HasInstalledSchemePacks}" />
-                    <ItemsControl ItemsSource="{Binding InstalledSchemePacks}">
-                      <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="coreCat:SchemePackSummary">
-                          <Border BorderBrush="{DynamicResource GF.BorderSubtleBrush}" BorderThickness="0,0,0,1" Padding="0,6">
-                            <Grid ColumnDefinitions="*,Auto">
-                              <StackPanel Spacing="2">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                  <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                                  <TextBlock Classes="mono muted" Text="{Binding Version}" />
-                                </StackPanel>
-                                <TextBlock Classes="mono muted" Text="{Binding PackId}" />
-                              </StackPanel>
-                              <Button Grid.Column="1" Classes="danger ghost small" Content="卸载" VerticalAlignment="Center"
-                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).RemoveSchemePackCommand}"
-                                      CommandParameter="{Binding}" />
-                            </Grid>
-                          </Border>
-                        </DataTemplate>
-                      </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                  </StackPanel>
-                </StackPanel>
+                </Panel>
               </ScrollViewer>
             </DockPanel>
           </Border>
         </Grid>
 
-        <!-- ==================== Page 3: External Tools ==================== -->
+        <!-- ==================== Page 3: Settings ==================== -->
         <ScrollViewer Background="{DynamicResource GF.SurfaceBrush}"
                       IsVisible="{Binding SelectedTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=3}">
           <StackPanel MaxWidth="760" HorizontalAlignment="Left" Margin="32,32" Spacing="16">
             <StackPanel Spacing="4">
-              <TextBlock Classes="detail-title" Text="外部工具" />
-              <TextBlock Classes="muted" Text="默认禁用，仅在明确启用并配置可信路径后调用。" />
+              <TextBlock Classes="detail-title" Text="设置" />
+              <TextBlock Classes="muted" Text="管理外观、外部工具、应用更新与本机数据。" />
             </StackPanel>
-            <Border Classes="section-divider" />
 
-            <StackPanel Spacing="12">
-              <TextBlock Classes="section" Text="音频解码" />
-              <ToggleSwitch IsChecked="{Binding VgmstreamEnabled}" OnContent="启用 vgmstream-cli" OffContent="禁用 vgmstream-cli" />
-
-              <Grid ColumnDefinitions="110,*,Auto,Auto">
-                <TextBlock Classes="field-label" Text="vgmstream-cli" />
-                <TextBox Grid.Column="1" Classes="mono" PlaceholderText="C:\tools\vgmstream-cli.exe"
-                         Text="{Binding VgmstreamPath}" IsEnabled="{Binding VgmstreamEnabled}" Margin="0,0,6,0" />
-                <Button Grid.Column="2" Classes="secondary" Click="OnBrowseVgmstreamClick"
-                        IsEnabled="{Binding VgmstreamEnabled}" Content="浏览…" Margin="0,0,6,0" />
-                <Button Grid.Column="3" Classes="ghost" Command="{Binding ValidateVgmstreamCommand}"
-                        Content="检测" />
-              </Grid>
-
-              <Grid ColumnDefinitions="110,*">
-                <TextBlock Classes="field-label" Text="参数模板" />
-                <TextBox Grid.Column="1" Classes="mono" PlaceholderText="-o {output_file} {input}"
-                         Text="{Binding VgmstreamArgs}" IsEnabled="{Binding VgmstreamEnabled}" />
-              </Grid>
-
-              <TextBlock FontSize="12" Text="{Binding VgmstreamValidationText}" TextWrapping="Wrap"
-                         Classes.success-text="{Binding VgmstreamValidationOk, Converter={x:Static conv:GfConverters.IsTrue}}"
-                         Classes.danger-text="{Binding VgmstreamValidationOk, Converter={x:Static conv:GfConverters.IsFalse}}"
-                         Classes.muted="{Binding VgmstreamValidationOk, Converter={x:Static ObjectConverters.IsNull}}"
-                         IsVisible="{Binding VgmstreamValidationText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-
-              <Border Classes="section-divider" />
-
-              <StackPanel Spacing="10">
-                <TextBlock Classes="section" Text="应用更新" />
-                <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
-                  <TextBlock Classes="field-label" Text="当前版本" />
-                  <TextBlock Grid.Column="1" Classes="mono muted" Text="{Binding CurrentAppVersionText}"
-                             VerticalAlignment="Center" />
-                  <Button Grid.Column="2" Classes="secondary" Command="{Binding CheckForUpdatesCommand}"
-                          Content="检查更新" />
-                  <Button Grid.Column="3" Classes="ghost" Click="OnOpenUpdateDialogClick"
-                          Content="更新详情…" />
+            <!-- Card 1: Appearance -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="h2" Text="外观" />
+                <Grid ColumnDefinitions="110,*">
+                  <TextBlock Classes="field-label" Text="主题" />
+                  <ListBox Grid.Column="1" Classes="segmented" HorizontalAlignment="Left"
+                           SelectionMode="Single,AlwaysSelected"
+                           SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}">
+                    <ListBoxItem Content="深色" />
+                    <ListBoxItem Content="亮色" />
+                  </ListBox>
                 </Grid>
-                <ToggleSwitch IsChecked="{Binding AutoCheckUpdates}"
-                              OnContent="启动时自动检查更新" OffContent="不自动检查更新" />
-                <TextBlock FontSize="12" Text="{Binding UpdateStatusText}" TextWrapping="Wrap"
+              </StackPanel>
+            </Border>
+
+            <!-- Card 2: External Tools -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="110,*">
+                  <TextBlock Classes="field-label" Text="外部工具" />
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding VgmstreamEnabled}"
+                                OnContent="已开启" OffContent="已关闭" />
+                </Grid>
+                <Grid ColumnDefinitions="110,*,Auto,Auto" ColumnSpacing="8">
+                  <TextBlock Classes="field-label" Text="vgmstream-cli" />
+                  <TextBox Grid.Column="1" Classes="mono" PlaceholderText="C:\tools\vgmstream-cli.exe"
+                           Text="{Binding VgmstreamPath}" IsEnabled="{Binding VgmstreamEnabled}" />
+                  <Button Grid.Column="2" Classes="secondary" Click="OnBrowseVgmstreamClick"
+                          IsEnabled="{Binding VgmstreamEnabled}" Content="浏览…" />
+                  <Button Grid.Column="3" Classes="secondary" Command="{Binding ValidateVgmstreamCommand}"
+                          IsEnabled="{Binding VgmstreamEnabled}" Content="检测" />
+                </Grid>
+                <TextBlock Margin="110,0,0,0" Text="{Binding VgmstreamValidationText}" TextWrapping="Wrap"
+                           Classes.success-text="{Binding VgmstreamValidationOk, Converter={x:Static conv:GfConverters.IsTrue}}"
+                           Classes.danger-text="{Binding VgmstreamValidationOk, Converter={x:Static conv:GfConverters.IsFalse}}"
+                           Classes.muted="{Binding VgmstreamValidationOk, Converter={x:Static ObjectConverters.IsNull}}"
+                           IsVisible="{Binding VgmstreamValidationText, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
+                <Grid ColumnDefinitions="110,*">
+                  <TextBlock Classes="field-label" Text="参数模板" />
+                  <TextBox Grid.Column="1" Classes="mono" PlaceholderText="-o {output_file} {input}"
+                           Text="{Binding VgmstreamArgs}" IsEnabled="{Binding VgmstreamEnabled}" />
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- Card 3: Updates -->
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <TextBlock Classes="h2" Text="更新" />
+                <Grid ColumnDefinitions="110,*,Auto,Auto" ColumnSpacing="8">
+                  <TextBlock Classes="field-label" Text="当前版本" />
+                  <TextBlock Grid.Column="1" Classes="mono muted" Text="{Binding CurrentAppVersionText}" VerticalAlignment="Center" />
+                  <Button Grid.Column="2" Classes="secondary" Command="{Binding CheckForUpdatesCommand}" Content="检查更新" />
+                  <Button Grid.Column="3" Classes="ghost" Click="OnOpenUpdateDialogClick" Content="详情" />
+                </Grid>
+                <Grid ColumnDefinitions="110,*">
+                  <TextBlock Classes="field-label" Text="自动检查" />
+                  <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutoCheckUpdates}"
+                                OnContent="已开启" OffContent="已关闭" />
+                </Grid>
+                <TextBlock Text="{Binding UpdateStatusText}" TextWrapping="Wrap"
                            Classes.success-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsTrue}}"
                            Classes.danger-text="{Binding UpdateStatusOk, Converter={x:Static conv:GfConverters.IsFalse}}"
                            Classes.muted="{Binding UpdateStatusOk, Converter={x:Static ObjectConverters.IsNull}}" />
               </StackPanel>
+            </Border>
 
-              <Border Classes="section-divider" />
-              <TextBlock Classes="muted" Text="{Binding ExternalToolsNote}" TextWrapping="Wrap" LineHeight="18" />
-              <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="18"
-                         Text="许可证说明：FreeMote（CC BY-NC-SA 4.0）不随 GalForge 分发；核心库保持 MIT。" />
-            </StackPanel>
+            <!-- Card 4: Data & License -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="h2" Text="数据" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                  <TextBlock Classes="secondary" VerticalAlignment="Center" TextWrapping="Wrap"
+                             Text="设置、最近记录、已保存密钥和社区方案包存放在本机用户数据目录。" />
+                  <Button Grid.Column="1" Classes="secondary" Click="OnOpenUserDataClick" Content="打开文件夹" />
+                </Grid>
+                <Border Classes="section-divider" />
+                <TextBlock Classes="muted" Text="{Binding ExternalToolsNote}" TextWrapping="Wrap" LineHeight="18" />
+                <TextBlock Classes="muted" TextWrapping="Wrap" LineHeight="18"
+                           Text="许可证说明：FreeMote（CC BY-NC-SA 4.0）不随 GalForge 分发；核心库保持 MIT。" />
+              </StackPanel>
+            </Border>
           </StackPanel>
         </ScrollViewer>
 
@@ -1792,7 +1954,7 @@
         <Grid RowDefinitions="Auto,*,1,156"
               IsVisible="{Binding SelectedTabIndex, Converter={x:Static conv:GfConverters.IntEquals}, ConverterParameter=4}">
           <Border Grid.Row="0" Classes="toolbar-strip">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto">
+            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto">
               <ListBox Classes="segmented" SelectionMode="Single,AlwaysSelected"
                        SelectedIndex="{Binding DiagnosticsFilterIndex, Mode=TwoWay}" VerticalAlignment="Center">
                 <ListBoxItem Content="全部" />
@@ -1803,22 +1965,29 @@
               <TextBox x:Name="DiagnosticsSearchBox" Grid.Column="1" MaxWidth="280" HorizontalAlignment="Left" Margin="10,0"
                        Text="{Binding DiagnosticsSearchQuery}" PlaceholderText="搜索消息 / 来源 / 错误码 (Ctrl+F)">
                 <TextBox.InnerLeftContent>
-                  <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Search}" Margin="7,0,0,0" />
+                  <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Search}" Margin="7,0,0,0" />
                 </TextBox.InnerLeftContent>
                 <TextBox.InnerRightContent>
                   <Button Classes="icon" Width="20" Height="20" MinWidth="20" MinHeight="20"
                           Command="{Binding ClearDiagnosticsSearchCommand}"
                           IsVisible="{Binding HasDiagnosticsSearchQuery}"
                           AutomationProperties.Name="清除日志搜索" ToolTip.Tip="清除搜索">
-                    <PathIcon Classes="i10 muted" Data="{StaticResource Icon.Close}" />
+                    <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Close}" />
                   </Button>
                 </TextBox.InnerRightContent>
               </TextBox>
               <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding DiagnosticsResultCountText}" VerticalAlignment="Center" Margin="0,0,8,0" />
               <Button Grid.Column="3" Classes="secondary small" Click="OnCopySanitizedDiagnosticReportClick" Margin="0,0,6,0"
                       ToolTip.Tip="复制脱敏后的诊断报告（自动替换常见路径并仅保留文件名），分享前仍建议复核" Content="复制脱敏报告" />
-              <Button Grid.Column="4" Classes="ghost small" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" Content="复制全部" />
-              <Button Grid.Column="5" Classes="ghost small" Command="{Binding ClearDiagnosticsCommand}" Content="清空" />
+              <DropDownButton Grid.Column="4" Classes="icon" AutomationProperties.Name="更多日志操作" ToolTip.Tip="更多日志操作">
+                <PathIcon Classes="i14 muted" Data="{StaticResource Icon.More}" />
+                <DropDownButton.Flyout>
+                  <MenuFlyout Placement="BottomEdgeAlignedRight">
+                    <MenuItem Header="复制全部筛选结果" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" />
+                    <MenuItem Header="清空日志" Command="{Binding ClearDiagnosticsCommand}" />
+                  </MenuFlyout>
+                </DropDownButton.Flyout>
+              </DropDownButton>
             </Grid>
           </Border>
 
@@ -1835,16 +2004,21 @@
               </ListBox.ContextMenu>
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="coreOps:DiagnosticMessage">
-                  <Grid ColumnDefinitions="2,24,110,120,*" Margin="0,0,10,0" MinHeight="24">
+                  <Grid ColumnDefinitions="2,24,120,130,*" Margin="0,0,10,0" MinHeight="28">
                     <Border Grid.Column="0" Classes="row-accent-bar" />
-                    <PathIcon Grid.Column="1" Classes="i12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    <PathIcon Grid.Column="1" Classes="i14" HorizontalAlignment="Center" VerticalAlignment="Center"
                               Data="{Binding Severity, Converter={x:Static conv:GfConverters.SeverityIcon}}"
                               Classes.danger="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Error}}"
                               Classes.warning="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Warning}}"
                               Classes.info="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Info}}" />
-                    <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding Code}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
-                    <TextBlock Grid.Column="3" Classes="muted" Text="{Binding Source}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0" />
-                    <TextBlock Grid.Column="4" Text="{Binding Message}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Grid.Column="2" Classes="mono" Text="{Binding Code}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"
+                               Classes.danger-text="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Error}}"
+                               Classes.warning-text="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Warning}}"
+                               Classes.muted="{Binding Severity, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreOps:DiagnosticSeverity.Info}}" />
+                    <TextBlock Grid.Column="3" Classes="muted" Text="{Binding Source}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"
+                               ToolTip.Tip="{Binding Source}" />
+                    <TextBlock Grid.Column="4" Text="{Binding Message}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                               ToolTip.Tip="{Binding Message}" />
                   </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -1862,8 +2036,14 @@
                       IsVisible="{Binding SelectedDiagnostic, Converter={x:Static ObjectConverters.IsNotNull}}"
                       Content="复制此条" />
             </Grid>
-            <TextBox Classes="mono" Text="{Binding SelectedDiagnosticDetailText}" IsReadOnly="True"
-                     AcceptsReturn="True" TextWrapping="Wrap" FontSize="12" VerticalContentAlignment="Top" />
+            <Panel>
+              <TextBlock Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center"
+                         Text="选择一条日志查看详情"
+                         IsVisible="{Binding SelectedDiagnostic, Converter={x:Static ObjectConverters.IsNull}}" />
+              <TextBox Classes="mono" Text="{Binding SelectedDiagnosticDetailText}" IsReadOnly="True"
+                       AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top"
+                       IsVisible="{Binding SelectedDiagnostic, Converter={x:Static ObjectConverters.IsNotNull}}" />
+            </Panel>
           </DockPanel>
         </Grid>
       </Panel>
@@ -1871,8 +2051,8 @@
 
     <!-- ===== Bottom Status Bar (26px, flat chrome) ===== -->
     <Border Grid.Row="2" Classes="status-bar" IsVisible="{Binding !IsInitializing}">
-      <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" VerticalAlignment="Center">
-        <TextBlock Text="{Binding FooterText}" FontSize="11.5" Classes="secondary"
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" VerticalAlignment="Center">
+        <TextBlock Text="{Binding FooterText}" Classes="secondary"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                    ToolTip.Tip="{Binding FooterText}" />
 
@@ -1894,32 +2074,13 @@
           <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
             <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasErrors}" VerticalAlignment="Center">
               <PathIcon Classes="i12 danger" Data="{StaticResource Icon.Error}" VerticalAlignment="Center" />
-              <TextBlock Classes="mono danger-text" FontSize="11" Text="{Binding ErrorCount}" VerticalAlignment="Center" />
+              <TextBlock Classes="mono danger-text" Text="{Binding ErrorCount}" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding WarningCount, Converter={x:Static conv:GfConverters.IsPositive}}" VerticalAlignment="Center">
               <PathIcon Classes="i12 warning" Data="{StaticResource Icon.Warning}" VerticalAlignment="Center" />
-              <TextBlock Classes="mono warning-text" FontSize="11" Text="{Binding WarningCount}" VerticalAlignment="Center" />
+              <TextBlock Classes="mono warning-text" Text="{Binding WarningCount}" VerticalAlignment="Center" />
             </StackPanel>
           </StackPanel>
-        </Button>
-
-        <Button x:Name="VersionUpdateButton" Grid.Column="4" Classes="ghost small"
-                MinHeight="20" Height="20" Padding="6,0" Margin="8,0,0,0"
-                VerticalAlignment="Center"
-                Click="OnOpenUpdateDialogClick"
-                AutomationProperties.Name="版本与检查更新"
-                ToolTip.Tip="查看当前版本或检查更新">
-          <TextBlock FontSize="11" Classes="mono muted"
-                     Classes.accent-text="{Binding ShowTopBarUpdateBadge}"
-                     Text="{Binding VersionFooterText}" VerticalAlignment="Center" />
-        </Button>
-
-        <Button x:Name="ThemeToggleButton" Grid.Column="5" Classes="icon" Width="24" Height="24" MinWidth="24" MinHeight="24"
-                Margin="8,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Right"
-                Command="{Binding ToggleThemeCommand}"
-                AutomationProperties.Name="切换主题"
-                ToolTip.Tip="{Binding ThemeLabel, StringFormat='当前：{0}（点击切换）'}">
-          <PathIcon Classes="i14 secondary" Data="{Binding IsDarkTheme, Converter={x:Static conv:GfConverters.ThemeIcon}}" />
         </Button>
       </Grid>
     </Border>

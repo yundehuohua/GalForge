@@ -15,7 +15,11 @@ public sealed partial class MainWindowViewModel
     partial void OnIsRailExpandedChanged(bool value) => SaveSettings();
     partial void OnVgmstreamPathChanged(string value) => ToolSettingsChanged();
     partial void OnVgmstreamArgsChanged(string value) => ToolSettingsChanged();
-    partial void OnVgmstreamEnabledChanged(bool value) => ToolSettingsChanged();
+    partial void OnVgmstreamEnabledChanged(bool value)
+    {
+        ValidateVgmstreamCommand.NotifyCanExecuteChanged();
+        ToolSettingsChanged();
+    }
 
     private void ToolSettingsChanged()
     {
@@ -55,7 +59,7 @@ public sealed partial class MainWindowViewModel
         return null;
     }
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(VgmstreamEnabled))]
     private async Task ValidateVgmstreamAsync()
     {
         string path = VgmstreamPath, args = VgmstreamArgs;

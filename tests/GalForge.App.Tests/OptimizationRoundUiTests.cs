@@ -44,16 +44,20 @@ public sealed class OptimizationRoundUiTests(HeadlessAppFixture fixture)
             Assert.True(userData.IsEffectivelyVisible);
             Assert.True(bar.Bounds.Width <= 960.5, $"Command bar exceeded window width: {bar.Bounds.Width}");
 
-            var scriptBtn = bar.GetVisualDescendants().OfType<Button>()
-                .First(b => b.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "脚本回写…"));
-            Assert.True(scriptBtn.IsEffectivelyVisible);
-            Assert.True(scriptBtn.Bounds.Width > 0 && scriptBtn.Bounds.Height > 0);
+            var toolbox = window.FindControl<DropDownButton>("ToolboxButton")!;
+            Assert.True(toolbox.IsEffectivelyVisible);
+            Assert.True(toolbox.Bounds.Width > 0 && toolbox.Bounds.Height > 0);
+            var menu = Assert.IsType<MenuFlyout>(toolbox.Flyout);
+            var headers = menu.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).ToArray();
+            Assert.Contains("打包封包…", headers);
+            Assert.Contains("转为游戏图像…", headers);
+            Assert.Contains("脚本回写…", headers);
 
-            foreach (var btn in new[] { scriptBtn, updateBadge, userData })
+            foreach (var btn in new Control[] { toolbox, updateBadge, userData })
             {
                 var rightEdge = btn.TranslatePoint(new Avalonia.Point(btn.Bounds.Width, 0), window)!.Value.X;
                 Assert.True(rightEdge <= window.Bounds.Width + 1.0,
-                    $"Button '{btn.Name ?? "脚本回写…"}' clipped past right edge: {rightEdge} > {window.Bounds.Width}");
+                    $"Button '{btn.Name ?? "ToolboxButton"}' clipped past right edge: {rightEdge} > {window.Bounds.Width}");
             }
             return Task.CompletedTask;
         }, width: 960, height: 620);
