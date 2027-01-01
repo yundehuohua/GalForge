@@ -23,11 +23,12 @@ public sealed partial class MainWindowViewModel
 
         var root = _lastOpenedRoot;
         bool single = nodes.Length == 1;
+        bool emptyStudio = !HasStudioLayers;
         string name = nodes[0].Name;
         var reader = new StudioImportReader(_registry, _compositor);
         StatusText = single ? $"正在载入到立绘合成: {name}" : $"正在批量送入 {nodes.Length} 张图像到立绘合成…";
         await ImportLayersAsync(
-            ct => reader.ReadSelectionAsync(vfs, nodes, BuildContext(root, ct)),
+            ct => reader.ReadSelectionAsync(vfs, nodes, BuildContext(root, ct), emptyStudio),
             single ? name : null, fromExplorer: true);
     }
 
@@ -46,7 +47,13 @@ public sealed partial class MainWindowViewModel
         var ct = cts.Token;
         try
         {
-            var result = await Task.Run(() => read(ct), ct);
+            var result = await Task.Run(async () =>
+            {
+                var imported = await read(ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                imported.ArrangeLayers();
+                return imported;
+            }, ct);
             if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
             bool accepted = result.Composition is null
                 ? CanCommitImport(revision, ct)
@@ -100,8 +107,10 @@ public sealed partial class MainWindowViewModel
         int count = result.Layers.Count;
         if (!fromExplorer) return $"已导入 {count} 张图层。可在画布直接拖拽，或用方向键微调 1px（Shift+方向键 10px）。";
         if (result.IsDecodedImage) return $"已载入图像: {singleName}（当前共 {StudioLayers.Count} 层）";
+        if (result.Composition?.VariantAxes is { Count: > 0 })
+            return $"已读取 {singleName ?? result.Composition.Name} 的组合表。点击「合成全部」即可导出所有搭配，无需逐层勾选。";
         if (result.Composition is not null)
-            return $"已加载元数据: {singleName}（{StudioLayers.Count} 层，已解析 {result.Assets.Count} 张贴图）";
+            return $"已加载元数据 {singleName ?? result.Composition.Name}（{StudioLayers.Count} 层，已解析 {result.Assets.Count} 张贴图）";
         if (singleName is not null) return $"已添加图层「{singleName}」（当前共 {StudioLayers.Count} 层）";
         return result.SkippedMetadata > 0
             ? $"已批量添加 {count} 张图层（另有 {result.SkippedMetadata} 个立绘元数据文件已跳过，请单选送入以加载完整分组）"
@@ -113,6 +122,11 @@ public sealed partial class MainWindowViewModel
         _suppressLayerRefresh = true;
         try
         {
+            // Explicit source depths can be sparse (e.g. 10, 20, 30).
+            // Appended layers must draw above the last one even in that case.
+            if (StudioLayers.Count > 0 && StudioLayers[^1].ZIndex > int.MaxValue - result.Layers.Count)
+                ReindexLayers();
+            int nextDepth = StudioLayers.Count == 0 ? 0 : StudioLayers[^1].ZIndex + 1;
             foreach (var item in result.Layers)
             {
                 if (result.IsDecodedImage) _studio.ImageCache.TryAdd(item.Key, result.Assets[item.Key]);
@@ -133,7 +147,7 @@ public sealed partial class MainWindowViewModel
 
                 string id = Guid.NewGuid().ToString("N");
                 StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
-                    result.IsDecodedImage ? id : id[..8], item.Name, item.Key, item.X, item.Y, StudioLayers.Count, true)));
+                    result.IsDecodedImage ? id : id[..8], item.Name, item.Key, item.X, item.Y, nextDepth++, true)));
             }
             SelectedStudioLayer = StudioLayers[^1];
         }
@@ -225,7 +239,7 @@ public sealed partial class MainWindowViewModel
 
                 string name = Path.GetFileName(rootCheck.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
                 var def = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(name) ? "sprite" : name, loaded.relFiles);
-                LoadComposition(def, rootCheck.Value);
+                LoadComposition(SpriteLayerOrder.ArrangeImport(def), rootCheck.Value);
                 await RefreshStudioPreviewAsync();
                 StudioHint = $"智能分组完成：{def.Groups.Count} 组，{def.Layers.Count} 层";
             }

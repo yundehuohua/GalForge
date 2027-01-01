@@ -38,7 +38,19 @@ public sealed record SpriteGroupDefinition(
     string DisplayName,
     bool MutuallyExclusive = false,
     bool Required = false,
-    int SortOrder = 0);
+    int SortOrder = 0,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ParentGroupId = null);
+
+/// <summary>A complete bundle of layers, or a named empty choice for an optional overlay.</summary>
+public sealed record SpriteVariantChoice(string Name, IReadOnlyList<string> LayerIds)
+{
+    /// <summary>Links poses and expressions for tables with outfit-specific faces.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Outfit { get; init; }
+}
+
+public sealed record SpriteVariantAxis(string Id, string DisplayName, IReadOnlyList<SpriteVariantChoice> Choices);
 
 public sealed record SpriteCompositionDefinition(
     string Id,
@@ -49,7 +61,11 @@ public sealed record SpriteCompositionDefinition(
     IReadOnlyList<SpriteLayerDefinition> Layers,
     int SchemaVersion = 1,
     string? SourceFormatId = null,
-    IReadOnlyDictionary<string, string>? Metadata = null);
+    IReadOnlyDictionary<string, string>? Metadata = null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<SpriteVariantAxis>? VariantAxes { get; init; }
+}
 
 public interface ISpriteMetadataReader : IFormatProbe
 {
@@ -57,6 +73,14 @@ public interface ISpriteMetadataReader : IFormatProbe
         string virtualName,
         IBinarySource source,
         OperationContext context);
+}
+
+/// <summary>Streams the original layers, independent of any flattened or capped preview frames.
+/// The caller owns each returned image.</summary>
+public interface IEmbeddedSpriteLayerReader
+{
+    IEnumerable<(string LayerId, DecodedImage Image)> ReadEmbeddedLayers(
+        IBinarySource source, SpriteCompositionDefinition definition, OperationContext context);
 }
 
 public sealed record SpriteRenderOptions(

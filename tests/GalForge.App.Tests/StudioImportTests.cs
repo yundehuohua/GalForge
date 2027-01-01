@@ -4,12 +4,320 @@ using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
+using SkiaSharp;
 
 namespace GalForge.App.Tests;
 
 [Collection("ViewModels")]
 public sealed class StudioImportTests(ViewModelHost host)
 {
+    [Theory]
+    [InlineData("hero")]
+    [InlineData("hero_0")]
+    public Task OutfitTableSelectsWholeBundlesAndSurvivesReopening(string stem) => host.Run(async (vm, dir) =>
+    {
+        var colors = new[] { SKColors.Blue, SKColors.Red, SKColors.Yellow, SKColors.White, SKColors.Green };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            using var bitmap = new SKBitmap(i >= 3 ? 4 : 1, 1);
+            bitmap.Erase(colors[i]);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(Path.Combine(dir, $"{stem}_{i}.png"), png.ToArray());
+        }
+        // The table is in front-to-back order. Identical aliases must not emit
+        // duplicates, and an incomplete expression must not emit a bare body.
+        var table = Path.Combine(dir, stem + ".txt");
+        await File.WriteAllTextAsync(table,
+            "#layer_type\tname\tleft\ttop\twidth\theight\tvisible\tlayer_id\tgroup_layer_id\n" +
+            "0\t髪\t2\t0\t1\t1\t0\t2\n" +
+            "0\t01　ベース　02\t1\t0\t1\t1\t0\t1\n" +
+            "2\t表情差分\t0\t0\t0\t0\t0\t10\n" +
+            "0\t01\t1\t0\t1\t1\t0\t0\t10\n" +
+            "0\tコート\t0\t0\t4\t1\t1\t3\n" +
+            "0\tコート腕\t0\t0\t4\t1\t0\t4\n");
+        var info = Path.Combine(dir, "hero_info.txt");
+        await File.WriteAllTextAsync(info,
+            "dress\tcoat\tdiff\t1\tコート\ndress\tcoat\tdiff\t1\t髪\n" +
+            "dress\talias\tdiff\t1\tコート\ndress\talias\tdiff\t1\t髪\n" +
+            "dress\tcoat\tdiff\t2\tコート腕\ndress\tcoat\tdiff\t2\t髪\n" +
+            "face\t01\tbase\t表情差分/01\nface\t02\tbase\t01　ベース　02\n" +
+            "face\t03\tbase\t表情差分/01\nface\t03\tbase\tmissing\n");
+        Assert.True(await vm.OpenPathAsync(dir));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == stem + ".txt")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Contains("按组合表", vm.StudioBatchComboSummary);
+        Assert.Equal("合成全部 (4)", vm.StudioBatchButtonText);
+        Assert.Equal(["3", "0", "2"], vm.StudioLayers.Where(l => l.Visible).Select(l => l.LayerId));
+
+        string project = Path.Combine(dir, "portable.json");
+        await vm.SaveStudioProjectAsync(project);
+        await vm.CloseRootCommand.ExecuteAsync(null);
+        File.Delete(info);
+        vm.InteractionService = new TestConfirmation(true);
+        await vm.ClearStudioCommand.ExecuteAsync(null);
+        await vm.LoadStudioProjectAsync(project);
+        Assert.Equal("合成全部 (4)", vm.StudioBatchButtonText);
+        vm.BatchTemplate = "{dress}_{face}.png";
+        string output = Path.Combine(dir, "output");
+        await vm.BatchExportStudioAsync(output, webp: false);
+        Assert.Equal(4, Directory.GetFiles(output, "*.png").Length);
+        for (int pose = 1; pose <= 2; pose++)
+        for (int face = 1; face <= 2; face++)
+        {
+            using var bitmap = SKBitmap.Decode(Path.Combine(output, $"coat_{pose}_0{face}.png"));
+            Assert.Equal(colors[pose + 2], bitmap.GetPixel(0, 0));
+            Assert.Equal(colors[face - 1], bitmap.GetPixel(1, 0));
+            Assert.Equal(colors[2], bitmap.GetPixel(2, 0));
+        }
+    });
+
+    [Theory]
+    [InlineData("hero_a_0")]
+    [InlineData("hero_a")]
+    public Task PbdSinfoPairsMouthWithFaceEvenAfterHidingAllLayers(string stem) => host.Run(async (vm, dir) =>
+    {
+        var colors = new[] { SKColors.White, SKColors.Green, SKColors.Blue, SKColors.Red,
+            SKColors.Yellow, SKColors.Black, SKColors.Pink, SKColors.Purple };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            using var bitmap = new SKBitmap(i < 2 ? 5 : i < 4 ? 2 : 1, 1);
+            bitmap.Erase(colors[i]);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(Path.Combine(dir, $"part{i}.png"), png.ToArray());
+        }
+        await File.WriteAllBytesAsync(Path.Combine(dir, stem + ".pbd"), PreviewPipelineTests.BuildNs0Pbd(5, 1,
+            (7, "pin", "part7.png", 4, 0, 1, 1), (6, "cheek", "part6.png", 3, 0, 1, 1),
+            (5, "mouth_B", "part5.png", 2, 0, 1, 1), (4, "mouth_A", "part4.png", 2, 0, 1, 1),
+            (3, "B", "part3.png", 1, 0, 2, 1), (2, "A", "part2.png", 1, 0, 2, 1),
+            (1, "■服２", "part1.png", 0, 0, 5, 1), (0, "■服１", "part0.png", 0, 0, 5, 1)));
+        await File.WriteAllBytesAsync(Path.Combine(dir, "hero_a.sinfo"), PreviewPipelineTests.WrapKirikiriMode1(
+            "dress\tcoat\tdiff\ta\t■服１\ndress\tcoat\tdiff\tb\t■服２\ndress\tcoat\tdiff\tb\tpin\n" +
+            "face\t01\tA\nface\t02\tB\naddgroup\tm\nadd\tm00\tdummy\nadd\tm02\tmouth_B\nadd\tm01\tmouth_A\n" +
+            "addgroup\th\nadd\th1\tcheek\nadd\th0\tdummy\n"));
+        Assert.True(await vm.OpenPathAsync(dir));
+        var node = vm.VisibleEntries.Single(n => n.Name == stem + ".pbd");
+        vm.SelectedFileNode = node;
+        vm.UpdateSelectedFileNodes([node]);
+        await ViewModelHost.WaitForPreview(vm);
+        Assert.Contains("组合表：服装与姿势 × 2 · 表情 × 2 · 脸红 × 2", vm.PreviewText);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Contains("按组合表", vm.StudioBatchComboSummary);
+        Assert.Equal("合成全部 (8)", vm.StudioBatchButtonText);
+        var project = Path.Combine(dir, "saved.json");
+        await vm.SaveStudioProjectAsync(project);
+        vm.InteractionService = new TestConfirmation(true);
+        await vm.LoadStudioProjectAsync(project);
+        Assert.Equal("合成全部 (8)", vm.StudioBatchButtonText);
+        vm.HideAllLayersCommand.Execute(null);
+        vm.BatchTemplate = "{dress}_{face}_{blush}.png";
+        string output = Path.Combine(dir, "out");
+        await vm.BatchExportStudioAsync(output, webp: false);
+        Assert.Equal(8, Directory.GetFiles(output, "*.png").Length);
+        for (int pose = 0; pose < 2; pose++)
+        for (int face = 0; face < 2; face++)
+        for (int blush = 0; blush < 2; blush++)
+        {
+            using var pixels = SKBitmap.Decode(Path.Combine(output, $"coat_{(char)('a' + pose)}_0{face + 1}_h{blush}.png"));
+            Assert.Equal(colors[pose], pixels.GetPixel(0, 0));
+            Assert.Equal(colors[2 + face], pixels.GetPixel(1, 0));
+            Assert.Equal(colors[4 + face], pixels.GetPixel(2, 0));
+            Assert.Equal(colors[blush == 0 ? pose : 6], pixels.GetPixel(3, 0));
+            Assert.Equal(colors[pose == 0 ? pose : 7], pixels.GetPixel(4, 0));
+        }
+        Assert.All(vm.StudioLayers, l => Assert.False(l.Visible));
+    });
+
+    [Fact]
+    public Task SinfoRestrictsFaceCodesToTheirOutfitAndMatchesUniqueMouthNames() => host.Run(async (vm, dir) =>
+    {
+        var names = new[] { "mouth_B", "mouth_A", "B", "A", "jacket", "coat" };
+        var pixels = StandardImagePreviewTests.CreatePngBytes(2, 2);
+        foreach (var name in names) await File.WriteAllBytesAsync(Path.Combine(dir, name + ".png"), pixels);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "hero_2.pbd"), PreviewPipelineTests.BuildNs0Pbd(2, 2,
+            names.Select((name, i) => (i, name, name + ".png", 0, 0, 2, 2)).ToArray()));
+        await File.WriteAllTextAsync(Path.Combine(dir, "hero.sinfo"),
+            "dress\tcoat\tdiff\ta\tcoat\ndress\tjacket\tdiff\tb\tjacket\n" +
+            "face\t01@jacket\tB\nface\t01@coat\tA\nface\t02@coat\tB\naddgroup\tm\n" +
+            "add\tm01@coat\tmouth_A１\nadd\tm01@jacket\tmouth_B\nadd\tm02@coat\tmouth_B\n");
+        Assert.True(await vm.OpenPathAsync(dir));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero_2.pbd")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(["coat", "A", "mouth_A"], vm.StudioLayers.Where(l => l.Visible).Select(l => l.DisplayName));
+        Assert.Equal("合成全部 (3)", vm.StudioBatchButtonText);
+        vm.BatchTemplate = "{dress}_{face}.png";
+        string output = Path.Combine(dir, "out");
+        await vm.BatchExportStudioAsync(output, webp: false);
+        Assert.Equal(["coat_a_01.png", "coat_a_02.png", "jacket_b_01.png"],
+            Directory.GetFiles(output).Select(Path.GetFileName).Order());
+    });
+
+    [Fact]
+    public Task BrokenFaceBundlesDoNotLeaveVisibleOverlaysOnEveryExpression() => host.Run(async (vm, dir) =>
+    {
+        var colors = new[] { SKColors.White, SKColors.Blue, SKColors.Red, SKColors.Black, SKColors.Black, SKColors.Black };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            using var bitmap = new SKBitmap(1, 1);
+            bitmap.Erase(colors[i]);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(Path.Combine(dir, $"hero_{i}.png"), png.ToArray());
+        }
+        await File.WriteAllTextAsync(Path.Combine(dir, "hero.txt"),
+            "#layer_type\tname\tleft\ttop\twidth\theight\tvisible\tlayer_id\n" +
+            "0\tduplicate\t0\t0\t1\t1\t1\t5\n0\tduplicate\t0\t0\t1\t1\t0\t4\n" +
+            "0\tpartial\t0\t0\t1\t1\t1\t3\n0\tred\t0\t0\t1\t1\t0\t2\n" +
+            "0\tblue\t0\t0\t1\t1\t1\t1\n0\tbody\t0\t0\t1\t1\t1\t0\n");
+        await File.WriteAllTextAsync(Path.Combine(dir, "hero_info.txt"),
+            "dress\tcoat\tbase\tbody\nface\t01\tbase\tblue\nface\t02\tbase\tred\n" +
+            "face\t03\tbase\tmissing\nface\t03\tbase\tpartial\nface\t04\tbase\tduplicate\n");
+        Assert.True(await vm.OpenPathAsync(dir));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.txt")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal("合成全部 (2)", vm.StudioBatchButtonText);
+        Assert.Equal(["0", "1"], vm.StudioLayers.Where(l => l.Visible).Select(l => l.LayerId));
+        var output = Path.Combine(dir, "out");
+        await vm.BatchExportStudioAsync(output, webp: false);
+        for (int i = 1; i <= 2; i++)
+        {
+            using var bitmap = SKBitmap.Decode(Path.Combine(output, $"hero_{i:D4}.png"));
+            Assert.Equal(colors[i], bitmap.GetPixel(0, 0));
+        }
+    });
+
+    [Fact]
+    public Task ExplicitOrderAndManualOverridesSurviveSaveAndUndo() => host.Run(async (vm, dir) =>
+    {
+        await File.WriteAllBytesAsync(Path.Combine(dir, "part.png"), StandardImagePreviewTests.CreatePngBytes(2, 2));
+        await File.WriteAllTextAsync(Path.Combine(dir, "ordered.json"), """
+            {"width":2,"height":2,"layers":[
+              {"name":"body","source":"part.png","z":30},
+              {"name":"face","source":"part.png","z":10},
+              {"name":"eyes","source":"part.png","z":20}]}
+            """);
+        Assert.True(await vm.OpenPathAsync(dir));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "ordered.json")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(["face", "eyes", "body"], vm.StudioLayers.Select(l => l.DisplayName));
+        vm.SelectedStudioLayer = vm.StudioLayers[^1];
+        vm.MoveSelectedLayerToBackCommand.Execute(null);
+        Assert.Equal(["body", "face", "eyes"], vm.StudioLayers.Select(l => l.DisplayName));
+        vm.UndoStudioCommand.Execute(null);
+        Assert.Equal(["face", "eyes", "body"], vm.StudioLayers.Select(l => l.DisplayName));
+        vm.SelectedStudioLayer = vm.StudioLayers[0];
+        vm.MoveSelectedLayerToFrontCommand.Execute(null);
+        Assert.Equal(["eyes", "body", "face"], vm.StudioLayers.Select(l => l.DisplayName));
+        string path = Path.Combine(dir, "saved.json");
+        await vm.SaveStudioProjectAsync(path);
+        vm.InteractionService = new TestConfirmation(true);
+        await vm.LoadStudioProjectAsync(path);
+        Assert.Equal(["eyes", "body", "face"], vm.StudioLayers.Select(l => l.DisplayName));
+    });
+
+    [Fact]
+    public Task AppendedExpressionDrawsAboveSparseSourceDepths() => host.Run(async (vm, dir) =>
+    {
+        var body = Path.Combine(dir, "body.png");
+        var face = Path.Combine(dir, "face.png");
+        await File.WriteAllBytesAsync(body, StandardImagePreviewTests.CreatePngBytes(6, 10));
+        await File.WriteAllBytesAsync(face, StandardImagePreviewTests.CreatePngBytes(2, 2));
+        await vm.ImportStudioImagesAsync([body]);
+        vm.StudioLayers[0].ZIndex = 100;
+        await vm.ImportStudioImagesAsync([face]);
+        Assert.True(vm.StudioLayers[1].ZIndex > vm.StudioLayers[0].ZIndex);
+    });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task BodyNeverCoversFaceInPreviewOrBatch(bool bodyFirst) => host.Run(async (vm, dir) =>
+    {
+        var colors = new[] { SKColors.White, SKColors.Blue, SKColors.Red };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            using var bitmap = new SKBitmap(i == 0 ? 6 : 2, i == 0 ? 10 : 2);
+            bitmap.Erase(colors[i]);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(Path.Combine(dir, $"hero_{i}.png"), png.ToArray());
+        }
+        var rows = new[]
+        {
+            (0, "body", "hero_0", 0, 0, 6, 10),
+            (1, "表情01", "hero_1", 2, 1, 2, 2),
+            (2, "表情02", "hero_2", 2, 1, 2, 2)
+        };
+        if (!bodyFirst) Array.Reverse(rows);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "hero.pbd"), PreviewPipelineTests.BuildNs0Pbd(6, 10, rows));
+        Assert.True(await vm.OpenPathAsync(dir));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.pbd")]);
+        await vm.SendSelectedToStudioAsync();
+        var output = Path.Combine(dir, "out");
+        await vm.BatchExportStudioAsync(output, webp: false);
+        var faces = new List<SKColor>();
+        foreach (string file in Directory.GetFiles(output, "*.png"))
+        {
+            using var bitmap = SKBitmap.Decode(file);
+            Assert.Equal(colors[0], bitmap.GetPixel(2, 8));
+            faces.Add(bitmap.GetPixel(2, 1));
+        }
+        Assert.Equal(2, faces.Count);
+        Assert.Contains(SKColors.Blue, faces);
+        Assert.Contains(SKColors.Red, faces);
+        Assert.Equal("body", vm.StudioLayers[0].DisplayName);
+        using var pixels = Assert.IsType<Avalonia.Media.Imaging.WriteableBitmap>(vm.StudioPreviewBitmap).Lock();
+        int pixel = System.Runtime.InteropServices.Marshal.ReadInt32(pixels.Address, pixels.RowBytes + 2 * 4);
+        Assert.Contains(new SKColor((uint)pixel), faces);
+    });
+
+    [Fact]
+    public Task MetadataExportsEveryEyeAndMouthPairAtItsOffsetAndProtectsExistingFiles() => host.Run(async (vm, dir) =>
+    {
+        var input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        var output = Directory.CreateDirectory(Path.Combine(dir, "output")).FullName;
+        var colors = new[] { SKColors.White, SKColors.Blue, SKColors.Red, SKColors.Green, SKColors.Yellow };
+        for (int i = 0; i < colors.Length; i++)
+        {
+            using var bitmap = new SKBitmap(i == 0 ? 3 : 1, 1);
+            bitmap.Erase(colors[i]);
+            using var png = bitmap.Encode(SKEncodedImageFormat.Png, 100);
+            await File.WriteAllBytesAsync(Path.Combine(input, $"hero_{i}.png"), png.ToArray());
+        }
+        await File.WriteAllTextAsync(Path.Combine(input, "hero.json"), """
+            {"width":3,"height":1,"layers":[
+              {"layer_id":0,"name":"body"},
+              {"layer_id":10,"name":"目","layers":[
+                {"layer_id":1,"name":"open","left":1},{"layer_id":2,"name":"closed","left":1,"visible":false}]},
+              {"layer_id":11,"name":"嘴型","layers":[
+                {"layer_id":3,"name":"a","left":2},{"layer_id":4,"name":"b","left":2,"visible":false}]}]}
+            """);
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.json")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.True(vm.InferStudioGroups, vm.StatusText);
+        Assert.Equal("合成全部 (4)", vm.StudioBatchButtonText);
+        Assert.Contains("目", vm.StudioBatchComboSummary);
+        var visible = vm.StudioLayers.Select(l => l.Visible).ToArray();
+        await vm.BatchExportStudioAsync(output, webp: false);
+        Assert.Equal(4, Directory.GetFiles(output, "*.png").Length);
+        for (int i = 0; i < 4; i++)
+        {
+            using var bitmap = SKBitmap.Decode(Path.Combine(output, $"hero_{i + 1:D4}.png"));
+            Assert.Equal(colors[0], bitmap.GetPixel(0, 0));
+            Assert.Equal(colors[1 + i / 2], bitmap.GetPixel(1, 0));
+            Assert.Equal(colors[3 + i % 2], bitmap.GetPixel(2, 0));
+        }
+        Assert.Equal(visible, vm.StudioLayers.Select(l => l.Visible));
+        var first = Path.Combine(output, "hero_0001.png");
+        await File.WriteAllTextAsync(first, "preserve");
+        vm.InteractionService = new TestConfirmation(false);
+        await vm.BatchExportStudioAsync(output, webp: false);
+        Assert.Equal("preserve", await File.ReadAllTextAsync(first));
+        Assert.False(vm.IsBusy);
+        await vm.BatchExportStudioAsync(output, webp: true);
+        Assert.Equal(4, Directory.GetFiles(output, "*.webp").Length);
+        vm.InferStudioGroups = false;
+        Assert.Equal("合成全部 (1)", vm.StudioBatchButtonText);
+    });
+
     [Fact]
     public Task PreviewLimitDoesNotDropLayersOnImport() => host.Run(async (vm, dir) =>
     {
@@ -129,6 +437,8 @@ public sealed class StudioImportTests(ViewModelHost host)
         var face = vm.VisibleEntries.Single(n => n.Name == "hero_9120.tlg");
         vm.UpdateSelectedFileNodes([body, face]);
         await vm.SendSelectedToStudioAsync();
+        Assert.True(vm.InferStudioGroups);
+        Assert.Equal(["body", "face"], vm.StudioLayers.Select(l => l.DisplayName));
         Assert.Equal(2, vm.StudioLayers.Count);
         Assert.Equal((0, 0), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
         Assert.Equal((7, 11), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));

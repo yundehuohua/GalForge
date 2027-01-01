@@ -212,10 +212,8 @@ public sealed partial class MainWindowViewModel
         }
     }
 
-    public async Task BatchExportStudioAsync(string outputDirectory, bool webp)
+    private string BatchFilenameTemplate(bool webp)
     {
-        if (!CanExportStudio) return;
-        var comp = BuildCurrentComposition();
         string desiredExt = webp ? ".webp" : ".png";
         string tpl = string.IsNullOrWhiteSpace(BatchTemplate)
             ? $"{{name}}_{{index:D4}}{desiredExt}"
@@ -229,6 +227,15 @@ public sealed partial class MainWindowViewModel
                 : tpl[..^currentExt.Length] + desiredExt;
         }
 
+        return tpl;
+    }
+
+    public async Task BatchExportStudioAsync(string outputDirectory, bool webp)
+    {
+        if (!CanExportStudio) return;
+        var comp = BuildCurrentComposition();
+        string tpl = BatchFilenameTemplate(webp);
+        bool infer = InferStudioGroups;
         long opSeq = BeginBusyOperation(indeterminate: true, out var cts);
         var ct = cts.Token;
         var progress = new ThrottledProgress(p =>
@@ -245,7 +252,7 @@ public sealed partial class MainWindowViewModel
             string? baseDirSnapshot = _studio.AuthorizedBaseDir;
             bool trim = TrimOnExport;
             var root = _lastOpenedRoot;
-            var plan = await Task.Run(() => BatchSpriteExporter.BuildPlan(comp, tpl, ResourceLimits.Default), ct);
+            var plan = await Task.Run(() => BatchSpriteExporter.BuildPlan(comp, tpl, ResourceLimits.Default, infer), ct);
             ct.ThrowIfCancellationRequested();
 
             if (plan.ExceedsLimit)
@@ -264,6 +271,19 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
+            var existing = await Task.Run(() => plan.Items.Count(item =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var path = _extractionService.ValidateDestinationPath(outputDirectory, item.RelativeOutputPath);
+                return path.IsSuccess && File.Exists(path.Value);
+            }), ct);
+            if (existing > 0 && !await ConfirmAsync("覆盖已有图片",
+                    $"共导出 {plan.TotalCombinations:N0} 张，其中 {existing:N0} 张与目录中的文件同名。确定覆盖吗？", "覆盖"))
+            {
+                StatusText = "已取消批量导出，原有文件已保留";
+                return;
+            }
+            ct.ThrowIfCancellationRequested();
             var res = await Task.Run(async () =>
             {
                 foreach (var layer in comp.Layers)
@@ -289,7 +309,8 @@ public sealed partial class MainWindowViewModel
                     _extractionService,
                     new SpriteRenderOptions(TrimTransparent: trim),
                     webp: webp,
-                    context: ctx);
+                    context: ctx,
+                    overwrite: existing > 0);
             }, ct);
 
             if (opSeq != Volatile.Read(ref _busyOpSeq)) return;

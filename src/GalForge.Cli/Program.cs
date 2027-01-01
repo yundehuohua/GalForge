@@ -517,7 +517,7 @@ static async Task<int> RunComposeAsync(
     {
         string ext = fmt == "webp" ? "webp" : "png";
         string tpl = string.IsNullOrWhiteSpace(cli.Template) ? $"{{name}}_{{index:D4}}.{ext}" : cli.Template!;
-        var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits);
+        var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits, inferGroups: comp.VariantAxes is { Count: > 0 });
         if (plan.ExceedsLimit || plan.CollisionPaths.Count > 0)
         {
             return output.Error(DiagnosticMessage.Error(

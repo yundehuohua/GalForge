@@ -43,6 +43,7 @@ public abstract class SpriteReader(string id, string display, string family, par
         string stem = Path.GetFileNameWithoutExtension(name);
         var layers = new List<SpriteLayerDefinition>();
         var groups = new Dictionary<string, SpriteGroupDefinition>();
+        var groupEffects = new Dictionary<string, (bool Visible, int Opacity)>();
         int w = Int(root, "width", 0), h = Int(root, "height", 0), right = 1, bottom = 1, count = 0;
         bool hasExplicitZ = false;
         void Visit(JsonArray array, string? parent)
@@ -69,17 +70,22 @@ public abstract class SpriteReader(string id, string display, string family, par
                     continue;
                 }
                 string id = Field(row, "layer_id") ?? Field(row, "id") ?? count.ToString();
-                string title = Field(row, "name") ?? id;
-                string? group = Field(row, "group_layer_id") ?? Field(row, "group") ?? parent;
+                string title = NonEmptyField(row, "name") ?? id;
+                string? group = NonEmptyField(row, "group_layer_id") ?? NonEmptyField(row, "group") ?? parent;
+                if (group == "-1") group = null;
                 int type = Int(row, "layer_type", 0);
                 if (row["layers"] is JsonArray || type == 2)
                 {
-                    groups[id] = new(id, title);
+                    bool exclusive = (Field(row, "mutuallyExclusive") ?? Field(row, "mutually_exclusive")) is "1" or "true";
+                    groups[id] = new(id, title, exclusive, Field(row, "required") is "1" or "true",
+                        ParentGroupId: group);
+                    if (pimg)
+                        groupEffects[id] = (Field(row, "visible") is not ("false" or "0"),
+                            Math.Clamp(Int(row, "opacity", 255), 0, 255));
                     if (row["layers"] is JsonArray children) Visit(children, id);
                     continue;
                 }
                 if (type >= 3) continue;
-                if (group is "-1" or "") group = null;
                 if (group != null) groups.TryAdd(group, new(group, group));
                 int x = Int(row, "left", Int(row, "x", 0)), y = Int(row, "top", Int(row, "y", 0));
                 int width = Int(row, "width", 1), height = Int(row, "height", 1);
@@ -92,26 +98,52 @@ public abstract class SpriteReader(string id, string display, string family, par
                                  NonEmptyField(row, "filename") ?? NonEmptyField(row, "storage") ??
                                  NonEmptyField(row, "layerFilename") ?? NonEmptyField(row, "layer_filename");
                 source ??= pimg || row["layer_id"] != null ? $"{stem}_{id}.png" : title;
+                if (title == id && NonEmptyField(row, "name") is null)
+                    title = Path.GetFileNameWithoutExtension(source);
                 string visible = Field(row, "visible") ?? "1";
                 float opacity = float.Parse(Field(row, "opacity") ?? "255", CultureInfo.InvariantCulture);
                 Require(opacity is >= 0 and <= 255 && visible is "0" or "1" or "true" or "false");
                 float normalizedOpacity = pimg || opacityByteScale || opacity > 1 ? opacity / 255f : opacity;
                 if (row["z"] is not null) hasExplicitZ = true;
+                var metadata = new Dictionary<string, string>
+                {
+                    ["width"] = width.ToString(), ["height"] = height.ToString(), ["layer_type"] = type.ToString()
+                };
+                if (NonEmptyField(row, "diff_id") is { } diffId && diffId != "-1") metadata["diff_id"] = diffId;
                 layers.Add(new(id, title, source, x, y, Int(row, "z", layers.Count), visible is "1" or "true",
-                    normalizedOpacity, GroupId: group,
-                    Metadata: new Dictionary<string, string>
-                    {
-                        ["width"] = width.ToString(), ["height"] = height.ToString(), ["layer_type"] = type.ToString()
-                    }));
+                    normalizedOpacity, GroupId: group, Metadata: metadata));
             }
         }
         Visit(list, null);
+        if (groupEffects.Count > 0)
+        {
+            for (int i = 0; i < layers.Count; i++)
+            {
+                var layer = layers[i];
+                string? parent = layer.GroupId;
+                int opacity = (int)Math.Round(layer.Opacity * 255);
+                bool visible = layer.Visible;
+                for (int depth = 0; depth < 64 && parent is not null &&
+                     groupEffects.TryGetValue(parent, out var effect); depth++)
+                {
+                    visible &= effect.Visible;
+                    opacity = (opacity * effect.Opacity + 127) / 255;
+                    parent = groups[parent].ParentGroupId;
+                }
+                layers[i] = layer with { Visible = visible, Opacity = opacity / 255f };
+            }
+        }
+        // Some tables include a placeholder z column with the same value on every row.
+        hasExplicitZ = hasExplicitZ && layers.Any(l => l.ZIndex != layers[0].ZIndex);
         if (reverseZOrder && !hasExplicitZ && layers.Count > 1)
         {
             for (int i = 0; i < layers.Count; i++)
                 layers[i] = layers[i] with { ZIndex = layers.Count - 1 - i };
         }
-        return Definition(name, w == 0 ? right : w, h == 0 ? bottom : h, layers, groups.Values.ToList());
+        var definition = Definition(name, w == 0 ? right : w, h == 0 ? bottom : h, layers, groups.Values.ToList());
+        return hasExplicitZ
+            ? definition with { Metadata = new Dictionary<string, string> { ["explicit_z"] = "1" } }
+            : definition;
     }
 
     private static int Int(JsonObject? row, string key, int fallback)
@@ -158,7 +190,8 @@ public abstract class SpriteReader(string id, string display, string family, par
     }
 }
 
-public sealed class PimgSpriteMetadataReader() : SpriteReader("metadata.psb.pimg", "PSB layers", "M2 PSB / E-mote", ".pimg", ".psb", ".mdf")
+public sealed class PimgSpriteMetadataReader() : SpriteReader("metadata.psb.pimg", "PSB layers", "M2 PSB / E-mote", ".pimg", ".psb", ".mdf"),
+    IEmbeddedSpriteLayerReader
 {
     public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("PSB\0"u8, 0), U32("mdf\0"u8, 0)]);
 
@@ -168,8 +201,18 @@ public sealed class PimgSpriteMetadataReader() : SpriteReader("metadata.psb.pimg
     protected override bool HasProtection(string name, IBinarySource source) =>
         Magic(source, "PSB\0"u8) && source.ReadUInt16LE(6) != 0;
 
-    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c) =>
-        ValueTask.FromResult(Layers(name, PsbBinaryReader.Read(s, c.Limits), c.Limits, true));
+    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
+    {
+        var definition = Layers(name, PsbBinaryReader.Read(s, c.Limits), c.Limits, true, reverseZOrder: true);
+        // PIMG diffs reference a base by ID, regardless of their position in the source table.
+        var layers = definition.Layers.Select(l => l.Metadata!.ContainsKey("diff_id")
+            ? l with { ZIndex = definition.Layers.Count } : l).ToArray();
+        return ValueTask.FromResult(definition with { Layers = layers });
+    }
+
+    public IEnumerable<(string LayerId, DecodedImage Image)> ReadEmbeddedLayers(
+        IBinarySource source, SpriteCompositionDefinition definition, OperationContext context) =>
+        PimgImageDecoder.ReadEmbeddedLayers(source, definition, context);
 }
 
 public abstract class FrameReader(string id, ClassicImage decoder)
@@ -184,7 +227,11 @@ public abstract class FrameReader(string id, ClassicImage decoder)
         if (!result.IsSuccess) throw new FormatFailure(result.Error!.Code, result.Error.Message);
         using var set = result.Value;
         var layers = set.Images.Select((img, i) => new SpriteLayerDefinition(i.ToString(), img.Name ?? i.ToString(),
-            name, img.OffsetX, img.OffsetY, i, SubImageIndex: i)).ToArray();
+            name, img.OffsetX, img.OffsetY, i, SubImageIndex: i,
+            Metadata: new Dictionary<string, string>
+            {
+                ["width"] = img.Width.ToString(), ["height"] = img.Height.ToString()
+            })).ToArray();
         return Definition(name, set.CanvasWidth ?? set.Images[0].Width, set.CanvasHeight ?? set.Images[0].Height, layers);
     }
 }
@@ -193,7 +240,7 @@ public sealed class G00SpriteMetadataReader() : FrameReader("metadata.g00", new 
 public sealed class Hg3SpriteMetadataReader() : FrameReader("metadata.catsystem2.hg3", new Hg3ImageDecoder());
 public sealed class PnaSpriteMetadataReader() : FrameReader("metadata.advhd.pna", new PnaImageDecoder());
 
-public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fgimage", "fgimage", "Kirikiri", ".txt", ".sinfo", ".json", ".pbd")
+public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fgimage", "fgimage", "Kirikiri", ".txt", ".sinfo", ".json", ".pbd")
 {
     private static bool IsBinaryPbd(IBinarySource s) =>
         Magic(s, "TJS/ns0\0"u8) || Magic(s, "TJS/4s0\0"u8);
@@ -216,7 +263,7 @@ public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fg
     {
         var limits = c.Limits;
         if (Magic(s, "KBAD100\0"u8))
-            return ValueTask.FromResult(Layers(name, Pbd.Read(s, limits), limits, false));
+            return ReadVariantTableAsync(Layers(name, Pbd.Read(s, limits), limits, false), c, sinfo: true);
         if (IsBinaryPbd(s))
         {
             byte[] raw = Bytes(s, 0, s.Length, limits.MaxMetadataBytes);
@@ -224,7 +271,8 @@ public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fg
             int nodeLimit = (int)Math.Min(1_000_000L, Math.Max(4096L, (long)limits.MaxEntryCount * 32));
             Require(PbdDecoder.TryReadJson(plain, nodeLimit, out JsonNode? tree) && tree is not null,
                 "Invalid Kirikiri PBD value tree.");
-            return ValueTask.FromResult(Layers(name, tree, limits, pimg: false, reverseZOrder: true, opacityByteScale: true));
+            var pbd = Layers(name, tree, limits, pimg: false, reverseZOrder: true, opacityByteScale: true);
+            return ReadVariantTableAsync(pbd, c, sinfo: true);
         }
         string text = Text(s, limits.MaxMetadataBytes).TrimStart(' ', '\r', '\n');
         if (text.StartsWith('{') || text.StartsWith('['))
@@ -258,7 +306,8 @@ public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fg
             }
             else rows.Add(row);
         }
-        return ValueTask.FromResult(Layers(name, root, limits, false));
+        var sprite = Layers(name, root, limits, false);
+        return ReadVariantTableAsync(sprite, c);
     }
 }
 

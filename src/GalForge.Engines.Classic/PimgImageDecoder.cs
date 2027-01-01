@@ -194,10 +194,31 @@ public sealed class PimgImageDecoder()
         return (visible, opacity);
     }
 
-    private static async ValueTask<DecodedImage?> DecodeLayerAsync(
+    private static ValueTask<DecodedImage?> DecodeLayerAsync(
         Layer layer, PsbDocument document, IReadOnlyDictionary<int, ResourceRef> resources, OperationContext c)
     {
-        if (layer.Id < 0 || !resources.TryGetValue(layer.Id, out var reference)) return null;
+        return ValueTask.FromResult(layer.Id >= 0 && resources.TryGetValue(layer.Id, out var reference)
+            ? DecodeResource(layer.Name, document, reference, c) : null);
+    }
+
+    internal static IEnumerable<(string LayerId, DecodedImage Image)> ReadEmbeddedLayers(
+        IBinarySource source, SpriteCompositionDefinition definition, OperationContext context)
+    {
+        using var document = PsbBinaryReader.Open(source, context.Limits);
+        if (document.Root is not JsonObject root) yield break;
+        var resources = Resources(root);
+        foreach (var layer in definition.Layers)
+        {
+            context.CancellationToken.ThrowIfCancellationRequested();
+            if (int.TryParse(layer.LayerId, NumberStyles.None, CultureInfo.InvariantCulture, out int id) &&
+                resources.TryGetValue(id, out var reference) &&
+                DecodeResource(layer.DisplayName, document, reference, context) is { } image)
+                yield return (layer.LayerId, image);
+        }
+    }
+
+    private static DecodedImage? DecodeResource(string name, PsbDocument document, ResourceRef reference, OperationContext c)
+    {
         byte[] bytes;
         try
         {
@@ -211,7 +232,7 @@ public sealed class PimgImageDecoder()
         using var source = new MemoryBinarySource(bytes);
         try
         {
-            return TlgImageDecoder.DecodeOne(layer.Name + ".tlg", source, c);
+            return TlgImageDecoder.DecodeOne(name + ".tlg", source, c);
         }
         catch (Exception e) when (BadInput(e) || e is FormatFailure or IOException)
         {

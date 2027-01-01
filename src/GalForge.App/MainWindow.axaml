@@ -1186,6 +1186,10 @@
                   <PathIcon Classes="i14" Data="{StaticResource Icon.PanelRight}" />
                 </ToggleButton>
                 <Border Classes="vsep" />
+                <Button x:Name="StudioBatchExportButton" Classes="secondary small"
+                        Content="{Binding StudioBatchButtonText}" IsVisible="{Binding HasStudioLayers}"
+                        IsEnabled="{Binding CanExportStudio}" Click="OnBatchExportStudioPngClick"
+                        ToolTip.Tip="{Binding StudioBatchComboSummary}" AutomationProperties.Name="合成全部差分并导出 PNG" />
                 <DropDownButton Classes="primary small" IsEnabled="{Binding CanExportStudio}">
                   <TextBlock Text="导出…" VerticalAlignment="Center" />
                   <DropDownButton.Flyout>
@@ -1194,8 +1198,8 @@
                       <MenuItem Header="导出 WebP…" Click="OnExportStudioWebpClick" />
                       <MenuItem Header="导出分层 PSD…" Click="OnExportStudioPsdClick" />
                       <Separator />
-                      <MenuItem Header="批量导出差分 (PNG)…" Click="OnBatchExportStudioPngClick" />
-                      <MenuItem Header="批量导出差分 (WebP)…" Click="OnBatchExportStudioWebpClick" />
+                      <MenuItem Header="合成全部差分 (PNG)…" Click="OnBatchExportStudioPngClick" />
+                      <MenuItem Header="合成全部差分 (WebP)…" Click="OnBatchExportStudioWebpClick" />
                     </MenuFlyout>
                   </DropDownButton.Flyout>
                 </DropDownButton>
@@ -1251,16 +1255,21 @@
             <Border x:Name="StudioLayersPane" Grid.Column="0" Classes="pane">
               <DockPanel>
                 <Border DockPanel.Dock="Top" Classes="pane-header">
-                  <Grid ColumnDefinitions="*,Auto,Auto">
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                  <Grid ColumnDefinitions="*,Auto,Auto,Auto">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" ClipToBounds="True">
                       <TextBlock Classes="pane-title" Text="图层" />
                       <TextBlock Classes="mono muted" Text="{Binding StudioLayerCount}" />
+                      <TextBlock Classes="hint" Text="底 → 顶" ToolTip.Tip="从上到下依次绘制，列表末尾的图层在最前面" />
                     </StackPanel>
                     <Button Grid.Column="1" Classes="icon" Command="{Binding ShowAllLayersCommand}"
                             AutomationProperties.Name="全部显示" ToolTip.Tip="显示全部非互斥图层">
                       <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Eye}" />
                     </Button>
-                    <Button Grid.Column="2" Classes="icon"
+                    <Button x:Name="StudioHideAllLayersButton" Grid.Column="2" Classes="icon" Command="{Binding HideAllLayersCommand}"
+                            AutomationProperties.Name="全部隐藏" ToolTip.Tip="隐藏全部图层">
+                      <PathIcon Classes="i14 muted" Data="{StaticResource Icon.EyeOff}" />
+                    </Button>
+                    <Button Grid.Column="3" Classes="icon"
                             AutomationProperties.Name="更多图层操作" ToolTip.Tip="更多图层操作">
                       <PathIcon Classes="i14 muted" Data="{StaticResource Icon.More}" />
                       <Button.Flyout>
@@ -1276,11 +1285,11 @@
                 <Border DockPanel.Dock="Bottom" Classes="action-bar">
                   <StackPanel Orientation="Horizontal" Spacing="2">
                     <Button Classes="icon" Command="{Binding MoveSelectedLayerUpCommand}"
-                            AutomationProperties.Name="上移图层" ToolTip.Tip="上移图层">
+                            AutomationProperties.Name="上移图层" ToolTip.Tip="向底层移动一层">
                       <PathIcon Classes="i14" Data="{StaticResource Icon.ArrowUp}" />
                     </Button>
                     <Button Classes="icon" Command="{Binding MoveSelectedLayerDownCommand}"
-                            AutomationProperties.Name="下移图层" ToolTip.Tip="下移图层">
+                            AutomationProperties.Name="下移图层" ToolTip.Tip="向顶层移动一层">
                       <PathIcon Classes="i14" Data="{StaticResource Icon.ArrowDown}" />
                     </Button>
                     <Button Classes="icon" Command="{Binding RefreshStudioPreviewCommand}"
@@ -1299,8 +1308,10 @@
                          ItemsSource="{Binding StudioLayers}" SelectedItem="{Binding SelectedStudioLayer}">
                   <ListBox.ContextMenu>
                     <ContextMenu Opening="OnStudioLayerContextMenuOpening">
-                      <MenuItem Header="上移" Command="{Binding MoveSelectedLayerUpCommand}" />
-                      <MenuItem Header="下移" Command="{Binding MoveSelectedLayerDownCommand}" />
+                      <MenuItem Header="置于底层" Command="{Binding MoveSelectedLayerToBackCommand}" />
+                      <MenuItem Header="置于顶层" Command="{Binding MoveSelectedLayerToFrontCommand}" />
+                      <MenuItem Header="向底层移动一层" Command="{Binding MoveSelectedLayerUpCommand}" />
+                      <MenuItem Header="向顶层移动一层" Command="{Binding MoveSelectedLayerDownCommand}" />
                       <MenuItem Header="归零偏移 (0, 0)" Command="{Binding ResetSelectedLayerOffsetCommand}" />
                       <Separator />
                       <MenuItem Header="撤销" Command="{Binding UndoStudioCommand}" />
@@ -1510,13 +1521,15 @@
                       </StackPanel>
                     </Expander>
 
-                    <Expander Classes="flat" Header="导出" IsExpanded="False">
+                    <Expander Classes="flat" Header="导出与差分组合" IsExpanded="True">
                       <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <CheckBox Content="自动匹配差分" IsChecked="{Binding InferStudioGroups}"
+                                  ToolTip.Tip="优先使用游戏的组合表。没有组合表时按图层分组、名称和位置推断。关闭后只展开明确的互斥组，其他图层按当前可见性合成。" />
+                        <TextBlock Classes="secondary" Text="{Binding StudioBatchComboSummary}" TextWrapping="Wrap"
+                                   IsVisible="{Binding StudioBatchComboSummary, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                         <CheckBox Content="导出时裁切透明边" IsChecked="{Binding TrimOnExport}" />
                         <TextBlock Classes="field-label" Text="批量命名模板" />
                         <TextBox Classes="mono" Text="{Binding BatchTemplate}" PlaceholderText="{}{name}_{index:D4}.png" />
-                        <TextBlock Classes="secondary" Text="{Binding StudioBatchComboSummary}" TextWrapping="Wrap"
-                                   IsVisible="{Binding StudioBatchComboSummary, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                       </StackPanel>
                     </Expander>
                     <TextBlock Classes="muted" Margin="12,10" Text="{Binding StudioHint}" TextWrapping="Wrap" LineHeight="18" />

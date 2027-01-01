@@ -20,6 +20,17 @@ internal sealed class StudioImport
     public SpriteCompositionDefinition? Composition { get; set; }
     public int SkippedMetadata { get; set; }
     public bool IsDecodedImage { get; set; }
+
+    public void ArrangeLayers()
+    {
+        if (Composition is not null)
+        {
+            Composition = SpriteLayerOrder.ArrangeImport(Composition);
+            return;
+        }
+        // Sorting an incoming selection must not disturb layers already on the canvas.
+        SpriteLayerOrder.ArrangeLooseLayers(Layers, l => l.Name);
+    }
 }
 
 internal sealed class StudioImportReader(FormatRegistry registry, ISpriteCompositor compositor)
@@ -60,7 +71,7 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
     private static readonly string[] SiblingMetadataExtensions = [".pbd", ".txt", ".sinfo", ".json"];
 
     public async Task<StudioImport> ReadSelectionAsync(
-        VirtualFileSystem vfs, IReadOnlyList<VfsNode> nodes, OperationContext context)
+        VirtualFileSystem vfs, IReadOnlyList<VfsNode> nodes, OperationContext context, bool emptyStudio)
     {
         var result = new StudioImport();
         var ct = context.CancellationToken;
@@ -79,13 +90,15 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
             await using var source = opened.Value;
             ct.ThrowIfCancellationRequested();
             var ctx = context.WithCompanionResolver(vfs.CreateCompanionResolver(node.Id));
-            // A single manifest replaces the project. Multi-select only appends image layers.
+            // Opening a manifest explicitly loads the entire set, even when images are not selected.
             if (single && registry.MatchSpriteMetadata(node.Name, source, ctx.Limits) is { } metadata)
             {
                 var read = await metadata.Reader.ReadAsync(node.Name, source, ctx).ConfigureAwait(false);
                 if (read.IsSuccess && read.Value.Count > 0)
                 {
-                    await ReadManifestAsync(result, read.Value[0], vfs.SessionId, node, source, ctx).ConfigureAwait(false);
+                    var definition = read.Value[0];
+                    await ReadManifestAsync(result, definition with { SourceFormatId = definition.SourceFormatId ?? metadata.Reader.FormatId },
+                        vfs.SessionId, node, source, ctx, metadata.Reader as IEmbeddedSpriteLayerReader).ConfigureAwait(false);
                     return result;
                 }
             }
@@ -116,6 +129,22 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
             var bytes = await source.ReadAllBytesBoundedAsync(ctx.Limits.MaxDecodedImageBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
             AddStandardImage(result, StudioSessionManager.MakeVfsKey(vfs.SessionId, node.Id.Value), node.Name, bytes, ctx.Limits);
+        }
+        // Preserve group relationships when a complete set of sibling slices is sent to an empty canvas.
+        // A partial or mixed selection keeps the normal append semantics.
+        if (emptyStudio && !single && siblingMetadataCache.Count == 1 &&
+            siblingMetadataCache.Values.Single() is { } sibling && sibling.Layers.Count == result.Layers.Count)
+        {
+            var images = new Dictionary<string, ImportedLayer>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in result.Layers)
+                if (!images.TryAdd(Path.GetFileNameWithoutExtension(item.Name), item)) return result;
+            var layers = new List<SpriteLayerDefinition>();
+            foreach (var layer in sibling.Layers)
+            {
+                if (!images.Remove(Path.GetFileNameWithoutExtension(layer.SourceRef), out var item)) return result;
+                layers.Add(layer with { SourceRef = item.Key, OffsetX = item.X, OffsetY = item.Y });
+            }
+            result.Composition = sibling with { Layers = layers };
         }
         return result;
     }
@@ -229,10 +258,21 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
     }
 
     private async Task ReadManifestAsync(StudioImport result, SpriteCompositionDefinition definition,
-        string sessionId, VfsNode node, IBinarySource source, OperationContext ctx)
+        string sessionId, VfsNode node, IBinarySource source, OperationContext ctx, IEmbeddedSpriteLayerReader? layerReader)
     {
         DecodedImageSet? embedded = null;
-        if (registry.MatchImage(node.Name, source, ctx.Limits) is { } image)
+        var embeddedKeys = new Dictionary<string, string>();
+        if (layerReader is not null)
+        {
+            int index = 0;
+            foreach (var (id, frame) in layerReader.ReadEmbeddedLayers(source, definition, ctx))
+            {
+                using var owned = frame;
+                string key = StudioSessionManager.MakeVfsKey(sessionId, node.Id.Value, index++);
+                if (CacheFrame(result, key, frame)) embeddedKeys[id] = key;
+            }
+        }
+        else if (registry.MatchImage(node.Name, source, ctx.Limits) is { } image)
         {
             var decoded = await image.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
             if (decoded.IsSuccess) embedded = decoded.Value;
@@ -243,6 +283,11 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         foreach (var layer in definition.Layers)
         {
             ctx.CancellationToken.ThrowIfCancellationRequested();
+            if (embeddedKeys.TryGetValue(layer.LayerId, out var embeddedKey))
+            {
+                layers.Add(layer with { SourceRef = embeddedKey });
+                continue;
+            }
             string? key = null;
             if (embedded is not null && layer.SubImageIndex is int i && i >= 0 && i < embedded.Images.Count &&
                 (string.Equals(layer.SourceRef, node.Name, StringComparison.OrdinalIgnoreCase) ||

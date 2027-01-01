@@ -18,6 +18,35 @@ public sealed class Xp3AdlrAndScriptTests
         bool Compressed = false,
         string? Alias = null);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SharedImageDataKeepsEachIndexedLayerName(bool interleaved)
+    {
+        byte[] highlight = "shared highlight"u8.ToArray();
+        byte[] face = "face"u8.ToArray();
+        uint shared = Xp3SchemeValidator.Adler32(highlight);
+        Entry[] layers =
+        [
+            new("a.bin", highlight, highlight, Adlr: shared, Alias: "parts/hero_01.tlg"),
+            new("b.bin", face, face, Adlr: Xp3SchemeValidator.Adler32(face), Alias: "parts/hero_02.tlg"),
+            new("c.bin", highlight, highlight, Adlr: shared, Alias: "parts/hero_03.tlg"),
+            new("d.bin", highlight, highlight, Adlr: shared, Alias: "parts/hero_04.tlg")
+        ];
+        using var source = new MemoryBinarySource(BuildXp3(layers, interleavedAliases: interleaved));
+        var opened = await new Xp3ArchiveFormat().OpenAsync("sprites.xp3", source, new OperationContext());
+        Assert.True(opened.IsSuccess, opened.Error?.Message);
+        await using var session = opened.Value;
+        var entries = new List<ArchiveEntry>();
+        await foreach (var entry in session.EnumerateEntriesAsync(new OperationContext())) entries.Add(entry);
+        Assert.Equal(layers.Select(l => l.Alias), entries.Select(e => e.NormalizedPath));
+        for (int i = 0; i < layers.Length; i++)
+        {
+            using var image = (await session.OpenEntrySourceAsync(entries[i].Id, new OperationContext())).Value;
+            Assert.Equal(layers[i].Plain, await image.ReadAllBytesBoundedAsync(1024));
+        }
+    }
+
     [Fact]
     public async Task AdlrOnlyEncryptedEntriesAutoDetectWhilePlaintextEntriesStayUntouched()
     {
@@ -285,22 +314,25 @@ public sealed class Xp3AdlrAndScriptTests
 
     private static byte[] BuildXp3(
         IReadOnlyList<Entry> entries,
-        bool compressIndex = false)
+        bool compressIndex = false, bool interleavedAliases = false)
     {
         static byte[] Chunk(string tag, byte[] data) =>
             [.. Encoding.ASCII.GetBytes(tag), .. L(data.Length), .. data];
 
         var data = new MemoryStream();
         var index = new MemoryStream();
-        foreach (Entry entry in entries)
+        void WriteAlias(Entry entry)
         {
-            if (entry.Alias is null) continue;
+            if (entry.Alias is null) return;
             byte[] hash = BitConverter.GetBytes(entry.Adlr);
             byte[] alias = Encoding.Unicode.GetBytes(entry.Alias);
-            index.Write(Chunk("eliF", [.. hash, .. BitConverter.GetBytes((ushort)entry.Alias.Length), .. alias]));
+            index.Write(Chunk(interleavedAliases ? "Yuzu" : "eliF", [.. hash, .. BitConverter.GetBytes((ushort)entry.Alias.Length), .. alias]));
         }
+        if (!interleavedAliases)
+            foreach (Entry entry in entries) WriteAlias(entry);
         foreach (Entry entry in entries)
         {
+            if (interleavedAliases) WriteAlias(entry);
             long offset = 19 + data.Length;
             data.Write(entry.Stored);
             byte[] info =

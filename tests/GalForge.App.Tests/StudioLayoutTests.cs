@@ -11,6 +11,29 @@ namespace GalForge.App.Tests;
 public sealed class StudioLayoutTests(HeadlessAppFixture fixture)
 {
     [Fact]
+    public Task HideAllIncludesExclusiveLayersAndUndoesInOneStep() => fixture.RunAsync((window, vm, _, _) =>
+    {
+        vm.SelectedTabIndex = 1;
+        HeadlessAppFixture.Layout(window);
+        var hide = window.FindControl<Button>("StudioHideAllLayersButton")!;
+        Assert.False(hide.IsEffectivelyEnabled);
+        vm.StudioLayers.Add(new(new("body", "body", "body.png")));
+        vm.StudioLayers.Add(new(new("a", "a", "a.png", Visible: false, GroupId: "face"), true));
+        vm.StudioLayers.Add(new(new("b", "b", "b.png", GroupId: "face"), true));
+        vm.SelectedStudioLayer = vm.StudioLayers[2];
+        HeadlessAppFixture.Layout(window);
+        Assert.True(hide.IsEffectivelyEnabled);
+        HeadlessAppFixture.Click(window, hide);
+        Assert.Equal([false, false, false], vm.StudioLayers.Select(l => l.Visible));
+        Assert.Same(vm.StudioLayers[2], vm.SelectedStudioLayer);
+        vm.HideAllLayersCommand.Execute(null);
+        vm.UndoStudioCommand.Execute(null);
+        Assert.Equal([true, false, true], vm.StudioLayers.Select(l => l.Visible));
+        vm.ShowAllLayersCommand.Execute(null);
+        Assert.Equal([true, true, false], vm.StudioLayers.Select(l => l.Visible));
+    });
+
+    [Fact]
     public async Task StudioRestoresPreferredWidthsAcrossTrueClampingAndComputesFitScale()
     {
         await fixture.RunAsync((window, vm, _, _) =>
@@ -25,6 +48,9 @@ public sealed class StudioLayoutTests(HeadlessAppFixture fixture)
             HeadlessAppFixture.Layout(window);
 
             var grid = window.FindControl<Grid>("StudioGrid")!;
+            var batch = window.FindControl<Button>("StudioBatchExportButton")!;
+            Assert.True(batch.IsVisible && batch.IsEnabled);
+            Assert.Equal("合成全部 (1)", batch.Content);
             var layers = window.FindControl<Border>("StudioLayersPane")!;
             var props = window.FindControl<Border>("StudioPropertiesPane")!;
             var leftSplit = window.FindControl<GridSplitter>("StudioLayersSplitter")!;

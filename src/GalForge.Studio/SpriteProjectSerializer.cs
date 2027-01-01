@@ -58,6 +58,25 @@ public static class SpriteProjectSerializer
                 if (layer is null || string.IsNullOrWhiteSpace(layer.LayerId) || !layers.Add(layer.LayerId) ||
                     !SpriteGeometry.ValidLayer(layer) || layer.GroupId != null && !groups.Contains(layer.GroupId))
                     return Invalid("Invalid sprite layer or group reference.");
+            if (project.VariantAxes is { } axes)
+            {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var axis in axes)
+                {
+                    if (axis is null || string.IsNullOrWhiteSpace(axis.Id) || !ids.Add(axis.Id) || axis.Choices.Count == 0)
+                        return Invalid("Invalid sprite variant axis.");
+                    // A named empty choice represents an optional overlay switched off.
+                    bool hasLayers = false;
+                    foreach (var choice in axis.Choices)
+                    {
+                        if (choice is null || choice.LayerIds.Any(string.IsNullOrWhiteSpace) ||
+                            (choice.LayerIds.Count == 0 && string.IsNullOrWhiteSpace(choice.Name)))
+                            return Invalid("Invalid sprite variant choice.");
+                        hasLayers |= choice.LayerIds.Count > 0;
+                    }
+                    if (!hasLayers) return Invalid("Empty sprite variant axis.");
+                }
+            }
             return Result<SpriteCompositionDefinition>.Ok(project);
         }
         catch (JsonException e)

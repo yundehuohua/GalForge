@@ -319,6 +319,8 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         sb.AppendLine($"立绘元数据 · {reader.DisplayName} ({reader.FormatId})");
         sb.AppendLine($"画布尺寸：{def.CanvasWidth} × {def.CanvasHeight}");
         sb.AppendLine($"图层数量：{def.Layers.Count} · 分组数量：{def.Groups.Count}");
+        if (def.VariantAxes is { Count: > 0 } axes)
+            sb.AppendLine("组合表：" + string.Join(" · ", axes.Select(a => $"{a.DisplayName} × {a.Choices.Count}")));
         sb.AppendLine("提示：点击右下角「送入立绘合成」可按此元数据坐标自动拼合立绘。");
         sb.AppendLine();
         sb.AppendLine("#\tID\t名称\t偏移(X,Y)\t尺寸\t可见\t不透明度\t分组\t引用资源");

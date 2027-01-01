@@ -31,61 +31,44 @@ public static partial class BatchSpriteExporter
     /// group sort order, or the group ID. An omitted optional choice yields an empty token.
     /// Counts larger than Int32.MaxValue saturate and cannot be executed.
     /// </summary>
-    public static BatchExportPlan BuildPlan(SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits) =>
-        Plan(definition, filenameTemplate, limits, includeItems: true);
+    public static BatchExportPlan BuildPlan(SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits,
+        bool inferGroups = false) =>
+        Plan(definition, filenameTemplate, limits, new(definition, inferGroups), includeItems: true);
 
     /// <summary>Count combinations and name conflicts without allocating layer lists for the editor.</summary>
     public static (int TotalCombinations, int CollisionCount, bool ExceedsLimit) Summarize(
         SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits)
     {
-        var plan = Plan(definition, filenameTemplate, limits, includeItems: false);
+        var plan = Plan(definition, filenameTemplate, limits, new(definition, false), includeItems: false);
         return (plan.TotalCombinations, plan.CollisionPaths.Count, plan.ExceedsLimit);
     }
 
-    private static BatchExportPlan Plan(SpriteCompositionDefinition definition,
-        string filenameTemplate, ResourceLimits limits, bool includeItems)
+    public static (int TotalCombinations, int CollisionCount, bool ExceedsLimit, string Groups) Summarize(
+        SpriteCompositionDefinition definition, string filenameTemplate, ResourceLimits limits, bool inferGroups)
     {
-        var groups = definition.Groups.Where(g => g.MutuallyExclusive).OrderBy(g => g.SortOrder).ToArray();
-        var byGroup = definition.Layers.ToLookup(l => l.GroupId);
-        var choices = groups.Select(g => byGroup[g.GroupId].ToArray()).ToArray();
-        var sizes = choices.Select((layers, i) => layers.Length + (groups[i].Required ? 0 : 1)).ToArray();
-        if (sizes.Contains(0)) return new(0, [], [], false);
-        long count = 1;
-        foreach (int size in sizes)
-        {
-            count *= size;
-            if (count > int.MaxValue) return new(int.MaxValue, [], [], true);
-        }
-        if (count > limits.MaxBatchCombinations) return new((int)count, [], [], true);
+        var tree = new SpriteVariantTree(definition, inferGroups);
+        var plan = Plan(definition, filenameTemplate, limits, tree, includeItems: false);
+        return (plan.TotalCombinations, plan.CollisionPaths.Count, plan.ExceedsLimit, tree.Description);
+    }
+
+    private static BatchExportPlan Plan(SpriteCompositionDefinition definition,
+        string filenameTemplate, ResourceLimits limits, SpriteVariantTree tree, bool includeItems)
+    {
+        int count = tree.Count;
+        if (count > limits.MaxBatchCombinations || count == int.MaxValue) return new(count, [], [], true);
 
         // The default template ends in a unique numeric index, even after filename sanitization.
         if (!includeItems && (count <= 1 || filenameTemplate == "{name}_{index:D4}.png"))
-            return new((int)count, [], [], false);
+            return new(count, [], [], false);
 
-        string[]? fixedIds = null;
-        if (includeItems)
-        {
-            var exclusive = groups.Select(g => g.GroupId).ToHashSet();
-            fixedIds = definition.Layers.Where(l => l.Visible && (l.GroupId is null || !exclusive.Contains(l.GroupId)))
-                .Select(l => l.LayerId).ToArray();
-        }
-        var items = new List<BatchExportItem>(includeItems ? (int)count : 0);
+        var items = new List<BatchExportItem>(includeItems ? count : 0);
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var collisions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var tokens = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         for (int n = 0; n < count; n++)
         {
-            var active = fixedIds is null ? null : new List<string>(fixedIds);
-            int remainder = n;
-            // Mixed radix enumeration avoids building intermediate Cartesian products.
-            for (int i = groups.Length - 1; i >= 0; i--)
-            {
-                int choice = remainder % sizes[i] - (groups[i].Required ? 0 : 1);
-                remainder /= sizes[i];
-                var layer = choice < 0 ? null : choices[i][choice];
-                if (layer != null) active?.Add(layer.LayerId);
-                tokens[groups[i].GroupId] = tokens[$"group{i + 1}"] = layer?.DisplayName ?? "";
-            }
+            var active = includeItems ? new List<string>() : null;
+            tree.Select(n, active, tokens);
 
             string path = SafeName(Placeholder().Replace(filenameTemplate, match =>
             {
@@ -93,12 +76,12 @@ public static partial class BatchSpriteExporter
                 if (key.Equals("name", StringComparison.OrdinalIgnoreCase)) return definition.Name;
                 if (key.Equals("index", StringComparison.OrdinalIgnoreCase))
                     return (n + 1).ToString(match.Groups["format"].Value, CultureInfo.InvariantCulture);
-                return tokens.GetValueOrDefault(key, match.Value);
+                return tree.ResolveToken(tokens, key, match.Value);
             }));
             if (!seen.Add(path)) collisions.Add(path);
             if (active is not null) items.Add(new(path, active));
         }
-        return new((int)count, items, collisions.ToArray(), false);
+        return new(count, items, collisions.ToArray(), false);
     }
 
     /// <summary>
@@ -109,7 +92,7 @@ public static partial class BatchSpriteExporter
         BatchExportPlan plan, string outputRoot,
         Func<SpriteLayerDefinition, CancellationToken, ValueTask<Result<DecodedImage>>> imageResolver,
         ISpriteCompositor compositor, IExtractionService extractionService, SpriteRenderOptions? renderOptions = null,
-        bool webp = false, OperationContext? context = null)
+        bool webp = false, OperationContext? context = null, bool overwrite = true)
     {
         context ??= OperationContext.Default;
         var errors = new ConcurrentQueue<DiagnosticMessage>();
@@ -140,12 +123,15 @@ public static partial class BatchSpriteExporter
             var bytes = webp ? compositor.EncodeWebP(image) : compositor.EncodePng(image);
             if (!bytes.IsSuccess) return bytes.Error;
             ct.ThrowIfCancellationRequested();
-            var write = await extractionService.WriteBytesAtomicAsync(outputRoot, item.RelativeOutputPath, bytes.Value, context)
+            var write = await extractionService.WriteBytesAtomicAsync(outputRoot, item.RelativeOutputPath, bytes.Value, context, overwrite)
                 .ConfigureAwait(false);
             return write.Error;
         }
 
-        var parallel = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = Math.Max(1, limits.MaxParallelism) };
+        // Reserve room for a canvas and an encoding buffer per worker on large sprites.
+        long perWorker = Math.Max(1L, (long)definition.CanvasWidth * definition.CanvasHeight * 8);
+        int workers = (int)Math.Clamp(limits.MaxMemoryCacheBytes / perWorker, 1L, Math.Max(1, limits.MaxParallelism));
+        var parallel = new ParallelOptions { CancellationToken = token, MaxDegreeOfParallelism = workers };
         try
         {
             await Parallel.ForEachAsync(plan.Items, parallel, async (item, ct) =>

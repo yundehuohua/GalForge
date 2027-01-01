@@ -11,6 +11,7 @@ internal sealed class StudioUndoHistory(int capacity = 64)
     internal sealed record Move(StudioLayerViewModel Layer, int Index) : Edit;
     internal sealed record Offset(StudioLayerViewModel Layer, int X, int Y) : Edit;
     internal sealed record Fit(int Width, int Height, Offset[] Positions) : Edit;
+    internal sealed record Visibility((StudioLayerViewModel Layer, bool Visible)[] States) : Edit;
     internal sealed record Removal(StudioLayerViewModel Layer, int Index, SpriteGroupDefinition? Group,
         int GroupIndex, string Title, int Width, int Height, string? BaseDir) : Edit;
 

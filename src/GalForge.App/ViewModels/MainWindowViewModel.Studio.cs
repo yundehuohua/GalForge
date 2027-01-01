@@ -37,6 +37,8 @@ public sealed partial class MainWindowViewModel
         AutoAlignSelectedLayerCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerUpCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerDownCommand.NotifyCanExecuteChanged();
+        MoveSelectedLayerToBackCommand.NotifyCanExecuteChanged();
+        MoveSelectedLayerToFrontCommand.NotifyCanExecuteChanged();
         NotifyAlignCommands();
     }
 
@@ -212,8 +214,9 @@ public sealed partial class MainWindowViewModel
             return;
         }
 
-        string tpl = string.IsNullOrWhiteSpace(BatchTemplate) ? "{name}_{index:D4}.png" : BatchTemplate.Trim();
-        var plan = BatchSpriteExporter.Summarize(BuildCurrentComposition(), tpl, ResourceLimits.Default);
+        var plan = BatchSpriteExporter.Summarize(BuildCurrentComposition(), BatchFilenameTemplate(webp: false),
+            ResourceLimits.Default, InferStudioGroups);
+        StudioBatchButtonText = plan.ExceedsLimit ? "组合超限" : $"合成全部 ({plan.TotalCombinations:N0})";
         if (plan.ExceedsLimit)
         {
             StudioBatchComboSummary = $"组合数 ({plan.TotalCombinations:N0}) 超出上限 ({ResourceLimits.Default.MaxBatchCombinations:N0})";
@@ -224,7 +227,10 @@ public sealed partial class MainWindowViewModel
         }
         else
         {
-            StudioBatchComboSummary = $"预计导出 {plan.TotalCombinations:N0} 张差分组合";
+            StudioBatchComboSummary = plan.TotalCombinations == 1 && InferStudioGroups && _studioVariantAxes is null
+                ? "未识别到多组差分，仅生成 1 张。可单独送入立绘元数据以读取完整分组。"
+                : (InferStudioGroups && _studioVariantAxes is not null ? "按组合表 · " : "") +
+                  $"预计导出 {plan.TotalCombinations:N0} 张" + (plan.Groups.Length > 0 ? $" · {plan.Groups}" : "");
         }
     }
 
@@ -329,6 +335,7 @@ public sealed partial class MainWindowViewModel
                 _suppressLayerRefresh = false;
             }
             BumpStudioRevision();
+            if (InferStudioGroups) RefreshStudioBatchSummary();
             _pendingAlign = p with { AppliedRevision = _studio.Revision };
             HasPendingAlign = true;
             NotifyAlignCommands();
@@ -373,17 +380,26 @@ public sealed partial class MainWindowViewModel
         idx < StudioLayers.Count - 1;
 
     [RelayCommand(CanExecute = nameof(CanMoveUp))]
-    private void MoveSelectedLayerUp() { if (CanMoveUp) MoveLayer(-1); }
+    private void MoveSelectedLayerUp() => MoveLayerBy(-1);
 
     [RelayCommand(CanExecute = nameof(CanMoveDown))]
-    private void MoveSelectedLayerDown() { if (CanMoveDown) MoveLayer(1); }
+    private void MoveSelectedLayerDown() => MoveLayerBy(1);
 
-    private void MoveLayer(int delta)
+    [RelayCommand(CanExecute = nameof(CanMoveUp))]
+    private void MoveSelectedLayerToBack() => MoveLayerBy(-StudioLayers.Count);
+
+    [RelayCommand(CanExecute = nameof(CanMoveDown))]
+    private void MoveSelectedLayerToFront() => MoveLayerBy(StudioLayers.Count);
+
+    private void MoveLayerBy(int delta)
     {
-        var layer = SelectedStudioLayer!;
+        if (SelectedStudioLayer is not { } layer) return;
         int idx = StudioLayers.IndexOf(layer);
+        if (idx < 0) return;
+        int destination = Math.Clamp(idx + delta, 0, StudioLayers.Count - 1);
+        if (idx == destination) return;
         RecordEdit(new StudioUndoHistory.Move(layer, idx));
-        StudioLayers.Move(idx, idx + delta);
+        StudioLayers.Move(idx, destination);
         SelectedStudioLayer = layer;
         ReindexLayers();
         RefreshStudioBatchSummary();
@@ -401,7 +417,8 @@ public sealed partial class MainWindowViewModel
             StudioTitle, StudioCanvasWidth, StudioCanvasHeight, _studio.AuthorizedBaseDir));
         ClearPendingAlign();
         StudioLayers.RemoveAt(idx);
-        if (group is not null && !StudioLayers.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l.GroupId, group.GroupId)))
+        if (group is not null && !StudioGroups.Any(g => g.ParentGroupId == group.GroupId) &&
+            !StudioLayers.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l.GroupId, group.GroupId)))
             StudioGroups.Remove(group);
         if (!StudioLayers.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l.SourceRef, target.SourceRef)))
             _studio.RemoveAsset(target.SourceRef);
@@ -435,6 +452,9 @@ public sealed partial class MainWindowViewModel
         ClearPendingAlign();
         if (!keepUndo)
         {
+            _studioSourceFormatId = null;
+            _studioVariantAxes = null;
+            InferStudioGroups = false;
             _undo.Clear();
             _portableProjectPath = null;
             _portableSources.Clear();
@@ -499,6 +519,9 @@ public sealed partial class MainWindowViewModel
                     offset.Layer.OffsetX = offset.X;
                     offset.Layer.OffsetY = offset.Y;
                     SelectedStudioLayer = offset.Layer;
+                    break;
+                case StudioUndoHistory.Visibility visibility:
+                    foreach (var (layer, visible) in visibility.States) layer.Visible = visible;
                     break;
                 case StudioUndoHistory.Fit fit:
                     SetCanvasSize(fit.Width, fit.Height);
@@ -624,34 +647,38 @@ public sealed partial class MainWindowViewModel
             _suppressLayerRefresh = false;
         }
         BumpStudioRevision();
+        if (InferStudioGroups) ScheduleStudioBatchSummaryRefresh();
         ScheduleStudioPreviewRefresh(immediate ? 0 : StudioRefreshCoalesceMs);
     }
 
     [RelayCommand(CanExecute = nameof(HasStudioLayers))]
-    private void ShowAllLayers()
+    private void ShowAllLayers() => SetAllLayersVisible(true);
+
+    [RelayCommand(CanExecute = nameof(HasStudioLayers))]
+    private void HideAllLayers() => SetAllLayersVisible(false);
+
+    private void SetAllLayersVisible(bool show)
     {
         var seenExclusiveGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var previous = StudioLayers.Select(layer => (Layer: layer, layer.Visible)).ToArray();
+        bool changed = false;
         _suppressLayerRefresh = true;
         try
         {
-            foreach (var layer in StudioLayers)
+            foreach (var (layer, wasVisible) in previous)
             {
-                if (layer.MutuallyExclusive && !string.IsNullOrEmpty(layer.GroupId))
-                {
-                    if (seenExclusiveGroups.Add(layer.GroupId)) layer.Visible = true;
-                    else layer.Visible = false;
-                }
-                else
-                {
-                    layer.Visible = true;
-                }
+                bool visible = show && (!layer.MutuallyExclusive || string.IsNullOrEmpty(layer.GroupId) ||
+                                        seenExclusiveGroups.Add(layer.GroupId));
+                if (visible == wasVisible) continue;
+                layer.Visible = visible;
+                changed = true;
             }
         }
-        finally
-        {
-            _suppressLayerRefresh = false;
-        }
+        finally { _suppressLayerRefresh = false; }
+        if (!changed) return;
+        RecordEdit(new StudioUndoHistory.Visibility(previous));
         BumpStudioRevision();
+        if (InferStudioGroups) RefreshStudioBatchSummary();
         ScheduleStudioPreviewRefresh(0);
     }
 
@@ -735,6 +762,9 @@ public sealed partial class MainWindowViewModel
                 ClearPendingAlign();
             }
             BumpStudioRevision();
+            if (InferStudioGroups && args.PropertyName != nameof(StudioLayerViewModel.Opacity) &&
+                args.PropertyName != nameof(StudioLayerViewModel.BlendMode))
+                ScheduleStudioBatchSummaryRefresh();
             int delay = args.PropertyName is nameof(StudioLayerViewModel.Opacity) or nameof(StudioLayerViewModel.OffsetX) or nameof(StudioLayerViewModel.OffsetY)
                 ? StudioRefreshCoalesceMs
                 : 0;
@@ -756,6 +786,9 @@ public sealed partial class MainWindowViewModel
         try
         {
             StudioTitle = def.Name;
+            _studioSourceFormatId = def.SourceFormatId;
+            _studioVariantAxes = def.VariantAxes;
+            InferStudioGroups = def.SourceFormatId is not null || def.VariantAxes is { Count: > 0 };
             SetCanvasSize(def.CanvasWidth, def.CanvasHeight);
             StudioGroups.Clear();
             foreach (var g in def.Groups) StudioGroups.Add(g);
@@ -778,7 +811,8 @@ public sealed partial class MainWindowViewModel
         Math.Clamp(StudioCanvasWidth, 1, 16384),
         Math.Clamp(StudioCanvasHeight, 1, 16384),
         StudioGroups.ToArray(),
-        StudioLayers.Select(l => l.ToDefinition()).ToArray());
+        StudioLayers.Select(l => l.ToDefinition()).ToArray(),
+        SourceFormatId: _studioSourceFormatId) { VariantAxes = _studioVariantAxes };
 
     private void ReindexLayers()
     {

@@ -4,6 +4,31 @@ namespace GalForge.Engines.Tests.Classic;
 
 public class PimgImageTests
 {
+    [Fact]
+    public async Task StudioReadsAllEmbeddedLayersAndBaseIdsBeyondPreviewLimit()
+    {
+        var layers = Enumerable.Range(1, 10).Select(i =>
+            new LayerSpec(i, $"L{i}", 0, 0, 1, 1, DiffId: i == 1 ? -1 : 1)).ToArray();
+        var data = Pimg(1, 1, layers, layers.Select(l => (l.Id, Tlg5(1, 1, (byte)l.Id, 20, 30, 255))).ToArray());
+        using var source = new MemoryBinarySource(data);
+        var reader = new PimgSpriteMetadataReader();
+        var definition = Assert.Single((await reader.ReadAsync("actor.pimg", source, Default)).Value);
+        var basis = definition.Layers.Single(l => l.LayerId == "1");
+        Assert.All(definition.Layers.Skip(1), l =>
+        {
+            Assert.Equal("1", l.Metadata!["diff_id"]);
+            Assert.True(l.ZIndex > basis.ZIndex);
+        });
+        var seen = new HashSet<string>();
+        foreach (var (id, image) in reader.ReadEmbeddedLayers(source, definition, Default))
+        {
+            using var owned = image;
+            Assert.Equal(byte.Parse(id), image.Pixels[0]);
+            seen.Add(id);
+        }
+        Assert.Equal(10, seen.Count);
+    }
+
     private sealed record LayerSpec(
         int Id, string Name, int Left, int Top, int Width, int Height,
         int DiffId = -1, int GroupId = -1, int LayerType = 0, int Opacity = 255, int Visible = 1);
@@ -88,6 +113,9 @@ public class PimgImageTests
         var pixel = Pixel(Assert.Single(set.Images), 1, 1);
         Assert.True(pixel.R > 10 && pixel.R < 200, pixel.ToString());
         Assert.Equal(255, pixel.A);
+        var project = Assert.Single((await new PimgSpriteMetadataReader().ReadAsync("ui.pimg", source, Default)).Value);
+        Assert.Equal("100", project.Groups.Single(g => g.GroupId == "101").ParentGroupId);
+        Assert.Equal(64f / 255, project.Layers.Single(l => l.LayerId == "9").Opacity);
     }
 
     [Fact]
@@ -291,8 +319,9 @@ public class PimgImageTests
         for (int i = 0; i < resources.Length; i++) rootFields.Add(($"{resources[i].Id}.tlg", VRes(i)));
         byte[] root = NodeMap(rootFields.ToArray());
 
-        var bases = new ushort[10000];
-        var parents = new ushort[10000];
+        int trieSize = 128 * (1 + keyOrder.Sum(key => key.Length + 1));
+        var bases = new ushort[trieSize];
+        var parents = new ushort[trieSize];
         var leaves = new List<ushort>();
         int page = 1;
         foreach (string word in keyOrder)

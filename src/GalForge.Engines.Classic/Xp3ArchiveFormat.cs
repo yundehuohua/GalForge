@@ -24,7 +24,7 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
     private sealed record YuzNameSection(long Offset, uint UnpackedSize, uint PackedSize);
     private sealed record ParsedIndex(
         List<FileInfo> Files,
-        Dictionary<uint, string> Aliases,
+        Dictionary<uint, List<string>> Aliases,
         Dictionary<string, YuzNameSection> YuzNameSections,
         bool SawCustomProtectionChunk,
         bool SawYuzuCryptChunk,
@@ -489,7 +489,8 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
         ResourceLimits limits,
         CancellationToken cancellationToken)
     {
-        var aliases = new Dictionary<uint, string>();
+        var aliases = new Dictionary<uint, List<string>>();
+        long aliasCount = 0;
         var yuzNameSections = new Dictionary<string, YuzNameSection>(StringComparer.Ordinal);
         var files = new List<FileInfo>();
         var visited = new HashSet<long>();
@@ -587,8 +588,9 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                         uint aliasHash = chunk.ReadUInt32LE(0);
                         if (TryFileName(chunk, 4, out string? aliasName))
                         {
-                            Size(aliases.Count + 1L, limits.MaxEntryCount);
-                            aliases[aliasHash] = aliasName!;
+                            Size(++aliasCount, limits.MaxEntryCount);
+                            if (!aliases.TryGetValue(aliasHash, out var names)) aliases[aliasHash] = names = [];
+                            names.Add(aliasName!);
                         }
                     }
                 }
@@ -663,6 +665,16 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
     private static List<(FileInfo File, string Path)> ResolveFiles(ParsedIndex parsed)
     {
         var resolved = new List<(FileInfo File, string Path)>(parsed.Files.Count);
+        // Shared image payloads have the same adlr but distinct layer names. Pair
+        // repeated aliases in index order only when every occurrence has a name.
+        var nextAlias = new Dictionary<uint, int>();
+        if (parsed.Aliases.Values.Any(names => names.Count > 1))
+        {
+            var counts = parsed.Files.Where(f => f.Hash is uint h && parsed.Aliases.TryGetValue(h, out var a) && a.Count > 1)
+                .CountBy(f => f.Hash!.Value);
+            foreach (var (hash, count) in counts)
+                if (parsed.Aliases[hash].Count == count) nextAlias[hash] = 0;
+        }
         foreach (FileInfo file in parsed.Files)
         {
             if (parsed.Hxv4 is not null && file.Hxv4Id is ulong hxv4Id)
@@ -671,9 +683,9 @@ public sealed class Xp3ArchiveFormat(IXp3Transform? transform = null)
                 resolved.Add((file, $"hxv4/{hxv4Id:x8}.bin"));
                 continue;
             }
-            string path = file.Hash is uint hash && parsed.Aliases.TryGetValue(hash, out string? alias)
-                ? alias
-                : file.Name;
+            string path = file.Name;
+            if (file.Hash is uint hash && parsed.Aliases.TryGetValue(hash, out var names))
+                path = names.Count > 1 && nextAlias.ContainsKey(hash) ? names[nextAlias[hash]++] : names[^1];
             if (TryValidateRelativePath(path, out string safePath))
                 resolved.Add((file with { Name = safePath }, safePath));
         }

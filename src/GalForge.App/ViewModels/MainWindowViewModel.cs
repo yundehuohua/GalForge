@@ -250,7 +250,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private int _studioCanvasWidth = 1024;
     [ObservableProperty] private int _studioCanvasHeight = 1024;
     [ObservableProperty] private Bitmap? _studioPreviewBitmap;
-    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RemoveSelectedLayerCommand)), NotifyCanExecuteChangedFor(nameof(ResetSelectedLayerOffsetCommand)), NotifyCanExecuteChangedFor(nameof(MoveSelectedLayerUpCommand)), NotifyCanExecuteChangedFor(nameof(MoveSelectedLayerDownCommand))]
+    [ObservableProperty, NotifyCanExecuteChangedFor(nameof(RemoveSelectedLayerCommand), nameof(ResetSelectedLayerOffsetCommand),
+        nameof(MoveSelectedLayerUpCommand), nameof(MoveSelectedLayerDownCommand),
+        nameof(MoveSelectedLayerToBackCommand), nameof(MoveSelectedLayerToFrontCommand))]
     private StudioLayerViewModel? _selectedStudioLayer;
     [ObservableProperty] private bool _trimOnExport = true;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(StudioZoomText))] private double _studioZoom = 1.0;
@@ -267,6 +269,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private string _studioHint = "可从资源浏览器点击「送入立绘合成」，或导入 PNG 图层 / 目录(智能分组)";
     [ObservableProperty] private string _batchTemplate = "{name}_{index:D4}.png";
     [ObservableProperty] private string _studioBatchComboSummary = string.Empty;
+    [ObservableProperty] private bool _inferStudioGroups;
+    [ObservableProperty] private string _studioBatchButtonText = "合成全部";
+    private string? _studioSourceFormatId;
+    private IReadOnlyList<SpriteVariantAxis>? _studioVariantAxes;
     [ObservableProperty] private bool _hasPendingAlign;
     [ObservableProperty] private string _alignResultText = string.Empty;
     private (StudioLayerViewModel Layer, long Revision, int PrevX, int PrevY, int NewX, int NewY, long? AppliedRevision)? _pendingAlign;
@@ -388,6 +394,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             NotifyStudioCommands();
             if (!_suppressLayerRefresh) BumpStudioRevision();
             ShowAllLayersCommand.NotifyCanExecuteChanged();
+            HideAllLayersCommand.NotifyCanExecuteChanged();
             if (!_suppressLayerRefresh) RefreshStudioBatchSummary();
         };
         StudioGroups.CollectionChanged += (_, _) =>
@@ -608,6 +615,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     partial void OnDiagnosticsFilterIndexChanged(int value) => ApplyDiagnosticsFilter();
     partial void OnStudioTitleChanged(string value) => BumpStudioRevision();
     partial void OnBatchTemplateChanged(string value) => ScheduleStudioBatchSummaryRefresh();
+    partial void OnInferStudioGroupsChanged(bool value)
+    {
+        if (!_suppressLayerRefresh) RefreshStudioBatchSummary();
+    }
     partial void OnSelectedStudioLayerChanged(StudioLayerViewModel? value)
     {
         _dragLayer = null;
