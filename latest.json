@@ -5,10 +5,12 @@
   "publishedAt": "2027-01-01T01:18:41Z",
   "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.3.0",
   "notes": [
-    "立绘合成默认铺满透明棋盘格，缩放和平移时格子大小固定。支持读取 Kirikiri PBD 图层表，并为同目录 TLG 切片匹配坐标。",
-    "重新布局开始页、资源预览与工具箱，改进高分辨率立绘的自动对齐。启动时在后台读取设置、加载方案和检查更新。",
-    "新增 226 个经典格式读取器与解码器，支持 Siglus、CatSystem2、Escu:de、BGI 和 NeXAS 五类脚本回写。",
-    "支持热导入社区方案包、导出脱敏诊断报告和 CLI --json-v2。个人方案文件损坏时自动备份并阻止覆盖。"
+    "新增 133 个归档读取器、78 个图像解码器和 15 个音频解码器，改进 Selene KCAP 封包支持。",
+    "新增 Siglus、CatSystem2、Escu:de、BGI 和 NeXAS 五类脚本回写，支持批量处理。",
+    "支持预览 Kirikiri PBD 图层表、按坐标导入立绘及自动匹配 TLG 切片位置，改进高分辨率立绘自动对齐。",
+    "扩展 Siglus 和 Kirikiri 文本预览，修复 PBD 和 Artemis 场景脚本的格式误判。",
+    "新增社区方案包导入、个人方案损坏备份、脱敏诊断报告导出和命令行 --json-v2 输出。",
+    "重新设计桌面界面，优化格式探测速度，减少启动时的界面卡顿。"
   ],
   "winX64": {
     "fileName": "GalForge-v1.3.0-win-x64.zip",
