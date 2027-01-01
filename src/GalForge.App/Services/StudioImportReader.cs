@@ -56,12 +56,16 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         result.Layers.Add(new(key, Path.GetFileName(name), image.Width, image.Height));
     }
 
+    private static readonly string[] CompanionImageExtensions = [".tlg", ".png", ".webp", ".bmp", ".jpg", ".jpeg"];
+    private static readonly string[] SiblingMetadataExtensions = [".txt", ".sinfo", ".pbd", ".json"];
+
     public async Task<StudioImport> ReadSelectionAsync(
         VirtualFileSystem vfs, IReadOnlyList<VfsNode> nodes, OperationContext context)
     {
         var result = new StudioImport();
         var ct = context.CancellationToken;
         bool single = nodes.Count == 1;
+        var siblingMetadataCache = new Dictionary<string, SpriteCompositionDefinition?>(StringComparer.OrdinalIgnoreCase);
         foreach (var node in nodes)
         {
             ct.ThrowIfCancellationRequested();
@@ -92,7 +96,9 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
                 if (decoded.IsSuccess)
                 {
                     using var set = decoded.Value;
-                    AddFrames(result, set, vfs.SessionId, node, single, ct);
+                    var offsetOverride = await TryResolveSiblingOffsetAsync(node.Name, set, siblingMetadataCache, ctx)
+                        .ConfigureAwait(false);
+                    AddFrames(result, set, vfs.SessionId, node, single, ct, offsetOverride);
                     if (!single || result.Layers.Count > 0 || result.Composition is not null) continue;
                 }
                 else if (!single)
@@ -114,8 +120,61 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         return result;
     }
 
+    private async Task<(int X, int Y, int CanvasW, int CanvasH)?> TryResolveSiblingOffsetAsync(
+        string nodeName, DecodedImageSet set,
+        Dictionary<string, SpriteCompositionDefinition?> cache, OperationContext ctx)
+    {
+        if (ctx.CompanionResolver is null || set.Images.Count != 1) return null;
+        var frame = set.Images[0];
+        if (frame.OffsetX != 0 || frame.OffsetY != 0) return null;
+
+        string stem = Path.GetFileNameWithoutExtension(nodeName);
+        int sep = stem.LastIndexOf('_');
+        if (sep <= 0 || sep >= stem.Length - 1) return null;
+
+        string prefix = stem[..sep];
+        string layerId = stem[(sep + 1)..];
+        if (!cache.TryGetValue(prefix, out var definition))
+        {
+            definition = await TryLoadSiblingMetadataAsync(prefix, ctx).ConfigureAwait(false);
+            cache[prefix] = definition;
+        }
+        if (definition is null) return null;
+
+        var matched = definition.Layers.FirstOrDefault(l =>
+                          string.Equals(l.LayerId, layerId, StringComparison.OrdinalIgnoreCase))
+                      ?? definition.Layers.FirstOrDefault(l =>
+                          !string.IsNullOrWhiteSpace(l.SourceRef) &&
+                          string.Equals(Path.GetFileNameWithoutExtension(l.SourceRef), stem, StringComparison.OrdinalIgnoreCase));
+        if (matched is null) return null;
+
+        return (matched.OffsetX, matched.OffsetY, definition.CanvasWidth, definition.CanvasHeight);
+    }
+
+    private async Task<SpriteCompositionDefinition?> TryLoadSiblingMetadataAsync(string prefix, OperationContext ctx)
+    {
+        foreach (string ext in SiblingMetadataExtensions)
+        {
+            ctx.CancellationToken.ThrowIfCancellationRequested();
+            var norm = SafePathValidator.NormalizeRelativePath(prefix + ext);
+            if (!norm.IsSuccess) continue;
+
+            var opened = await ctx.CompanionResolver!.TryOpenCompanionAsync(norm.Value, ctx).ConfigureAwait(false);
+            if (!opened.IsSuccess) continue;
+
+            await using var metaSource = opened.Value;
+            if (registry.MatchSpriteMetadata(norm.Value, metaSource, ctx.Limits) is not { } match) continue;
+
+            var parsed = await match.Reader.ReadAsync(norm.Value, metaSource, ctx).ConfigureAwait(false);
+            if (parsed.IsSuccess && parsed.Value.Count > 0)
+                return parsed.Value[0];
+        }
+        return null;
+    }
+
     private void AddFrames(StudioImport result, DecodedImageSet set, string sessionId,
-        VfsNode node, bool single, CancellationToken ct)
+        VfsNode node, bool single, CancellationToken ct,
+        (int X, int Y, int CanvasW, int CanvasH)? offsetOverride = null)
     {
         if (set.Images.Count == 0)
         {
@@ -128,20 +187,22 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         {
             ct.ThrowIfCancellationRequested();
             var frame = set.Images[i];
+            int ox = offsetOverride?.X ?? frame.OffsetX;
+            int oy = offsetOverride?.Y ?? frame.OffsetY;
             string key = StudioSessionManager.MakeVfsKey(sessionId, node.Id.Value, i);
             if (!CacheFrame(result, key, frame)) continue;
             string name = frame.Name ?? $"{node.Name}_{i}";
             if (layers is not null)
-                layers.Add(new($"layer_{i}", name, key, frame.OffsetX, frame.OffsetY, i, true));
+                layers.Add(new($"layer_{i}", name, key, ox, oy, i, true));
             else
                 result.Layers.Add(new(key, set.Images.Count == 1 ? node.Name : name,
-                    frame.Width, frame.Height, frame.OffsetX, frame.OffsetY));
+                    frame.Width, frame.Height, ox, oy));
         }
 
         if (layers is not { Count: > 0 }) return;
         result.IsDecodedImage = true;
-        int width = Math.Max(1, set.CanvasWidth ?? set.Images[0].Width);
-        int height = Math.Max(1, set.CanvasHeight ?? set.Images[0].Height);
+        int width = Math.Max(1, Math.Max(set.CanvasWidth ?? set.Images[0].Width, offsetOverride?.CanvasW ?? 0));
+        int height = Math.Max(1, Math.Max(set.CanvasHeight ?? set.Images[0].Height, offsetOverride?.CanvasH ?? 0));
         if (layers.Count == 1)
         {
             var layer = layers[0];
@@ -212,7 +273,26 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         string key = StudioSessionManager.MakeVfsCompanionKey(sessionId, node.Id.Value, normalized.Value, index);
         if (result.Assets.ContainsKey(key)) return key;
 
-        var opened = await ctx.CompanionResolver!.TryOpenCompanionAsync(normalized.Value, ctx).ConfigureAwait(false);
+        string resolvedPath = normalized.Value;
+        var opened = await ctx.CompanionResolver!.TryOpenCompanionAsync(resolvedPath, ctx).ConfigureAwait(false);
+        if (!opened.IsSuccess)
+        {
+            string currentExt = Path.GetExtension(resolvedPath);
+            string withoutExt = Path.ChangeExtension(resolvedPath, null);
+            foreach (string altExt in CompanionImageExtensions)
+            {
+                if (string.Equals(altExt, currentExt, StringComparison.OrdinalIgnoreCase)) continue;
+                ctx.CancellationToken.ThrowIfCancellationRequested();
+                string candidate = withoutExt + altExt;
+                var altAttempt = await ctx.CompanionResolver.TryOpenCompanionAsync(candidate, ctx).ConfigureAwait(false);
+                if (altAttempt.IsSuccess)
+                {
+                    opened = altAttempt;
+                    resolvedPath = candidate;
+                    break;
+                }
+            }
+        }
         if (!opened.IsSuccess)
         {
             result.Diagnostics.Add(DiagnosticMessage.Warn(DiagnosticCode.MissingCompanion,
@@ -221,9 +301,9 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         }
 
         await using var source = opened.Value;
-        if (registry.MatchImage(normalized.Value, source, ctx.Limits) is { } match)
+        if (registry.MatchImage(resolvedPath, source, ctx.Limits) is { } match)
         {
-            var decoded = await match.Decoder.DecodeAsync(normalized.Value, source, ctx).ConfigureAwait(false);
+            var decoded = await match.Decoder.DecodeAsync(resolvedPath, source, ctx).ConfigureAwait(false);
             if (decoded.IsSuccess)
             {
                 using var set = decoded.Value;

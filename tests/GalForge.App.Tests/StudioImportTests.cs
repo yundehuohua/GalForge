@@ -99,6 +99,65 @@ public sealed class StudioImportTests(ViewModelHost host)
         Assert.Equal(4, vm.StudioPreviewBitmap.PixelSize.Width);
     }, configure: registry => registry.AddSpriteMetadataReader(new ManifestReader()));
 
+    [Fact]
+    public Task KirikiriMetadataResolvesTlgFallbackAndDirectSlicesLoadSiblingOffsets() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        var basePng = StandardImagePreviewTests.CreatePngBytes(20, 30);
+        var facePng = StandardImagePreviewTests.CreatePngBytes(8, 6);
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero_8818.tlg"), basePng);
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero_9120.tlg"), facePng);
+        await File.WriteAllTextAsync(Path.Combine(input, "hero.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\n" +
+            "0\tbody\t0\t0\t20\t30\t8818\n" +
+            "0\tface\t7\t11\t8\t6\t9120\n");
+
+        // 1. Sending the metadata file resolves hero_8818.tlg / hero_9120.tlg even though the default ref ends in .png.
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.txt")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(2, vm.StudioLayers.Count);
+        Assert.Equal((0, 0), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
+        Assert.Equal((7, 11), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));
+        Assert.Equal("20 × 30", vm.StudioCanvasDimensionText);
+
+        // 2. Directly selecting the raw slice files auto-applies their exact coordinates from sibling hero.txt.
+        vm.InteractionService = new TestConfirmation(true);
+        await vm.ClearStudioCommand.ExecuteAsync(null);
+        Assert.Empty(vm.StudioLayers);
+        var body = vm.VisibleEntries.Single(n => n.Name == "hero_8818.tlg");
+        var face = vm.VisibleEntries.Single(n => n.Name == "hero_9120.tlg");
+        vm.UpdateSelectedFileNodes([body, face]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(2, vm.StudioLayers.Count);
+        Assert.Equal((0, 0), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
+        Assert.Equal((7, 11), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));
+        Assert.Equal("20 × 30", vm.StudioCanvasDimensionText);
+    }, configure: registry => registry.AddImageDecoder(new PngBytesAsTlgDecoder()));
+
+    private sealed class PngBytesAsTlgDecoder : IImageDecoder
+    {
+        public string FormatId => "test.tlg.alias";
+        public string DisplayName => "Test TLG";
+        public string EngineFamily => "Kirikiri";
+        public IReadOnlyList<string> KnownExtensions => [".tlg"];
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits) =>
+            virtualName.EndsWith(".tlg", StringComparison.OrdinalIgnoreCase)
+                ? new(FormatId, 1, ["Test TLG"])
+                : FormatProbeResult.NoMatch(FormatId);
+
+        public async ValueTask<Result<DecodedImageSet>> DecodeAsync(
+            string virtualName, IBinarySource source, OperationContext context)
+        {
+            byte[] bytes = await source.ReadAllBytesBoundedAsync(context.Limits.MaxDecodedImageBytes, context.CancellationToken);
+            var decoded = GalForge.Studio.StraightAlphaImageDecoder.DecodeBytes(bytes, context.Limits, virtualName);
+            return decoded.IsSuccess
+                ? Result<DecodedImageSet>.Ok(new([decoded.Value]))
+                : decoded.MapFailure<DecodedImageSet>();
+        }
+    }
+
     private sealed class ManifestReader : ISpriteMetadataReader
     {
         public string FormatId => "test.manifest";

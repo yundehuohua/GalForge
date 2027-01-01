@@ -118,16 +118,17 @@ public sealed partial class MainWindowViewModel
                 if (result.IsDecodedImage) _studio.ImageCache.TryAdd(item.Key, result.Assets[item.Key]);
                 else _studio.ImageCache[item.Key] = result.Assets[item.Key];
 
+                int requiredW = Math.Clamp(Math.Max(item.Width, (int)Math.Clamp((long)item.X + item.Width, 1L, 16384L)), 1, 16384);
+                int requiredH = Math.Clamp(Math.Max(item.Height, (int)Math.Clamp((long)item.Y + item.Height, 1L, 16384L)), 1, 16384);
                 if (StudioLayers.Count == 0)
                 {
-                    SetCanvasSize(item.Width, item.Height);
+                    SetCanvasSize(requiredW, requiredH);
                     StudioTitle = singleName ?? Path.GetFileNameWithoutExtension(item.Name);
                 }
-                else if (!result.IsDecodedImage)
+                else
                 {
-                    // A single decoded frame keeps its source offsets on the existing canvas.
-                    StudioCanvasWidth = Math.Max(StudioCanvasWidth, item.Width);
-                    StudioCanvasHeight = Math.Max(StudioCanvasHeight, item.Height);
+                    StudioCanvasWidth = Math.Max(StudioCanvasWidth, requiredW);
+                    StudioCanvasHeight = Math.Max(StudioCanvasHeight, requiredH);
                 }
 
                 string id = Guid.NewGuid().ToString("N");

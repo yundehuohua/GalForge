@@ -95,15 +95,21 @@ public static class GfConverters
 
     private sealed class OpacityPercentConverter : IValueConverter
     {
-        public object Convert(object? value, Type t, object? p, CultureInfo c) =>
-            value is double opacity && double.IsFinite(opacity)
-                ? (decimal)Math.Clamp(opacity, 0d, 1d) * 100m
-                : BindingOperations.DoNothing;
+        public object Convert(object? value, Type t, object? p, CultureInfo c) => value switch
+        {
+            float f when float.IsFinite(f) => Math.Round((decimal)Math.Clamp(f, 0f, 1f) * 100m, 1),
+            double d when double.IsFinite(d) => Math.Round((decimal)Math.Clamp(d, 0d, 1d) * 100m, 1),
+            _ => BindingOperations.DoNothing
+        };
 
-        public object ConvertBack(object? value, Type t, object? p, CultureInfo c) =>
-            value is decimal percent
-                ? (double)(Math.Clamp(percent, 0m, 100m) / 100m)
-                : BindingOperations.DoNothing;
+        public object ConvertBack(object? value, Type t, object? p, CultureInfo c)
+        {
+            if (value is not decimal percent) return BindingOperations.DoNothing;
+            decimal normalized = Math.Clamp(percent, 0m, 100m) / 100m;
+            return t == typeof(float) || t == typeof(float?)
+                ? (object)(float)normalized
+                : (object)(double)normalized;
+        }
     }
 
     private sealed class PercentConverter : IValueConverter

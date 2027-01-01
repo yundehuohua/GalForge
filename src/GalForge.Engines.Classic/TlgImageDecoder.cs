@@ -105,10 +105,20 @@ public sealed class TlgImageDecoder() : ClassicImage("image.tlg", "TLG", "Kiriki
         var pixels = new byte[size];
         if (six) Decode6(raw, w, h, n, pixels, c);
         else Decode5(raw, w, h, n, pixels, c);
-        int Tag(string key, string other) => int.TryParse(tags.GetValueOrDefault(key) ?? tags.GetValueOrDefault(other), out int x) ? x : 0;
+        int Tag(params ReadOnlySpan<string> keys)
+        {
+            foreach (string key in keys)
+            {
+                if (tags.TryGetValue(key, out string? raw) && int.TryParse(raw, out int value))
+                    return value;
+            }
+            return 0;
+        }
         var image = new DecodedImage(w, h, pixels, metadata: tags)
         {
-            OffsetX = Tag("left", "offsetx"), OffsetY = Tag("top", "offsety"), Name = name
+            OffsetX = Tag("left", "offs_x", "offsetx", "offset_x", "x"),
+            OffsetY = Tag("top", "offs_y", "offsety", "offset_y", "y"),
+            Name = name
         };
         return image;
     }

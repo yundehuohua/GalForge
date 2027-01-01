@@ -1260,17 +1260,17 @@
                             AutomationProperties.Name="全部显示" ToolTip.Tip="显示全部非互斥图层">
                       <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Eye}" />
                     </Button>
-                    <DropDownButton Grid.Column="2" Classes="icon"
-                                    AutomationProperties.Name="更多图层操作" ToolTip.Tip="更多图层操作">
+                    <Button Grid.Column="2" Classes="icon"
+                            AutomationProperties.Name="更多图层操作" ToolTip.Tip="更多图层操作">
                       <PathIcon Classes="i14 muted" Data="{StaticResource Icon.More}" />
-                      <DropDownButton.Flyout>
+                      <Button.Flyout>
                         <MenuFlyout Placement="BottomEdgeAlignedRight">
                           <MenuItem Header="清空全部图层" Command="{Binding ClearStudioCommand}">
                             <MenuItem.Icon><PathIcon Classes="i14 danger" Data="{StaticResource Icon.Trash}" /></MenuItem.Icon>
                           </MenuItem>
                         </MenuFlyout>
-                      </DropDownButton.Flyout>
-                    </DropDownButton>
+                      </Button.Flyout>
+                    </Button>
                   </Grid>
                 </Border>
                 <Border DockPanel.Dock="Bottom" Classes="action-bar">
@@ -1975,15 +1975,15 @@
               <TextBlock Grid.Column="2" Classes="mono muted" Text="{Binding DiagnosticsResultCountText}" VerticalAlignment="Center" Margin="0,0,8,0" />
               <Button Grid.Column="3" Classes="secondary small" Click="OnCopySanitizedDiagnosticReportClick" Margin="0,0,6,0"
                       ToolTip.Tip="复制脱敏后的诊断报告（自动替换常见路径并仅保留文件名），分享前仍建议复核" Content="复制脱敏报告" />
-              <DropDownButton Grid.Column="4" Classes="icon" AutomationProperties.Name="更多日志操作" ToolTip.Tip="更多日志操作">
+              <Button Grid.Column="4" Classes="icon" AutomationProperties.Name="更多日志操作" ToolTip.Tip="更多日志操作">
                 <PathIcon Classes="i14 muted" Data="{StaticResource Icon.More}" />
-                <DropDownButton.Flyout>
+                <Button.Flyout>
                   <MenuFlyout Placement="BottomEdgeAlignedRight">
                     <MenuItem Header="复制全部筛选结果" Click="OnCopyDiagnosticsClick" IsEnabled="{Binding HasFilteredDiagnostics}" />
                     <MenuItem Header="清空日志" Command="{Binding ClearDiagnosticsCommand}" />
                   </MenuFlyout>
-                </DropDownButton.Flyout>
-              </DropDownButton>
+                </Button.Flyout>
+              </Button>
             </Grid>
           </Border>
 

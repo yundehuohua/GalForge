@@ -214,13 +214,35 @@ public sealed class DialogArchitectureAndThemeTests(HeadlessAppFixture fixture)
         object? Back(object? value) => converter.ConvertBack(value, typeof(double), null, CultureInfo.InvariantCulture);
         Assert.Equal(37.5m, Forward(0.375));
         Assert.Equal(0.375, Back(Forward(0.375)));
+        Assert.Equal(100m, Forward(1f));
+        Assert.Equal(0.5f, Assert.IsType<float>(converter.ConvertBack(50m, typeof(float), null, CultureInfo.InvariantCulture)));
         Assert.Equal(0m, Forward(-1d));
         Assert.Equal(100m, Forward(double.MaxValue));
         Assert.Equal(0d, Back(-2m));
         Assert.Equal(1d, Back(150m));
         Assert.Same(BindingOperations.DoNothing, Forward(double.NaN));
+        Assert.Same(BindingOperations.DoNothing, Forward(float.NaN));
         Assert.Same(BindingOperations.DoNothing, Forward(double.PositiveInfinity));
         Assert.Same(BindingOperations.DoNothing, Back("invalid"));
         Assert.Same(BindingOperations.DoNothing, Back(null));
+    }
+
+    [Fact]
+    public async Task StudioOpacityNumericUpDownDisplaysFloatOpacityPercent()
+    {
+        await fixture.RunAsync((window, vm, _, _) =>
+        {
+            vm.SelectedTabIndex = 1;
+            var layer = new StudioLayerViewModel(new GalForge.Core.Studio.SpriteLayerDefinition(
+                "L1", "body", "mem://body", 0, 0, 0, true, 0.75f, GalForge.Core.Studio.SpriteBlendMode.Normal));
+            vm.StudioLayers.Add(layer);
+            vm.SelectedStudioLayer = layer;
+            HeadlessAppFixture.Layout(window);
+
+            var numeric = window.GetVisualDescendants().OfType<NumericUpDown>()
+                .Single(n => global::Avalonia.Automation.AutomationProperties.GetName(n) == "图层不透明度百分比");
+            Assert.Equal(75m, numeric.Value);
+            return Task.CompletedTask;
+        });
     }
 }

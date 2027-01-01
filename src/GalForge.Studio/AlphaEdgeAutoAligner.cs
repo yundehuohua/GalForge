@@ -21,19 +21,40 @@ public static class AlphaEdgeAutoAligner
             !SpriteGeometry.Fits(overlayImage.Width, overlayImage.Height))
             return Uncertain("Image exceeds the alignment budget.");
 
-        var levels = new Stack<(Plane Base, Plane Overlay, int Radius)>();
+        int radius = Math.Min(maxSearchRadius, Math.Max(Math.Max(baseImage.Width, baseImage.Height),
+            Math.Max(overlayImage.Width, overlayImage.Height)));
+        return AlignInWindow(baseImage, overlayImage, -radius, radius, -radius, radius);
+    }
+
+    /// <summary>
+    /// Searches an inclusive offset rectangle from overlay coordinates into base-image coordinates.
+    /// </summary>
+    public static AutoAlignResult AlignInWindow(
+        DecodedImage baseImage, DecodedImage overlayImage,
+        int minX, int maxX, int minY, int maxY)
+    {
+        if (minX > maxX) (minX, maxX) = (maxX, minX);
+        if (minY > maxY) (minY, maxY) = (maxY, minY);
+        if (!SpriteGeometry.Fits(baseImage.Width, baseImage.Height) ||
+            !SpriteGeometry.Fits(overlayImage.Width, overlayImage.Height))
+            return Uncertain("Image exceeds the alignment budget.");
+
+        var levels = new Stack<(Plane Base, Plane Overlay, int MinX, int MaxX, int MinY, int MaxY)>();
         var basis = new Plane(baseImage);
         var overlay = new Plane(overlayImage);
-        int radius = Math.Min(maxSearchRadius, Math.Max(Math.Max(basis.Width, basis.Height),
-            Math.Max(overlay.Width, overlay.Height)));
+        int curMinX = minX, curMaxX = maxX, curMinY = minY, curMaxY = maxY;
         while (true)
         {
-            levels.Push((basis, overlay, radius));
-            if (radius <= 8 || Math.Min(Math.Min(basis.Width, basis.Height), Math.Min(overlay.Width, overlay.Height)) < 20)
+            levels.Push((basis, overlay, curMinX, curMaxX, curMinY, curMaxY));
+            int span = Math.Max(curMaxX - curMinX, curMaxY - curMinY);
+            if (span <= 16 || Math.Min(Math.Min(basis.Width, basis.Height), Math.Min(overlay.Width, overlay.Height)) < 20)
                 break;
             basis = basis.Half();
             overlay = overlay.Half();
-            radius = (radius + 1) / 2;
+            curMinX = FloorDiv2(curMinX);
+            curMaxX = CeilDiv2(curMaxX);
+            curMinY = FloorDiv2(curMinY);
+            curMaxY = CeilDiv2(curMaxY);
         }
 
         // Keep competing peaks through refinement. A decimation can erase a periodic
@@ -47,7 +68,7 @@ public static class AlphaEdgeAutoAligner
                 peaks.Clear();
                 continue;
             }
-            peaks = Search(level.Base, level.Overlay, level.Radius, edges, peaks);
+            peaks = Search(level.Base, level.Overlay, level.MinX, level.MaxX, level.MinY, level.MaxY, edges, peaks);
         }
         if (peaks.Count == 0) return Uncertain("Flat or transparent image, or insufficient overlapping edge energy.");
 
@@ -60,20 +81,25 @@ public static class AlphaEdgeAutoAligner
         return new(best.X, best.Y, best.Score, false, "Unique edge correlation peak.");
     }
 
+    private static int FloorDiv2(int value) => value >= 0 ? value / 2 : (value - 1) / 2;
+    private static int CeilDiv2(int value) => value >= 0 ? (value + 1) / 2 : value / 2;
+
     private static AutoAlignResult Uncertain(string note, Peak peak = default) =>
         new(peak.X, peak.Y, 0, true, note);
 
-    private static List<Peak> Search(Plane basis, Plane overlay, int radius, Edge[] edges, List<Peak> previous)
+    private static List<Peak> Search(
+        Plane basis, Plane overlay, int wMinX, int wMaxX, int wMinY, int wMaxY, Edge[] edges, List<Peak> previous)
     {
-        int minX = Math.Max(-radius, 2 - overlay.Width), maxX = Math.Min(radius, basis.Width - 2);
-        int minY = Math.Max(-radius, 2 - overlay.Height), maxY = Math.Min(radius, basis.Height - 2);
+        int minX = Math.Max(wMinX, 2 - overlay.Width), maxX = Math.Min(wMaxX, basis.Width - 2);
+        int minY = Math.Max(wMinY, 2 - overlay.Height), maxY = Math.Min(wMaxY, basis.Height - 2);
+        if (minX > maxX || minY > maxY) return [];
         double total = edges.Sum(e => (double)e.Energy);
         var best = new PriorityQueue<Peak, double>();
         var visited = new HashSet<(int, int)>();
 
         void Consider(int dx, int dy)
         {
-            if (previous.Count > 0 && !visited.Add((dx, dy))) return;
+            if (visited.Count > 0 && !visited.Add((dx, dy))) return;
             var peak = Correlation(basis, edges, total, dx, dy);
             if (peak.Score <= 0) return;
             if (best.Count < 48) best.Enqueue(peak, peak.Score);
@@ -82,15 +108,48 @@ public static class AlphaEdgeAutoAligner
 
         if (previous.Count == 0)
         {
-            for (int y = minY; y <= maxY; y++)
-            for (int x = minX; x <= maxX; x++) Consider(x, y);
+            // Keep the coarsest scan bounded even when a tiny patch is matched on a tall sprite.
+            int step = 1;
+            long spanX = (long)maxX - minX + 1;
+            long spanY = (long)maxY - minY + 1;
+            while (((spanX + step - 1) / step) * ((spanY + step - 1) / step) > 4096) step *= 2;
+            for (int y = minY; y <= maxY; y += step)
+            for (int x = minX; x <= maxX; x += step) Consider(x, y);
+
+            while (step > 1)
+            {
+                var seeds = best.UnorderedItems.Select(item => item.Element).OrderByDescending(p => p.Score).ToList();
+                if (seeds.Count == 0) break;
+                int nextStep = step / 2;
+                int reach = step;
+                best.Clear();
+                foreach (var seed in seeds)
+                for (int y = Math.Max(minY, seed.Y - reach); y <= Math.Min(maxY, seed.Y + reach); y += nextStep)
+                for (int x = Math.Max(minX, seed.X - reach); x <= Math.Min(maxX, seed.X + reach); x += nextStep)
+                {
+                    if (visited.Add((x, y)))
+                    {
+                        var peak = Correlation(basis, edges, total, x, y);
+                        if (peak.Score <= 0) continue;
+                        if (best.Count < 48) best.Enqueue(peak, peak.Score);
+                        else best.EnqueueDequeue(peak, peak.Score);
+                    }
+                }
+                step = nextStep;
+            }
         }
         else
         {
             foreach (var peak in previous)
             for (int y = Math.Max(minY, peak.Y * 2 - 2); y <= Math.Min(maxY, peak.Y * 2 + 2); y++)
             for (int x = Math.Max(minX, peak.X * 2 - 2); x <= Math.Min(maxX, peak.X * 2 + 2); x++)
-                Consider(x, y);
+            {
+                if (!visited.Add((x, y))) continue;
+                var candidate = Correlation(basis, edges, total, x, y);
+                if (candidate.Score <= 0) continue;
+                if (best.Count < 48) best.Enqueue(candidate, candidate.Score);
+                else best.EnqueueDequeue(candidate, candidate.Score);
+            }
         }
         return best.UnorderedItems.Select(item => item.Element).OrderByDescending(p => p.Score).ToList();
     }

@@ -196,4 +196,22 @@ public class MetadataTests
         return [.. "PSB\0"u8, .. I(version), .. I(header), .. I(header), .. I(strings), .. I(strings + 4),
             .. new byte[12], .. I(root), .. new byte[header - 40], .. trie, .. str, .. tree];
     }
+
+    [Fact]
+    public async Task TlgDecoderReadsOffsXAndOffsYTags()
+    {
+        var encoder = new TlgImageEncoder();
+        using var frame = new DecodedImage(4, 4, new byte[4 * 4 * 4],
+            metadata: new Dictionary<string, string> { ["offs_x"] = "321", ["offs_y"] = "319" });
+        var encoded = await encoder.EncodeAsync([frame], new ImageEncodeOptions(Variant: "tlg0"), Default);
+        Assert.True(encoded.IsSuccess, encoded.Error?.Message);
+
+        var decoder = new TlgImageDecoder();
+        using var source = new MemoryBinarySource(encoded.Value);
+        var decoded = await decoder.DecodeAsync("face.tlg", source, Default);
+        Assert.True(decoded.IsSuccess, decoded.Error?.Message);
+        using var set = decoded.Value;
+        Assert.Equal(321, set.Images[0].OffsetX);
+        Assert.Equal(319, set.Images[0].OffsetY);
+    }
 }

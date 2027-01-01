@@ -79,4 +79,19 @@ public class AlphaEdgeAutoAlignerTests
             Assert.NotEmpty(result.DiagnosticNote);
         }
     }
+
+    [Fact]
+    public void AlignInWindowFindsOffsetBeyondDefaultRadius()
+    {
+        var random = new Random(901);
+        const int baseW = 512, baseH = 600, dx = 260, dy = 290, ow = 96, oh = 88;
+        int[] colors = Enumerable.Range(0, baseW * baseH).Select(_ => random.Next(1 << 24)).ToArray();
+        (int, int) Texture(int x, int y) => (colors[y * baseW + x], 255);
+        using var basis = Make(baseW, baseH, Texture);
+        using var overlay = Make(ow, oh, (x, y) => Texture(x + dx, y + dy));
+        var result = AlphaEdgeAutoAligner.AlignInWindow(basis, overlay, -64, baseW - 2, -64, baseH - 2);
+        Assert.False(result.IsAmbiguous, result.ToString());
+        Assert.Equal((dx, dy), (result.OffsetX, result.OffsetY));
+        Assert.InRange(result.Confidence, .8, 1);
+    }
 }

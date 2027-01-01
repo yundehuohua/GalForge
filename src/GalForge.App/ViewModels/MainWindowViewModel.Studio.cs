@@ -260,13 +260,22 @@ public sealed partial class MainWindowViewModel
             ClearPendingAlign();
             var ct = _lifetime.Token;
             AlignResultText = "正在计算边缘对齐…";
+            int relX = targetLayer.OffsetX - baseLayer.OffsetX;
+            int relY = targetLayer.OffsetY - baseLayer.OffsetY;
             var alignOutcome = await Task.Run(async () =>
             {
                 var baseRes = await _studio.ResolveLayerCachedAsync(baseDef, snapshot, baseDirSnapshot, ResourceLimits.Default, ct);
                 var ovRes = await _studio.ResolveLayerCachedAsync(ovDef, snapshot, baseDirSnapshot, ResourceLimits.Default, ct);
                 if (!baseRes.IsSuccess || !ovRes.IsSuccess) return (AutoAlignResult?)null;
                 ct.ThrowIfCancellationRequested();
-                return AlphaEdgeAutoAligner.Align(baseRes.Value, ovRes.Value);
+                return relX != 0 || relY != 0
+                    ? AlphaEdgeAutoAligner.AlignInWindow(
+                        baseRes.Value, ovRes.Value,
+                        relX - 128, relX + 128, relY - 128, relY + 128)
+                    : AlphaEdgeAutoAligner.AlignInWindow(
+                        baseRes.Value, ovRes.Value,
+                        -64, Math.Max(128, baseRes.Value.Width - 2),
+                        -64, Math.Max(128, baseRes.Value.Height - 2));
             }, ct);
 
             if (IsClosing || _studio.Revision != rev || !StudioLayers.Contains(targetLayer) || !ReferenceEquals(SelectedStudioLayer, targetLayer))
