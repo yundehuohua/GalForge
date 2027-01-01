@@ -29,7 +29,13 @@ public abstract class SpriteReader(string id, string display, string family, par
         IReadOnlyList<SpriteLayerDefinition> layers, IReadOnlyList<SpriteGroupDefinition>? groups = null) =>
         new(name, Path.GetFileNameWithoutExtension(name), w, h, groups ?? [], layers, SourceFormatId: FormatId);
 
-    protected SpriteCompositionDefinition Layers(string name, JsonNode? tree, ResourceLimits limits, bool pimg)
+    protected SpriteCompositionDefinition Layers(
+        string name,
+        JsonNode? tree,
+        ResourceLimits limits,
+        bool pimg,
+        bool reverseZOrder = false,
+        bool opacityByteScale = false)
     {
         var root = tree as JsonObject;
         var list = tree as JsonArray ?? root?["layers"] as JsonArray ?? root?["layer"] as JsonArray;
@@ -38,12 +44,30 @@ public abstract class SpriteReader(string id, string display, string family, par
         var layers = new List<SpriteLayerDefinition>();
         var groups = new Dictionary<string, SpriteGroupDefinition>();
         int w = Int(root, "width", 0), h = Int(root, "height", 0), right = 1, bottom = 1, count = 0;
+        bool hasExplicitZ = false;
         void Visit(JsonArray array, string? parent)
         {
             foreach (var node in array)
             {
                 Size(++count, limits.MaxEntryCount);
                 if (node is not JsonObject row) throw new InvalidDataException("Invalid layer.");
+                if (parent is null &&
+                    NonEmptyField(row, "layer_id") is null &&
+                    NonEmptyField(row, "id") is null &&
+                    NonEmptyField(row, "name") is null &&
+                    NonEmptyField(row, "layerFilename") is null &&
+                    NonEmptyField(row, "layer_filename") is null &&
+                    NonEmptyField(row, "source") is null &&
+                    NonEmptyField(row, "file") is null &&
+                    NonEmptyField(row, "filename") is null &&
+                    NonEmptyField(row, "storage") is null &&
+                    row["layers"] is null &&
+                    (row["width"] is not null || row["height"] is not null))
+                {
+                    if (w == 0 && row["width"] is not null) w = Int(row, "width", 0);
+                    if (h == 0 && row["height"] is not null) h = Int(row, "height", 0);
+                    continue;
+                }
                 string id = Field(row, "layer_id") ?? Field(row, "id") ?? count.ToString();
                 string title = Field(row, "name") ?? id;
                 string? group = Field(row, "group_layer_id") ?? Field(row, "group") ?? parent;
@@ -54,20 +78,27 @@ public abstract class SpriteReader(string id, string display, string family, par
                     if (row["layers"] is JsonArray children) Visit(children, id);
                     continue;
                 }
+                if (type >= 3) continue;
                 if (group is "-1" or "") group = null;
                 if (group != null) groups.TryAdd(group, new(group, group));
                 int x = Int(row, "left", Int(row, "x", 0)), y = Int(row, "top", Int(row, "y", 0));
                 int width = Int(row, "width", 1), height = Int(row, "height", 1);
+                Require(width >= 0 && height >= 0);
+                if (width == 0 || height == 0) continue;
                 Pixels(width, height, limits);
                 right = Math.Max(right, checked(x + width));
                 bottom = Math.Max(bottom, checked(y + height));
-                string? source = Field(row, "source") ?? Field(row, "file") ?? Field(row, "filename") ?? Field(row, "storage");
+                string? source = NonEmptyField(row, "source") ?? NonEmptyField(row, "file") ??
+                                 NonEmptyField(row, "filename") ?? NonEmptyField(row, "storage") ??
+                                 NonEmptyField(row, "layerFilename") ?? NonEmptyField(row, "layer_filename");
                 source ??= pimg || row["layer_id"] != null ? $"{stem}_{id}.png" : title;
                 string visible = Field(row, "visible") ?? "1";
                 float opacity = float.Parse(Field(row, "opacity") ?? "255", CultureInfo.InvariantCulture);
                 Require(opacity is >= 0 and <= 255 && visible is "0" or "1" or "true" or "false");
+                float normalizedOpacity = pimg || opacityByteScale || opacity > 1 ? opacity / 255f : opacity;
+                if (row["z"] is not null) hasExplicitZ = true;
                 layers.Add(new(id, title, source, x, y, Int(row, "z", layers.Count), visible is "1" or "true",
-                    pimg || opacity > 1 ? opacity / 255 : opacity, GroupId: group,
+                    normalizedOpacity, GroupId: group,
                     Metadata: new Dictionary<string, string>
                     {
                         ["width"] = width.ToString(), ["height"] = height.ToString(), ["layer_type"] = type.ToString()
@@ -75,11 +106,30 @@ public abstract class SpriteReader(string id, string display, string family, par
             }
         }
         Visit(list, null);
+        if (reverseZOrder && !hasExplicitZ && layers.Count > 1)
+        {
+            for (int i = 0; i < layers.Count; i++)
+                layers[i] = layers[i] with { ZIndex = layers.Count - 1 - i };
+        }
         return Definition(name, w == 0 ? right : w, h == 0 ? bottom : h, layers, groups.Values.ToList());
     }
 
-    private static int Int(JsonObject? row, string key, int fallback) =>
-        Field(row, key) is string s ? int.Parse(s, CultureInfo.InvariantCulture) : fallback;
+    private static int Int(JsonObject? row, string key, int fallback)
+    {
+        if (row?[key] is not JsonValue value) return fallback;
+        if (value.TryGetValue<int>(out int intValue)) return intValue;
+        if (value.TryGetValue<long>(out long longValue)) return checked((int)longValue);
+        if (value.TryGetValue<double>(out double doubleValue))
+        {
+            Require(double.IsFinite(doubleValue) && Math.Truncate(doubleValue) == doubleValue &&
+                    doubleValue >= int.MinValue && doubleValue <= int.MaxValue, "Invalid integer field.");
+            return (int)doubleValue;
+        }
+        return int.Parse(value.ToString(), CultureInfo.InvariantCulture);
+    }
+
+    private static string? NonEmptyField(JsonObject? row, string key) =>
+        Field(row, key) is { Length: > 0 } value ? value : null;
 
     private static string? Field(JsonObject? row, string key)
     {
@@ -91,6 +141,17 @@ public abstract class SpriteReader(string id, string display, string family, par
     protected static string Text(IBinarySource s, long max, bool probe = false)
     {
         var bytes = Bytes(s, 0, probe ? Math.Min(s.Length, max) : s.Length, max);
+        if (KirikiriTextWrapper.HasHeader(bytes))
+        {
+            long maxProbeRead = Math.Min(max * 16L, 2L * 1024 * 1024);
+            if (probe && bytes[2] == 2 && bytes.Length < s.Length && s.Length <= maxProbeRead)
+                bytes = Bytes(s, 0, s.Length, maxProbeRead);
+            long maxDecoded = probe
+                ? KirikiriTextWrapper.MaxUncompressedBytes
+                : Math.Min(max, KirikiriTextWrapper.MaxUncompressedBytes);
+            if (KirikiriTextWrapper.TryDecodeText(bytes, out string unwrapped, out _, maxDecoded, allowTruncatedStream: probe))
+                return unwrapped;
+        }
         if (bytes.AsSpan().StartsWith(Encoding.Unicode.Preamble)) return Wide.GetString(bytes, 2, bytes.Length - 2);
         try { return Utf8.GetString(bytes).TrimStart('\ufeff'); }
         catch (DecoderFallbackException) { return Sjis.GetString(bytes); }
@@ -134,9 +195,12 @@ public sealed class PnaSpriteMetadataReader() : FrameReader("metadata.advhd.pna"
 
 public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fgimage", "fgimage", "Kirikiri", ".txt", ".sinfo", ".json", ".pbd")
 {
+    private static bool IsBinaryPbd(IBinarySource s) =>
+        Magic(s, "TJS/ns0\0"u8) || Magic(s, "TJS/4s0\0"u8);
+
     protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
     {
-        if (Magic(s, "KBAD100\0"u8)) return true;
+        if (Magic(s, "KBAD100\0"u8) || IsBinaryPbd(s)) return true;
         if (!Extension(name)) return false;
         string text = Text(s, limits.MaxProbeBytes, true).TrimStart();
         if (text.StartsWith('{') || text.StartsWith('['))
@@ -153,6 +217,15 @@ public sealed class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fg
         var limits = c.Limits;
         if (Magic(s, "KBAD100\0"u8))
             return ValueTask.FromResult(Layers(name, Pbd.Read(s, limits), limits, false));
+        if (IsBinaryPbd(s))
+        {
+            byte[] raw = Bytes(s, 0, s.Length, limits.MaxMetadataBytes);
+            Require(PbdDecoder.TryDecode(raw, out byte[] plain), "Invalid Kirikiri PBD stream.");
+            int nodeLimit = (int)Math.Min(1_000_000L, Math.Max(4096L, (long)limits.MaxEntryCount * 32));
+            Require(PbdDecoder.TryReadJson(plain, nodeLimit, out JsonNode? tree) && tree is not null,
+                "Invalid Kirikiri PBD value tree.");
+            return ValueTask.FromResult(Layers(name, tree, limits, pimg: false, reverseZOrder: true, opacityByteScale: true));
+        }
         string text = Text(s, limits.MaxMetadataBytes).TrimStart(' ', '\r', '\n');
         if (text.StartsWith('{') || text.StartsWith('['))
             return ValueTask.FromResult(Layers(name, JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }), limits, false));

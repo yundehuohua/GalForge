@@ -9,7 +9,7 @@ using GalForge.Studio;
 
 namespace GalForge.App.Services;
 
-internal sealed record ImportedLayer(string Key, string Name, int Width, int Height, int X = 0, int Y = 0);
+internal sealed record ImportedLayer(string Key, string Name, int Width, int Height, int X = 0, int Y = 0, int CanvasWidth = 0, int CanvasHeight = 0);
 
 /// <summary>One import, staged off the UI thread until the editor accepts its revision.</summary>
 internal sealed class StudioImport
@@ -57,7 +57,7 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
     }
 
     private static readonly string[] CompanionImageExtensions = [".tlg", ".png", ".webp", ".bmp", ".jpg", ".jpeg"];
-    private static readonly string[] SiblingMetadataExtensions = [".txt", ".sinfo", ".pbd", ".json"];
+    private static readonly string[] SiblingMetadataExtensions = [".pbd", ".txt", ".sinfo", ".json"];
 
     public async Task<StudioImport> ReadSelectionAsync(
         VirtualFileSystem vfs, IReadOnlyList<VfsNode> nodes, OperationContext context)
@@ -183,6 +183,8 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         }
 
         var layers = single ? new List<SpriteLayerDefinition>(set.Images.Count) : null;
+        int canvasW = Math.Max(1, Math.Max(set.CanvasWidth ?? set.Images[0].Width, offsetOverride?.CanvasW ?? 0));
+        int canvasH = Math.Max(1, Math.Max(set.CanvasHeight ?? set.Images[0].Height, offsetOverride?.CanvasH ?? 0));
         for (int i = 0; i < set.Images.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -196,21 +198,20 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
                 layers.Add(new($"layer_{i}", name, key, ox, oy, i, true));
             else
                 result.Layers.Add(new(key, set.Images.Count == 1 ? node.Name : name,
-                    frame.Width, frame.Height, ox, oy));
+                    frame.Width, frame.Height, ox, oy, canvasW, canvasH));
         }
 
         if (layers is not { Count: > 0 }) return;
         result.IsDecodedImage = true;
-        int width = Math.Max(1, Math.Max(set.CanvasWidth ?? set.Images[0].Width, offsetOverride?.CanvasW ?? 0));
-        int height = Math.Max(1, Math.Max(set.CanvasHeight ?? set.Images[0].Height, offsetOverride?.CanvasH ?? 0));
         if (layers.Count == 1)
         {
             var layer = layers[0];
-            result.Layers.Add(new(layer.SourceRef, layer.DisplayName, width, height, layer.OffsetX, layer.OffsetY));
+            result.Layers.Add(new(layer.SourceRef, layer.DisplayName,
+                set.Images[0].Width, set.Images[0].Height, layer.OffsetX, layer.OffsetY, canvasW, canvasH));
         }
         else
         {
-            result.Composition = new("studio-active", node.Name, width, height, [], layers);
+            result.Composition = new("studio-active", node.Name, canvasW, canvasH, [], layers);
         }
     }
 
@@ -279,6 +280,7 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         {
             string currentExt = Path.GetExtension(resolvedPath);
             string withoutExt = Path.ChangeExtension(resolvedPath, null);
+            bool knownImageExt = CompanionImageExtensions.Contains(currentExt, StringComparer.OrdinalIgnoreCase);
             foreach (string altExt in CompanionImageExtensions)
             {
                 if (string.Equals(altExt, currentExt, StringComparison.OrdinalIgnoreCase)) continue;
@@ -290,6 +292,18 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
                     opened = altAttempt;
                     resolvedPath = candidate;
                     break;
+                }
+                if (!knownImageExt && currentExt.Length > 0)
+                {
+                    ctx.CancellationToken.ThrowIfCancellationRequested();
+                    string appended = resolvedPath + altExt;
+                    var appendAttempt = await ctx.CompanionResolver.TryOpenCompanionAsync(appended, ctx).ConfigureAwait(false);
+                    if (appendAttempt.IsSuccess)
+                    {
+                        opened = appendAttempt;
+                        resolvedPath = appended;
+                        break;
+                    }
                 }
             }
         }

@@ -987,11 +987,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".pmf" or ".psmf" or ".thp" or ".mjp" or ".mjpg" or ".mjpeg" or ".smk" or ".fli" or ".flc"
                 or ".y4m" or ".ivf" or ".nsv"
                 => ArchiveEntryCapabilities.PreviewVideo,
-            ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua"
+            ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua" or ".csv"
                 => ArchiveEntryCapabilities.PreviewText,
             ".c24" or ".c25" or ".cp3" or ".raw" => ArchiveEntryCapabilities.PreviewImage | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
             ".koe" => ArchiveEntryCapabilities.PreviewAudio | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
-            ".pimg" or ".pbd" => ArchiveEntryCapabilities.SpriteMetadata | ArchiveEntryCapabilities.PreviewImage,
+            ".pimg" => ArchiveEntryCapabilities.SpriteMetadata | ArchiveEntryCapabilities.PreviewImage,
+            ".pbd" => ArchiveEntryCapabilities.SpriteMetadata,
             ".xp3" or ".pfs" or ".arc" or ".int" or ".pck" or ".ovk" or ".lpk" or ".asar" or ".rpa" or ".bundle" or ".unity3d" or ".assets"
                 or ".npa" or ".npk" or ".alf" or ".aai" or ".cpk" or ".g2" or ".lib" or ".cpn" or ".rgssad" or ".rgss2a" or ".rgss3a"
                 or ".gan" or ".moc" or ".moc3" or ".utoc" or ".pak"

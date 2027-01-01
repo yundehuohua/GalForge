@@ -176,4 +176,99 @@ public sealed class PreviewPipelineTests(ViewModelHost host)
 
         public void Dispose() => Disposed.TrySetResult();
     }
+
+    [Fact]
+    public Task PbdIsClassifiedAsSpriteMetadataAndPreviewsLayerTable() => host.Run(async (vm, dir) =>
+    {
+        byte[] pbd = BuildNs0Pbd(
+            1920, 1080,
+            (1, "logo", "title_logo", 0, 0, 1920, 1080),
+            (2, "bg0", "title_bg0", 0, 0, 1920, 1080));
+        string file = Path.Combine(dir, "title_bg0_logo.pbd");
+        await File.WriteAllBytesAsync(file, pbd);
+        Assert.True(await vm.OpenPathAsync(file));
+        var node = Assert.Single(vm.VisibleEntries);
+        Assert.True(node.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata));
+        Assert.False(node.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewImage));
+        Assert.Equal("立绘元数据", GalForge.App.Presentation.UiFormat.KindLabel(node));
+        Assert.True(GalForge.App.Presentation.UiFormat.CanSendToStudio(node));
+
+        await ViewModelHost.WaitForPreview(vm);
+        Assert.Equal(InspectorState.Text, vm.InspectorState);
+        Assert.Contains("1920 × 1080", vm.PreviewText);
+        Assert.Contains("title_logo", vm.PreviewText);
+        Assert.Contains("title_bg0", vm.PreviewText);
+    });
+
+    [Fact]
+    public Task KirikiriMode1CsvPreviewsAsDecodedText() => host.Run(async (vm, dir) =>
+    {
+        const string csv = "name,x,y\r\nhero,321,319\r\n";
+        byte[] wrapped = WrapKirikiriMode1(csv);
+        string file = Path.Combine(dir, "facezoom.csv");
+        await File.WriteAllBytesAsync(file, wrapped);
+        Assert.True(await vm.OpenPathAsync(file));
+        await ViewModelHost.WaitForPreview(vm);
+        Assert.Equal(InspectorState.Text, vm.InspectorState);
+        Assert.Contains("hero,321,319", vm.PreviewText);
+    });
+
+    internal static byte[] BuildNs0Pbd(int canvasW, int canvasH,
+        params (int Id, string Name, string LayerFilename, int Left, int Top, int Width, int Height)[] layers)
+    {
+        static byte[] StrBody(string value) =>
+            [.. BitConverter.GetBytes((uint)value.Length), .. Encoding.Unicode.GetBytes(value)];
+        static byte[] IntVal(long value)
+        {
+            byte[] buf = new byte[10];
+            buf[0] = 4;
+            BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(2, 8), value);
+            return buf;
+        }
+        static byte[] StrVal(string value) => [2, 0, .. StrBody(value)];
+        static byte[] Dict(params (string Key, byte[] Value)[] entries)
+        {
+            using var ms = new MemoryStream();
+            ms.Write([0xC1, 0]);
+            ms.Write(BitConverter.GetBytes((uint)entries.Length));
+            foreach (var (k, v) in entries) { ms.Write(StrBody(k)); ms.Write(v); }
+            return ms.ToArray();
+        }
+
+        using var arr = new MemoryStream();
+        arr.Write([0x81, 0]);
+        arr.Write(BitConverter.GetBytes((uint)(layers.Length + 1)));
+        arr.Write(Dict(("width", IntVal(canvasW)), ("height", IntVal(canvasH))));
+        foreach (var layer in layers)
+        {
+            arr.Write(Dict(
+                ("layer_id", IntVal(layer.Id)),
+                ("name", StrVal(layer.Name)),
+                ("layerFilename", StrVal(layer.LayerFilename)),
+                ("left", IntVal(layer.Left)),
+                ("top", IntVal(layer.Top)),
+                ("width", IntVal(layer.Width)),
+                ("height", IntVal(layer.Height)),
+                ("opacity", IntVal(255)),
+                ("visible", IntVal(1)),
+                ("layer_type", IntVal(0)),
+                ("type", IntVal(2))));
+        }
+        return [.. "TJS/ns0\0"u8, .. "TJS\0\0\0\0\0"u8, .. arr.ToArray()];
+    }
+
+    internal static byte[] WrapKirikiriMode1(string text)
+    {
+        byte[] utf16 = Encoding.Unicode.GetBytes(text);
+        byte[] output = new byte[5 + utf16.Length];
+        output[0] = 0xFE; output[1] = 0xFE; output[2] = 1; output[3] = 0xFF; output[4] = 0xFE;
+        for (int i = 0; i < utf16.Length; i += 2)
+        {
+            ushort value = (ushort)(utf16[i] | (utf16[i + 1] << 8));
+            value = (ushort)(((value & 0xAAAA) >> 1) | ((value & 0x5555) << 1));
+            output[5 + i] = (byte)value;
+            output[5 + i + 1] = (byte)(value >> 8);
+        }
+        return output;
+    }
 }

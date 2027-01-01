@@ -118,8 +118,8 @@ public sealed partial class MainWindowViewModel
                 if (result.IsDecodedImage) _studio.ImageCache.TryAdd(item.Key, result.Assets[item.Key]);
                 else _studio.ImageCache[item.Key] = result.Assets[item.Key];
 
-                int requiredW = Math.Clamp(Math.Max(item.Width, (int)Math.Clamp((long)item.X + item.Width, 1L, 16384L)), 1, 16384);
-                int requiredH = Math.Clamp(Math.Max(item.Height, (int)Math.Clamp((long)item.Y + item.Height, 1L, 16384L)), 1, 16384);
+                int requiredW = Math.Clamp(Math.Max(Math.Max(item.Width, item.CanvasWidth), (int)Math.Clamp((long)item.X + item.Width, 1L, 16384L)), 1, 16384);
+                int requiredH = Math.Clamp(Math.Max(Math.Max(item.Height, item.CanvasHeight), (int)Math.Clamp((long)item.Y + item.Height, 1L, 16384L)), 1, 16384);
                 if (StudioLayers.Count == 0)
                 {
                     SetCanvasSize(requiredW, requiredH);

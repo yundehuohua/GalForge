@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
+using System.Text.Json.Nodes;
 using Org.BouncyCastle.Crypto.Digests;
 
 namespace GalForge.Engines.Classic;
@@ -79,6 +80,26 @@ internal static class PbdDecoder
                                        or OverflowException or IndexOutOfRangeException)
         {
             layerIds = [];
+            return false;
+        }
+    }
+
+    public static bool TryReadJson(
+        ReadOnlySpan<byte> plain,
+        int maxNodes,
+        out JsonNode? root)
+    {
+        root = null;
+        try
+        {
+            var reader = new ValueReader(plain, Math.Clamp(maxNodes, 64, 1_000_000));
+            root = reader.ReadNode(depth: 0);
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or ArgumentException
+                                       or OverflowException or IndexOutOfRangeException)
+        {
+            root = null;
             return false;
         }
     }
@@ -349,28 +370,40 @@ internal static class PbdDecoder
     {
         private const int MaxDepth = 64;
         private const int MaxNodes = 1_000_000;
-        private const int MaxStringUnits = 4096;
+        private const int MaxStringUnits = 65_536;
         private const int MaxContainerItems = 1_000_000;
 
         private readonly ReadOnlySpan<byte> _data;
+        private readonly int _maxNodes;
         private int _position;
         private int _nodes;
 
-        public ValueReader(ReadOnlySpan<byte> data) => _data = data;
+        public ValueReader(ReadOnlySpan<byte> data, int maxNodes = MaxNodes)
+        {
+            _data = data;
+            _maxNodes = maxNodes;
+        }
 
         public void ReadValue(List<int> layerIds, int depth)
         {
-            if (depth > MaxDepth || ++_nodes > MaxNodes)
+            if (depth > MaxDepth || ++_nodes > _maxNodes)
                 throw new InvalidDataException("PBD value tree exceeds safety limits.");
             byte type = ReadByte();
             Skip(1);
             switch (type)
             {
                 case 0:
+                case 1:
                     return;
                 case 2:
                     ReadString();
                     return;
+                case 3:
+                {
+                    int length = ReadCount();
+                    Skip(length);
+                    return;
+                }
                 case 4:
                     ReadInt64();
                     return;
@@ -403,6 +436,56 @@ internal static class PbdDecoder
                         }
                     }
                     return;
+                }
+                default:
+                    throw new InvalidDataException($"Unsupported PBD value type 0x{type:X2}.");
+            }
+        }
+
+        public JsonNode? ReadNode(int depth)
+        {
+            if (depth > MaxDepth || ++_nodes > _maxNodes)
+                throw new InvalidDataException("PBD value tree exceeds safety limits.");
+            byte type = ReadByte();
+            Skip(1);
+            switch (type)
+            {
+                case 0:
+                case 1:
+                    return null;
+                case 2:
+                    return JsonValue.Create(ReadString());
+                case 3:
+                {
+                    int length = ReadCount();
+                    Skip(length);
+                    return null;
+                }
+                case 4:
+                    return JsonValue.Create(ReadInt64());
+                case 5:
+                {
+                    double value = ReadDouble();
+                    return double.IsFinite(value) ? JsonValue.Create(value) : null;
+                }
+                case 0x81:
+                {
+                    int count = ReadCount();
+                    var array = new JsonArray();
+                    for (int index = 0; index < count; index++)
+                        array.Add(ReadNode(depth + 1));
+                    return array;
+                }
+                case 0xC1:
+                {
+                    int count = ReadCount();
+                    var obj = new JsonObject();
+                    for (int index = 0; index < count; index++)
+                    {
+                        string key = ReadString();
+                        obj[key] = ReadNode(depth + 1);
+                    }
+                    return obj;
                 }
                 default:
                     throw new InvalidDataException($"Unsupported PBD value type 0x{type:X2}.");
@@ -451,6 +534,14 @@ internal static class PbdDecoder
         {
             if (_position + 8 > _data.Length) throw new InvalidDataException("PBD value stream is truncated.");
             long value = BinaryPrimitives.ReadInt64LittleEndian(_data.Slice(_position, 8));
+            _position += 8;
+            return value;
+        }
+
+        private double ReadDouble()
+        {
+            if (_position + 8 > _data.Length) throw new InvalidDataException("PBD value stream is truncated.");
+            double value = BinaryPrimitives.ReadDoubleLittleEndian(_data.Slice(_position, 8));
             _position += 8;
             return value;
         }

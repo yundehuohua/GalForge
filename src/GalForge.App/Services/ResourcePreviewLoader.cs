@@ -6,6 +6,7 @@ using GalForge.Core.Archives;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
+using GalForge.Core.Studio;
 using GalForge.Core.Vfs;
 using SkiaSharp;
 
@@ -147,7 +148,7 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         }
 
         if ((node.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 ||
-            ext is ".txt" or ".json" or ".ks" or ".xml" or ".ini" or ".ast" or ".ipt" or ".sinfo" or ".rpy")
+            ext is ".txt" or ".json" or ".ks" or ".xml" or ".ini" or ".ast" or ".ipt" or ".sinfo" or ".rpy" or ".csv")
         {
             int length = (int)Math.Min(source.Length, TextLimit);
             bool truncated = source.Length > length;
@@ -159,6 +160,16 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
 
         if (video is not null)
             return new ResourcePreview.Video(video);
+
+        if (registry.MatchSpriteMetadata(node.Name, source, ctx.Limits) is { } metadata)
+        {
+            var parsed = await metadata.Reader.ReadAsync(node.Name, source, ctx).ConfigureAwait(false);
+            ct.ThrowIfCancellationRequested();
+            if (parsed.IsSuccess && parsed.Value.Count > 0)
+                return PrepareSpriteMetadata(node, metadata.Reader, parsed.Value[0]);
+            diagnostic ??= parsed.Error!;
+            note ??= $"立绘元数据解析提示：{parsed.Error!.Message}";
+        }
 
         int peek = (int)Math.Min(source.Length, 512);
         var head = await ReadPrefixAsync(source, prefix, read, peek, ct).ConfigureAwait(false);
@@ -294,6 +305,48 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
             ? $"{UiFormat.Size(bytes.Length)} 解码后" : UiFormat.Size(node.Size);
         return new(text, $"{node.Name} · {decoded.DisplayFormat} · {size}", truncated,
             truncated ? $"仅预览解码后前 {end:N0} 个字符，请解包获取完整文本" : null);
+    }
+
+    private static ResourcePreview.Text PrepareSpriteMetadata(
+        VfsNode node, ISpriteMetadataReader reader, SpriteCompositionDefinition def)
+    {
+        const int MaxPreviewLayers = 500;
+        var ordered = def.Layers.OrderBy(l => l.ZIndex).ToArray();
+        bool truncated = ordered.Length > MaxPreviewLayers;
+        int shown = Math.Min(ordered.Length, MaxPreviewLayers);
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"立绘元数据 · {reader.DisplayName} ({reader.FormatId})");
+        sb.AppendLine($"画布尺寸：{def.CanvasWidth} × {def.CanvasHeight}");
+        sb.AppendLine($"图层数量：{def.Layers.Count} · 分组数量：{def.Groups.Count}");
+        sb.AppendLine("提示：点击右下角「送入立绘合成」可按此元数据坐标自动拼合立绘。");
+        sb.AppendLine();
+        sb.AppendLine("#\tID\t名称\t偏移(X,Y)\t尺寸\t可见\t不透明度\t分组\t引用资源");
+        for (int i = 0; i < shown; i++)
+        {
+            var layer = ordered[i];
+            string dims = layer.Metadata is not null &&
+                          layer.Metadata.TryGetValue("width", out string? lw) &&
+                          layer.Metadata.TryGetValue("height", out string? lh)
+                ? $"{lw}×{lh}"
+                : "—";
+            string vis = layer.Visible ? "是" : "否";
+            string opacity = $"{Math.Clamp(layer.Opacity, 0f, 1f) * 100f:0}%";
+            string group = layer.GroupId ?? "—";
+            sb.Append(i + 1).Append('\t')
+                .Append(layer.LayerId).Append('\t')
+                .Append(layer.DisplayName).Append('\t')
+                .Append('(').Append(layer.OffsetX).Append(',').Append(layer.OffsetY).Append(')').Append('\t')
+                .Append(dims).Append('\t')
+                .Append(vis).Append('\t')
+                .Append(opacity).Append('\t')
+                .Append(group).Append('\t')
+                .AppendLine(layer.SourceRef);
+        }
+
+        string info = $"{node.Name} · 立绘元数据 ({reader.DisplayName}) · {def.CanvasWidth}×{def.CanvasHeight} · {def.Layers.Count} 层";
+        string? note = truncated ? $"仅预览前 {MaxPreviewLayers} 层（共 {def.Layers.Count} 层），点击「送入立绘合成」可加载全部图层。" : null;
+        return new(sb.ToString(), info, truncated, note);
     }
 
     internal static string DecodeText(ReadOnlyMemory<byte> bytes, bool truncated, out string encodingName)

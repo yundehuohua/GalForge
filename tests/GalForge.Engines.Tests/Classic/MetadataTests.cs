@@ -214,4 +214,262 @@ public class MetadataTests
         Assert.Equal(321, set.Images[0].OffsetX);
         Assert.Equal(319, set.Images[0].OffsetY);
     }
+
+    [Fact]
+    public async Task Ns0PbdWithCanvasHeaderAndLayerFilename()
+    {
+        byte[] payload = PbdArray(
+            PbdDict(("height", PbdInt(1080)), ("width", PbdInt(1920))),
+            PbdDict(
+                ("height", PbdInt(1080)),
+                ("layerFilename", PbdStr("title_logo")),
+                ("layer_id", PbdInt(1)),
+                ("layer_type", PbdInt(0)),
+                ("left", PbdInt(0)),
+                ("name", PbdStr("logo")),
+                ("opacity", PbdInt(255)),
+                ("top", PbdInt(0)),
+                ("type", PbdInt(2)),
+                ("visible", PbdInt(1)),
+                ("width", PbdInt(1920))),
+            PbdDict(
+                ("height", PbdInt(1080)),
+                ("layerFilename", PbdStr("title_bg0")),
+                ("layer_id", PbdInt(2)),
+                ("layer_type", PbdInt(0)),
+                ("left", PbdInt(0)),
+                ("name", PbdStr("bg0")),
+                ("opacity", PbdInt(255)),
+                ("top", PbdInt(0)),
+                ("type", PbdInt(2)),
+                ("visible", PbdInt(1)),
+                ("width", PbdInt(1920))));
+        byte[] pbd = WrapNs0(payload);
+
+        var reader = new KrkrFgimageMetadataReader();
+        var sprite = await Read(reader, "title_bg0_logo.pbd", pbd);
+        Assert.Equal((1920, 1080), (sprite.CanvasWidth, sprite.CanvasHeight));
+        Assert.Equal(2, sprite.Layers.Count);
+
+        var logo = sprite.Layers.Single(l => l.DisplayName == "logo");
+        var bg = sprite.Layers.Single(l => l.DisplayName == "bg0");
+        Assert.Equal("title_logo", logo.SourceRef);
+        Assert.Equal("title_bg0", bg.SourceRef);
+        Assert.True(logo.ZIndex > bg.ZIndex);
+        Assert.Equal(1f, logo.Opacity);
+        Assert.True(logo.Visible);
+    }
+
+    [Fact]
+    public async Task Ns0PbdWithFoldersZeroSizedLayerAndExtraTypes()
+    {
+        byte[] payload = PbdArray(
+            PbdDict(("width", PbdInt(400)), ("height", PbdInt(600))),
+            PbdDict(
+                ("layer_id", PbdInt(10)),
+                ("name", PbdStr("folder")),
+                ("layer_type", PbdInt(2))),
+            PbdDict(
+                ("layer_id", PbdInt(11)),
+                ("name", PbdStr("empty")),
+                ("layer_type", PbdInt(0)),
+                ("width", PbdInt(0)),
+                ("height", PbdInt(0))),
+            PbdDict(
+                ("layer_id", PbdInt(12)),
+                ("name", PbdStr("adjust")),
+                ("layer_type", PbdInt(3)),
+                ("width", PbdInt(100)),
+                ("height", PbdInt(100))),
+            PbdDict(
+                ("layer_id", PbdInt(13)),
+                ("group_layer_id", PbdInt(10)),
+                ("name", PbdStr("face")),
+                ("layer_type", PbdInt(0)),
+                ("left", PbdInt(-12)),
+                ("top", PbdInt(34)),
+                ("width", PbdInt(80)),
+                ("height", PbdInt(60)),
+                ("opacity", PbdInt(1)),
+                ("visible", PbdInt(0)),
+                ("octet_data", PbdOctet([1, 2, 3, 4])),
+                ("scale", PbdDouble(1.25)),
+                ("empty_void", [0, 0]),
+                ("null_obj", [1, 0])),
+            PbdDict(
+                ("layer_id", PbdInt(14)),
+                ("name", PbdStr("body")),
+                ("layer_type", PbdInt(0)),
+                ("left", PbdInt(20)),
+                ("top", PbdInt(10)),
+                ("width", PbdInt(120)),
+                ("height", PbdInt(300)),
+                ("opacity", PbdInt(255)),
+                ("visible", PbdInt(1))));
+
+        var sprite = await Read(new KrkrFgimageMetadataReader(), "actor.pbd", WrapNs0(payload));
+        Assert.Equal((400, 600), (sprite.CanvasWidth, sprite.CanvasHeight));
+        Assert.Equal("10", Assert.Single(sprite.Groups).GroupId);
+        Assert.Equal(2, sprite.Layers.Count);
+
+        var face = sprite.Layers.Single(l => l.DisplayName == "face");
+        var body = sprite.Layers.Single(l => l.DisplayName == "body");
+        Assert.Equal("10", face.GroupId);
+        Assert.Equal((-12, 34), (face.OffsetX, face.OffsetY));
+        Assert.False(face.Visible);
+        Assert.Equal(1f / 255f, face.Opacity, precision: 5);
+        Assert.True(face.ZIndex > body.ZIndex);
+        Assert.Equal((20, 10), (body.OffsetX, body.OffsetY));
+        Assert.Equal(1f, body.Opacity);
+    }
+
+    [Fact]
+    public async Task FourS0PbdIsParsedAsSpriteMetadata()
+    {
+        byte[] payload = PbdArray(
+            PbdDict(("width", PbdInt(320)), ("height", PbdInt(240))),
+            PbdDict(
+                ("layer_id", PbdInt(7)),
+                ("name", PbdStr("sprite")),
+                ("layerFilename", PbdStr("hero_7")),
+                ("left", PbdInt(15)),
+                ("top", PbdInt(25)),
+                ("width", PbdInt(64)),
+                ("height", PbdInt(96)),
+                ("opacity", PbdInt(200)),
+                ("visible", PbdInt(1)),
+                ("layer_type", PbdInt(0))));
+
+        var sprite = await Read(new KrkrFgimageMetadataReader(), "hero.pbd", WrapFourS0(payload));
+        Assert.Equal((320, 240), (sprite.CanvasWidth, sprite.CanvasHeight));
+        var layer = Assert.Single(sprite.Layers);
+        Assert.Equal("hero_7", layer.SourceRef);
+        Assert.Equal((15, 25), (layer.OffsetX, layer.OffsetY));
+        Assert.Equal(200f / 255f, layer.Opacity, precision: 5);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task KirikiriObfuscatedSinfoMetadata(byte mode)
+    {
+        const string tsv = "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\n0\tbody\t12\t34\t100\t200\t8818\n";
+        byte[] wrapped = WrapKirikiriText(tsv, mode);
+        var sprite = await Read(new KrkrFgimageMetadataReader(), "hero.sinfo", wrapped);
+        var layer = Assert.Single(sprite.Layers);
+        Assert.Equal("hero_8818.png", layer.SourceRef);
+        Assert.Equal((12, 34), (layer.OffsetX, layer.OffsetY));
+        Assert.Equal((112, 234), (sprite.CanvasWidth, sprite.CanvasHeight));
+    }
+
+    private static byte[] WrapNs0(byte[] payload) =>
+        [.. "TJS/ns0\0"u8, .. "TJS\0\0\0\0\0"u8, .. payload];
+
+    private static byte[] WrapFourS0(byte[] payload)
+    {
+        using var frame = new MemoryStream();
+        int offset = 0;
+        while (offset < payload.Length)
+        {
+            int chunk = Math.Min(payload.Length - offset, 60000);
+            using var block = new MemoryStream();
+            if (chunk < 15)
+            {
+                block.WriteByte((byte)(chunk << 4));
+            }
+            else
+            {
+                block.WriteByte(0xF0);
+                int rem = chunk - 15;
+                while (rem >= 255)
+                {
+                    block.WriteByte(255);
+                    rem -= 255;
+                }
+                block.WriteByte((byte)rem);
+            }
+            block.Write(payload, offset, chunk);
+            byte[] blockBytes = block.ToArray();
+            frame.Write(BitConverter.GetBytes((ushort)blockBytes.Length));
+            frame.Write(blockBytes);
+            offset += chunk;
+        }
+        frame.Write([0, 0]);
+        return [.. "TJS/4s0\0"u8, 0, 0, 0, 0, 0, 0, 0, 0, .. frame.ToArray()];
+    }
+
+    private static byte[] PbdInt(long value)
+    {
+        byte[] buf = new byte[10];
+        buf[0] = 4;
+        System.Buffers.Binary.BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(2, 8), value);
+        return buf;
+    }
+
+    private static byte[] PbdDouble(double value)
+    {
+        byte[] buf = new byte[10];
+        buf[0] = 5;
+        System.Buffers.Binary.BinaryPrimitives.WriteDoubleLittleEndian(buf.AsSpan(2, 8), value);
+        return buf;
+    }
+
+    private static byte[] PbdStr(string value) =>
+        [2, 0, .. BitConverter.GetBytes((uint)value.Length), .. Encoding.Unicode.GetBytes(value)];
+
+    private static byte[] PbdStrBody(string value) =>
+        [.. BitConverter.GetBytes((uint)value.Length), .. Encoding.Unicode.GetBytes(value)];
+
+    private static byte[] PbdOctet(byte[] data) =>
+        [3, 0, .. BitConverter.GetBytes((uint)data.Length), .. data];
+
+    private static byte[] PbdArray(params byte[][] items)
+    {
+        using var ms = new MemoryStream();
+        ms.Write([0x81, 0]);
+        ms.Write(BitConverter.GetBytes((uint)items.Length));
+        foreach (byte[] item in items) ms.Write(item);
+        return ms.ToArray();
+    }
+
+    private static byte[] PbdDict(params (string Key, byte[] Value)[] entries)
+    {
+        using var ms = new MemoryStream();
+        ms.Write([0xC1, 0]);
+        ms.Write(BitConverter.GetBytes((uint)entries.Length));
+        foreach (var (key, value) in entries)
+        {
+            ms.Write(PbdStrBody(key));
+            ms.Write(value);
+        }
+        return ms.ToArray();
+    }
+
+    private static byte[] WrapKirikiriText(string text, byte mode)
+    {
+        byte[] utf16 = Encoding.Unicode.GetBytes(text);
+        if (mode is 0 or 1)
+        {
+            byte[] output = new byte[5 + utf16.Length];
+            output[0] = 0xFE; output[1] = 0xFE; output[2] = mode; output[3] = 0xFF; output[4] = 0xFE;
+            for (int i = 0; i < utf16.Length; i += 2)
+            {
+                ushort value = (ushort)(utf16[i] | (utf16[i + 1] << 8));
+                if (mode == 1)
+                    value = (ushort)(((value & 0xAAAA) >> 1) | ((value & 0x5555) << 1));
+                else if (value >= 0x20)
+                    value ^= (ushort)(((value & 0x00FE) << 8) ^ 1);
+                output[5 + i] = (byte)value;
+                output[5 + i + 1] = (byte)(value >> 8);
+            }
+            return output;
+        }
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            zlib.Write(utf16);
+        byte[] body = compressed.ToArray();
+        return [0xFE, 0xFE, 2, 0xFF, 0xFE, .. BitConverter.GetBytes((long)body.Length), .. BitConverter.GetBytes((long)utf16.Length), .. body];
+    }
 }

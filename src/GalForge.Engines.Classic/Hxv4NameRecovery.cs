@@ -420,58 +420,8 @@ internal static class Hxv4NameRecovery
         return control * 20 <= sample;
     }
 
-    private static byte[]? TryDecodeKiriKiriText(byte[] bytes)
-    {
-        if (bytes.Length < 5 || bytes[0] != 0xFE || bytes[1] != 0xFE ||
-            bytes[3] != 0xFF || bytes[4] != 0xFE)
-            return null;
-
-        byte mode = bytes[2];
-        if (mode is 0 or 1)
-        {
-            if ((bytes.Length - 5) % 2 != 0) return null;
-            byte[] output = new byte[bytes.Length - 3];
-            output[0] = 0xFF;
-            output[1] = 0xFE;
-            int position = 2;
-            for (int index = 5; index + 1 < bytes.Length; index += 2)
-            {
-                ushort value = (ushort)(bytes[index] | (bytes[index + 1] << 8));
-                if (mode == 1)
-                    value = (ushort)(((value & 0xAAAA) >> 1) | ((value & 0x5555) << 1));
-                else if (value >= 0x20)
-                    value ^= (ushort)(((value & 0x00FE) << 8) ^ 1);
-                output[position++] = (byte)value;
-                output[position++] = (byte)(value >> 8);
-            }
-            return output;
-        }
-
-        if (mode != 2 || bytes.Length < 21) return null;
-        long compressed = BitConverter.ToInt64(bytes, 5);
-        long uncompressed = BitConverter.ToInt64(bytes, 13);
-        if (compressed < 0 || uncompressed < 0 || uncompressed > 16 * 1024 * 1024 ||
-            21 + compressed != bytes.Length)
-            return null;
-
-        try
-        {
-            using var input = new MemoryStream(bytes, 21, bytes.Length - 21, writable: false);
-            using var zlib = new ZLibStream(input, CompressionMode.Decompress);
-            byte[] body = new byte[uncompressed];
-            zlib.ReadExactly(body);
-            if (body.Length >= 2 && body[0] == 0xFF && body[1] == 0xFE) return body;
-            byte[] output = new byte[checked(body.Length + 2)];
-            output[0] = 0xFF;
-            output[1] = 0xFE;
-            body.CopyTo(output, 2);
-            return output;
-        }
-        catch (Exception ex) when (ex is IOException or InvalidDataException or OverflowException)
-        {
-            return null;
-        }
-    }
+    private static byte[]? TryDecodeKiriKiriText(byte[] bytes) =>
+        KirikiriTextWrapper.TryDecodeToUtf16LeWithBom(bytes);
 
     private static void ApplyCompanionNameLists(RecoverySession session, OperationContext context)
     {

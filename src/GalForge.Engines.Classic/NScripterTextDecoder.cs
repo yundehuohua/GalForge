@@ -23,6 +23,14 @@ public sealed class NScripterTextDecoder()
             file.Equals("nscript.zat", StringComparison.OrdinalIgnoreCase))
             return s.Length >= 8;
 
+        int headerProbe = (int)Math.Min(s.Length, Math.Min(limits.MaxProbeBytes, 21));
+        if (headerProbe >= 5)
+        {
+            byte[] header = s.ReadBytesAt(0, headerProbe);
+            if (KirikiriTextWrapper.LooksValidHeader(header, s.Length))
+                return true;
+        }
+
         if (!Extension(name)) return false;
         string ext = Path.GetExtension(name);
         if (!ext.Equals(".scr", StringComparison.OrdinalIgnoreCase) &&
@@ -52,6 +60,21 @@ public sealed class NScripterTextDecoder()
             if (source.Length > maxBytes)
                 throw new FormatFailure(DiagnosticCode.ResourceLimitExceeded, "Script exceeds the decode budget.");
             byte[] raw = source.ReadBytesAt(0, (int)source.Length);
+            if (KirikiriTextWrapper.HasHeader(raw))
+            {
+                Require(KirikiriTextWrapper.TryDecodeText(raw, out string decodedText, out byte mode, maxBytes),
+                    "Invalid Kirikiri obfuscated text stream.");
+                var krkrMetadata = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["plainScript.kind"] = "source",
+                    ["plainScript.encoding"] = "UTF-16 LE",
+                    ["plainScript.obfuscation"] = $"kirikiri mode {mode}",
+                    ["plainScript.bytes"] = raw.Length.ToString(CultureInfo.InvariantCulture),
+                    ["plainScript.detail"] = $"Kirikiri 混淆文本（Mode {mode}，{raw.Length} 字节）"
+                };
+                return ValueTask.FromResult(Result<DecodedText>.Ok(new DecodedText(
+                    decodedText, FormatId, $"Kirikiri 混淆文本 (Mode {mode})", ".txt", null, krkrMetadata)));
+            }
 
             string file = Path.GetFileName(virtualName.Replace('\\', '/'));
             string obfuscation = "none";

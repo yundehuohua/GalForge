@@ -208,6 +208,70 @@ public sealed class ScriptTextDecoderTests
         return [.. "CatScene"u8, .. I(z.Length), .. I(decompressed.Length), .. z];
     }
 
+    [Theory]
+    [InlineData("facezoom.csv", 0)]
+    [InlineData("facezoom.csv", 1)]
+    [InlineData("hero.stand", 1)]
+    [InlineData("scene.ks", 2)]
+    public async Task NScripterDecodesKirikiriObfuscatedTextModes(string fileName, byte mode)
+    {
+        var decoder = new NScripterTextDecoder();
+        const string expected = "name,x,y,w,h\r\n傑a,321,319,128,128\r\n";
+        byte[] wrapped = WrapKirikiriText(expected, mode);
+        using var source = new MemoryBinarySource(wrapped);
+        Assert.True(decoder.Probe(fileName, source, ResourceLimits.Default).IsMatch);
+        var result = await decoder.DecodeAsync(fileName, source, OperationContext.Default);
+        Assert.True(result.IsSuccess, result.Error?.Message);
+        Assert.Equal(expected, result.Value.Text);
+        Assert.Equal($"kirikiri mode {mode}", result.Value.Metadata!["plainScript.obfuscation"]);
+        Assert.Equal("UTF-16 LE", result.Value.Metadata["plainScript.encoding"]);
+    }
+
+    [Fact]
+    public async Task NScripterRejectsCorruptKirikiriObfuscatedHeaders()
+    {
+        var decoder = new NScripterTextDecoder();
+        byte[][] invalidSamples =
+        [
+            [0xFE, 0xFE, 1, 0xFF, 0xFE, 0x41],
+            [0xFE, 0xFE, 2, 0xFF, 0xFE, 1, 0, 0, 0, 0, 0, 0, 0, 10, 0, 0, 0, 0, 0, 0, 0],
+            [0xFE, 0xFE, 3, 0xFF, 0xFE, 0x41, 0x00]
+        ];
+        foreach (byte[] sample in invalidSamples)
+        {
+            using var source = new MemoryBinarySource(sample);
+            Assert.False(decoder.Probe("bad.csv", source, ResourceLimits.Default).IsMatch);
+            Assert.False((await decoder.DecodeAsync("bad.csv", source, OperationContext.Default)).IsSuccess);
+        }
+    }
+
+    private static byte[] WrapKirikiriText(string text, byte mode)
+    {
+        byte[] utf16 = Encoding.Unicode.GetBytes(text);
+        if (mode is 0 or 1)
+        {
+            byte[] output = new byte[5 + utf16.Length];
+            output[0] = 0xFE; output[1] = 0xFE; output[2] = mode; output[3] = 0xFF; output[4] = 0xFE;
+            for (int i = 0; i < utf16.Length; i += 2)
+            {
+                ushort value = (ushort)(utf16[i] | (utf16[i + 1] << 8));
+                if (mode == 1)
+                    value = (ushort)(((value & 0xAAAA) >> 1) | ((value & 0x5555) << 1));
+                else if (value >= 0x20)
+                    value ^= (ushort)(((value & 0x00FE) << 8) ^ 1);
+                output[5 + i] = (byte)value;
+                output[5 + i + 1] = (byte)(value >> 8);
+            }
+            return output;
+        }
+
+        using var compressed = new MemoryStream();
+        using (var zlib = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            zlib.Write(utf16);
+        byte[] body = compressed.ToArray();
+        return [0xFE, 0xFE, 2, 0xFF, 0xFE, .. BitConverter.GetBytes((long)body.Length), .. BitConverter.GetBytes((long)utf16.Length), .. body];
+    }
+
     private static byte[] BuildMajiroCode()
     {
         var code = new List<byte>();

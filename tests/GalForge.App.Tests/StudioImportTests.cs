@@ -135,6 +135,75 @@ public sealed class StudioImportTests(ViewModelHost host)
         Assert.Equal("20 × 30", vm.StudioCanvasDimensionText);
     }, configure: registry => registry.AddImageDecoder(new PngBytesAsTlgDecoder()));
 
+    [Fact]
+    public Task TitlePbdResolvesExtensionlessLayerFilenameAndOrdersForegroundAboveBackground() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(input, "title_bg0.png"), StandardImagePreviewTests.CreatePngBytes(16, 9));
+        await File.WriteAllBytesAsync(Path.Combine(input, "title_logo.png"), StandardImagePreviewTests.CreatePngBytes(8, 4));
+        await File.WriteAllBytesAsync(Path.Combine(input, "title_bg0_logo.pbd"), PreviewPipelineTests.BuildNs0Pbd(
+            1920, 1080,
+            (1, "logo", "title_logo", 0, 0, 1920, 1080),
+            (2, "bg0", "title_bg0", 0, 0, 1920, 1080)));
+
+        Assert.True(await vm.OpenPathAsync(input));
+        var pbdNode = vm.VisibleEntries.Single(n => n.Name == "title_bg0_logo.pbd");
+        Assert.Equal("立绘元数据", GalForge.App.Presentation.UiFormat.KindLabel(pbdNode));
+        Assert.False(pbdNode.Capabilities.HasFlag(ArchiveEntryCapabilities.PreviewImage));
+
+        vm.UpdateSelectedFileNodes([pbdNode]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal("1920 × 1080", vm.StudioCanvasDimensionText);
+        Assert.Equal(["bg0", "logo"], vm.StudioLayers.Select(l => l.DisplayName));
+        Assert.NotEqual("title_bg0", vm.StudioLayers[0].SourceRef);
+        Assert.NotEqual("title_logo", vm.StudioLayers[1].SourceRef);
+    });
+
+    [Fact]
+    public Task KirikiriNs0PbdDirectAndSiblingSliceAlignment() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero_8818.tlg"), StandardImagePreviewTests.CreatePngBytes(100, 220));
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero_9120.tlg"), StandardImagePreviewTests.CreatePngBytes(40, 30));
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero.pbd"), PreviewPipelineTests.BuildNs0Pbd(
+            200, 300,
+            (9120, "face", "hero_9120", 120, 85, 40, 30),
+            (8818, "body", "hero_8818", 40, 20, 100, 220)));
+        // Non-coordinate obfuscated .sinfo must be skipped in favor of sibling hero.pbd.
+        await File.WriteAllBytesAsync(Path.Combine(input, "hero.sinfo"),
+            PreviewPipelineTests.WrapKirikiriMode1("name,value\r\nface,1\r\n"));
+
+        Assert.True(await vm.OpenPathAsync(input));
+        var pbdNode = vm.VisibleEntries.Single(n => n.Name == "hero.pbd");
+        vm.UpdateSelectedFileNodes([pbdNode]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal("200 × 300", vm.StudioCanvasDimensionText);
+        Assert.Equal(["body", "face"], vm.StudioLayers.Select(l => l.DisplayName));
+        Assert.Equal((40, 20), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
+        Assert.Equal((120, 85), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));
+
+        // Multi-selecting raw slices pulls exact coordinates from sibling hero.pbd.
+        vm.InteractionService = new TestConfirmation(true);
+        await vm.ClearStudioCommand.ExecuteAsync(null);
+        var body = vm.VisibleEntries.Single(n => n.Name == "hero_8818.tlg");
+        var face = vm.VisibleEntries.Single(n => n.Name == "hero_9120.tlg");
+        vm.UpdateSelectedFileNodes([body, face]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal("200 × 300", vm.StudioCanvasDimensionText);
+        Assert.Equal((40, 20), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
+        Assert.Equal((120, 85), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));
+
+        // Adding slices one by one also keeps exact canvas size (no offsetX + canvasW inflation).
+        await vm.ClearStudioCommand.ExecuteAsync(null);
+        vm.UpdateSelectedFileNodes([body]);
+        await vm.SendSelectedToStudioAsync();
+        vm.UpdateSelectedFileNodes([face]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal("200 × 300", vm.StudioCanvasDimensionText);
+        Assert.Equal((40, 20), (vm.StudioLayers[0].OffsetX, vm.StudioLayers[0].OffsetY));
+        Assert.Equal((120, 85), (vm.StudioLayers[1].OffsetX, vm.StudioLayers[1].OffsetY));
+    }, configure: registry => registry.AddImageDecoder(new PngBytesAsTlgDecoder()));
+
     private sealed class PngBytesAsTlgDecoder : IImageDecoder
     {
         public string FormatId => "test.tlg.alias";
