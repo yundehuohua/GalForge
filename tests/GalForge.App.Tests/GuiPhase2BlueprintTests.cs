@@ -99,6 +99,26 @@ public sealed class GuiPhase2BlueprintTests(HeadlessAppFixture fixture)
     }
 
     [Fact]
+    public async Task ExplorerPreviewSurfaceRestoresFullPaneCheckerboardToggle()
+    {
+        await fixture.RunAsync((window, vm, _, _) =>
+        {
+            vm.HasOpenedRoot = true;
+            vm.InspectorState = InspectorState.Image;
+            vm.PreviewCheckerboard = true;
+            HeadlessAppFixture.Layout(window);
+
+            var surface = window.FindControl<Border>("PreviewSurface")!;
+            Assert.Contains("checker", surface.Classes);
+
+            vm.PreviewCheckerboard = false;
+            HeadlessAppFixture.Layout(window);
+            Assert.DoesNotContain("checker", surface.Classes);
+            return Task.CompletedTask;
+        });
+    }
+
+    [Fact]
     public async Task DestructiveCommandsFailClosedWithoutInteractionService()
     {
         await fixture.RunAsync(async (_, vm, _, _) =>

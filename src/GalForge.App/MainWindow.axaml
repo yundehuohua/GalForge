@@ -998,21 +998,17 @@
                         </Border>
 
                         <Panel>
-                          <Border x:Name="PreviewSurface" Classes="preview-surface"
+                          <Border x:Name="PreviewSurface" Classes="preview-surface" Classes.checker="{Binding PreviewCheckerboard}"
                                   DoubleTapped="OnPreviewDoubleTapped">
                             <Panel>
                               <Viewbox x:Name="PreviewFitBox" IsVisible="{Binding PreviewFitToPane}" Stretch="Uniform" StretchDirection="DownOnly" Margin="12,12,12,56">
-                                <Border Classes="artboard" Classes.checker="{Binding PreviewCheckerboard}">
-                                  <Image x:Name="PreviewFitImage" Source="{Binding PreviewBitmap}" Stretch="None" />
-                                </Border>
+                                <Image x:Name="PreviewFitImage" Source="{Binding PreviewBitmap}" Stretch="None" />
                               </Viewbox>
                               <ScrollViewer x:Name="PreviewScroller" IsVisible="{Binding !PreviewFitToPane}"
                                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                                 <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="12,12,12,56"
                                                         LayoutTransform="{Binding PreviewZoom, Converter={x:Static conv:GfConverters.ZoomToTransform}}">
-                                  <Border Classes="artboard" Classes.checker="{Binding PreviewCheckerboard}">
-                                    <Image Source="{Binding PreviewBitmap}" Stretch="None" />
-                                  </Border>
+                                  <Image Source="{Binding PreviewBitmap}" Stretch="None" />
                                 </LayoutTransformControl>
                               </ScrollViewer>
                             </Panel>
