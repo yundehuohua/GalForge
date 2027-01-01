@@ -76,10 +76,12 @@ public sealed class OptimizationRoundUiTests(HeadlessAppFixture fixture)
 
             string txtFile = Path.Combine(dir, "sample.txt");
             string bsiJson = Path.Combine(dir, "sc._bsi.json");
+            string plainBsiJson = Path.Combine(dir, "sc.json");
             string outDir = Path.Combine(dir, "out_dir");
             string outFile = Path.Combine(dir, "out.bin");
             File.WriteAllText(txtFile, "0000\tHello\n");
             File.WriteAllText(bsiJson, "[]");
+            File.WriteAllText(plainBsiJson, "[]");
             Directory.CreateDirectory(outDir);
             File.WriteAllBytes(outFile, [1, 2, 3]);
 
@@ -105,10 +107,12 @@ public sealed class OptimizationRoundUiTests(HeadlessAppFixture fixture)
             vm.EncodeScriptOriginalPath = outFile;
             Assert.True(vm.EncodeScriptCommand.CanExecute(null));
 
-            // BGI auto mode infers .bsi for JSON input, while v1 requires template.
+            // BGI auto mode infers ._bsi for ._bsi.json and .bsi for plain .json, while v1 requires template.
             vm.SelectedScriptEncoder = bgi;
             vm.EncodeScriptVariant = "auto";
             vm.EncodeScriptInputPath = bsiJson;
+            Assert.Equal("._bsi", vm.ScriptOutputExtension);
+            vm.EncodeScriptInputPath = plainBsiJson;
             Assert.Equal(".bsi", vm.ScriptOutputExtension);
             vm.EncodeScriptVariant = "v1";
             Assert.False(vm.EncodeScriptCommand.CanExecute(null));

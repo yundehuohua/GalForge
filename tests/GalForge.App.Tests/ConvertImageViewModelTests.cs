@@ -192,9 +192,13 @@ public sealed class ConvertImageDialogTests(HeadlessAppFixture host)
     [Fact]
     public Task DialogBindsEncodersAndMainWindowShowsButtonNextToRepack() => host.RunAsync(async (window, vm, _, dir) =>
     {
-        var texts = window.GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToArray();
-        Assert.Contains("打包封包…", texts);
-        Assert.Contains("图像回转…", texts);
+        var toolbox = window.FindControl<DropDownButton>("ToolboxButton")!;
+        var menu = Assert.IsType<MenuFlyout>(toolbox.Flyout);
+        var headers = menu.Items.OfType<MenuItem>().Select(m => m.Header?.ToString()).ToArray();
+        int repackIndex = Array.IndexOf(headers, "打包封包…");
+        int convertIndex = Array.IndexOf(headers, "转为游戏图像…");
+        Assert.True(repackIndex >= 0);
+        Assert.Equal(repackIndex + 1, convertIndex);
 
         var dialog = new ConvertImageDialog { DataContext = vm };
         var closed = dialog.ShowDialog(window);

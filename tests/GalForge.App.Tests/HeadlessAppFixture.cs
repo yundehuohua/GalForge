@@ -9,6 +9,8 @@ using GalForge.App.ViewModels;
 using GalForge.Application;
 using Microsoft.Extensions.DependencyInjection;
 
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
 namespace GalForge.App.Tests;
 
 [CollectionDefinition("HeadlessUi", DisableParallelization = true)]
@@ -16,10 +18,52 @@ public sealed class HeadlessUiCollection : ICollectionFixture<HeadlessAppFixture
 
 public sealed class HeadlessAppFixture : IDisposable
 {
-    public static AppBuilder BuildAvaloniaApp() => AppBuilder.Configure<App>()
-        .WithInterFont()
-        .UseSkia()
-        .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false });
+    public static AppBuilder BuildAvaloniaApp() => ClaimUiDispatcherFirst(
+        AppBuilder.Configure<App>()
+            .WithInterFont()
+            .UseSkia()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }));
+
+    internal static AppBuilder ClaimUiDispatcherFirst(AppBuilder builder)
+    {
+        var runtime = builder.RuntimePlatformServicesInitializer
+            ?? throw new InvalidOperationException("Avalonia runtime platform initializer is not configured.");
+        return builder.UseRuntimePlatformSubsystem(() =>
+        {
+            Dispatcher.UIThread.VerifyAccess();
+            runtime();
+        }, builder.RuntimePlatformServicesName ?? string.Empty);
+    }
+
+    internal static async Task DispatchWithBootstrapRetryAsync(HeadlessUnitTestSession session, Func<Task> action)
+    {
+        const int maxBootstrapAttempts = 3;
+        for (int attempt = 1; ; attempt++)
+        {
+            bool entered = false;
+            try
+            {
+                await session.Dispatch<int>(async () =>
+                {
+                    entered = true;
+                    await action();
+                    return 0;
+                }, CancellationToken.None);
+                return;
+            }
+            catch (InvalidOperationException ex) when (!entered && attempt < maxBootstrapAttempts && IsHeadlessBootstrapRace(ex))
+            {
+                await Task.Delay(10);
+            }
+        }
+    }
+
+    private static bool IsHeadlessBootstrapRace(InvalidOperationException ex) =>
+        ex.StackTrace is { } trace &&
+        trace.Contains("EnsureIsolatedApplication", StringComparison.Ordinal) &&
+        trace.Contains("Dispatcher.VerifyAccess", StringComparison.Ordinal);
+
+    public Task DispatchAsync(Func<Task> action) => DispatchWithBootstrapRetryAsync(Session, action);
 
     public HeadlessUnitTestSession Session { get; }
 
@@ -40,7 +84,7 @@ public sealed class HeadlessAppFixture : IDisposable
 
     public Task RunAsync(Func<MainWindow, MainWindowViewModel, ServiceProvider, string, Task> body,
         double width = 1360, double height = 860, AudioPreviewService? audio = null) =>
-        Session.Dispatch(async () =>
+        DispatchAsync(async () =>
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "GalForgeTests", Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(tempDir);
@@ -52,6 +96,8 @@ public sealed class HeadlessAppFixture : IDisposable
                 : ActivatorUtilities.CreateInstance<MainWindowViewModel>(services, recent, settings, audio);
             await vm.LoadSettingsAsync();
             var window = new MainWindow { DataContext = vm, Width = width, Height = height };
+            bool windowClosed = false;
+            window.Closed += (_, _) => windowClosed = true;
             window.Show();
             try
             {
@@ -61,9 +107,10 @@ public sealed class HeadlessAppFixture : IDisposable
             finally
             {
                 vm.InteractionService = null;
-                window.Close();
+                if (!windowClosed) window.Close();
                 var disposeTask = vm.DisposeAsync().AsTask();
-                while (!disposeTask.IsCompleted)
+                long deadline = Environment.TickCount64 + 5_000;
+                while ((!disposeTask.IsCompleted || !windowClosed) && Environment.TickCount64 < deadline)
                 {
                     Dispatcher.UIThread.RunJobs();
                     await Task.Delay(5);
@@ -72,7 +119,7 @@ public sealed class HeadlessAppFixture : IDisposable
                 Dispatcher.UIThread.RunJobs();
                 try { Directory.Delete(tempDir, recursive: true); } catch { }
             }
-        }, CancellationToken.None);
+        });
 
     public static void Layout(Window window)
     {

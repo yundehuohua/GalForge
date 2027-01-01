@@ -118,12 +118,12 @@ public sealed class ShellInteractionTests(HeadlessAppFixture fixture)
     public async Task HiddenOwnerConfirmationFailsClosed()
     {
         bool confirmed = true;
-        await fixture.Session.Dispatch(async () =>
+        await fixture.DispatchAsync(async () =>
         {
             var hidden = new Window();
             var svc = new WindowInteractionService(hidden);
             confirmed = await svc.ConfirmAsync("删除", "确认？", "删除");
-        }, CancellationToken.None);
+        });
         Assert.False(confirmed);
     }
 }

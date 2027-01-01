@@ -32,13 +32,21 @@ public sealed class GuiPhase2BlueprintTests(HeadlessAppFixture fixture)
     [Fact]
     public async Task PrefillKeyFormSwitchesSchemesRightTabToEntry()
     {
-        await fixture.RunAsync((_, vm, _, _) =>
+        await fixture.RunAsync(async (_, _, services, dir) =>
         {
+            using var catalog = new JsonSchemeCatalog(
+                userOverridesPath: Path.Combine(dir, "schemes.user.json"),
+                schemePacksDirectory: Path.Combine(dir, "scheme-packs"));
+            await using var vm = ActivatorUtilities.CreateInstance<MainWindowViewModel>(
+                services,
+                catalog,
+                new RecentPathsStore(Path.Combine(dir, "recent.json")),
+                new AppSettingsStore(Path.Combine(dir, "settings.json")));
+            await vm.InitializeAsync();
             Assert.NotEmpty(vm.KeyedSchemes);
             vm.SchemesRightTabIndex = 2;
             vm.PrefillKeyFormFromSchemeCommand.Execute(vm.KeyedSchemes[0]);
             Assert.Equal(0, vm.SchemesRightTabIndex);
-            return Task.CompletedTask;
         });
     }
 
