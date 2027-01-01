@@ -959,7 +959,7 @@
                       <TextBlock Classes="muted" Text="正在读取资源…" HorizontalAlignment="Center" />
                     </StackPanel>
 
-                    <!-- State: Image (solid canvas well + checkerboard strictly inside image bounds) -->
+                    <!-- State: Image -->
                     <Border x:Name="PreviewFocusHost" Focusable="True" Background="Transparent"
                             IsVisible="{Binding InspectorState, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static vm:InspectorState.Image}}">
                       <DockPanel>
@@ -1345,16 +1345,17 @@
                           ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
                           DoubleTapped="OnResetStudioLayersSplit" ToolTip.Tip="拖动调整图层面板宽度，双击恢复默认" />
 
-            <!-- Center Darkroom Canvas -->
+            <!-- Keep the checkerboard fixed while the artboard pans and zooms. -->
             <Border Grid.Column="2" Classes="pane">
               <Border x:Name="StudioCanvasSurface" Classes="preview-surface"
+                      Classes.checker="{Binding ShowCheckerboard}"
                       PointerPressed="OnStudioCanvasPointerPressed"
                       PointerMoved="OnStudioCanvasPointerMoved"
                       PointerReleased="OnStudioCanvasPointerReleased"
                       PointerCaptureLost="OnStudioCanvasPointerCaptureLost">
                 <Panel>
                   <Viewbox x:Name="StudioFitBox" IsVisible="{Binding StudioFitToView}" Stretch="Uniform" StretchDirection="DownOnly" Margin="20,40,20,56">
-                    <Border Classes="artboard" Classes.checker="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
+                    <Border Classes="artboard" IsVisible="{Binding HasStudioLayers}">
                       <Image x:Name="StudioFitImage" Source="{Binding StudioPreviewBitmap}" Stretch="None" />
                     </Border>
                   </Viewbox>
@@ -1362,7 +1363,7 @@
                                 HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                     <LayoutTransformControl HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20,40,20,56"
                                             LayoutTransform="{Binding StudioZoom, Converter={x:Static conv:GfConverters.ZoomToTransform}}">
-                      <Border Classes="artboard" Classes.checker="{Binding ShowCheckerboard}" IsVisible="{Binding HasStudioLayers}">
+                      <Border Classes="artboard" IsVisible="{Binding HasStudioLayers}">
                         <Image x:Name="StudioZoomImage" Source="{Binding StudioPreviewBitmap}" Stretch="None" />
                       </Border>
                     </LayoutTransformControl>

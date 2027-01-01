@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Media;
 using Avalonia.VisualTree;
 using GalForge.App.Services;
 using GalForge.App.ViewModels;
@@ -75,25 +76,37 @@ public sealed class GuiPhase2BlueprintTests(HeadlessAppFixture fixture)
         });
     }
 
-    [Fact]
-    public async Task StudioArtboardKeepsClassWhenCheckerboardOff()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StudioCheckerboardCoversWholeSurfaceAndKeepsArtboardBorder(bool fit)
     {
         await fixture.RunAsync((window, vm, _, _) =>
         {
             vm.SelectedTabIndex = 1;
+            vm.StudioFitToView = fit;
+            HeadlessAppFixture.Layout(window);
+            var surface = window.FindControl<Border>("StudioCanvasSurface")!;
+            Assert.IsType<DrawingBrush>(surface.Background);
+
             vm.StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
                 "L1", "body", "mem://body", 0, 0, 0, true, 1f, SpriteBlendMode.Normal)));
             HeadlessAppFixture.Layout(window);
 
-            var fitBox = window.FindControl<Viewbox>("StudioFitBox")!;
-            var artboard = Assert.IsType<Border>(fitBox.Child);
+            var image = window.FindControl<Image>(fit ? "StudioFitImage" : "StudioZoomImage")!;
+            var artboard = Assert.IsType<Border>(image.Parent);
             Assert.Contains("artboard", artboard.Classes);
-            Assert.Contains("checker", artboard.Classes);
+            Assert.Equal(0, Assert.IsAssignableFrom<ISolidColorBrush>(artboard.Background).Color.A);
+            Assert.IsType<DrawingBrush>(surface.Background);
 
             vm.ShowCheckerboard = false;
             HeadlessAppFixture.Layout(window);
-            Assert.Contains("artboard", artboard.Classes);
-            Assert.DoesNotContain("checker", artboard.Classes);
+            Assert.IsAssignableFrom<ISolidColorBrush>(surface.Background);
+            Assert.Equal(new Thickness(1), artboard.BorderThickness);
+
+            vm.ShowCheckerboard = true;
+            HeadlessAppFixture.Layout(window);
+            Assert.IsType<DrawingBrush>(surface.Background);
             return Task.CompletedTask;
         });
     }

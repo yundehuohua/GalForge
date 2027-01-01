@@ -172,10 +172,7 @@
   <Style Selector="Border.artboard">
     <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderStrongBrush}" />
     <Setter Property="BorderThickness" Value="1" />
-    <Setter Property="Background" Value="{DynamicResource GF.CanvasBrush}" />
-  </Style>
-  <Style Selector="Border.artboard.checker">
-    <Setter Property="Background" Value="{DynamicResource GF.CheckerboardBrush}" />
+    <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style Selector="Border.floating-bar">
     <Setter Property="Background" Value="{DynamicResource GF.FloatingBarBrush}" />
