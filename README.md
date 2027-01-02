@@ -13,7 +13,7 @@
 [![.NET 10](https://img.shields.io/badge/.NET-10.0-512BD4.svg)](global.json)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](#快速开始--quick-start)
 
-[立即下载 v1.3.0（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表与能力矩阵](docs/FORMATS.md) · [贡献指南](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
+[立即下载 v1.4.0（Windows x64）](https://github.com/yundehuohua/GalForge/releases/latest) · [完整格式支持列表与能力矩阵](docs/FORMATS.md) · [贡献指南](CONTRIBUTING.md) · [安全与隐私](SECURITY.md) · [免责声明](#免责声明--disclaimer)
 
 </div>
 
@@ -23,10 +23,11 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ## 核心亮点 / Highlights
 
-- **广泛引擎覆盖与高速探测**：内置 **498 个归档/资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器、13 个脚本/文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**，配合两级魔数/扩展名快派发索引；在 `FormatRegistryDispatchTests` 的 4 样本 512 字节合成文件头微基准中，探针调用量下降约 **73%**、`ProbeAll` 吞吐提升约 **2.60×**（合成微基准数据，非真实游戏目录的普适加速比，实际收益随文件构成与磁盘速度而变化）。
+- **广泛引擎覆盖与高速探测**：内置 **498 个归档/资源组读取器、313 个图像解码器、66 个音频解码器、27 个立绘/CG 元数据读取器、2 个骨骼动画渲染器、13 个脚本/文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**，配合两级魔数/扩展名快派发索引；在 `FormatRegistryDispatchTests` 的 4 样本 512 字节合成文件头微基准中，探针调用量下降约 **73%**、`ProbeAll` 吞吐提升约 **2.60×**（合成微基准数据，非真实游戏目录的普适加速比，实际收益随文件构成与磁盘速度而变化）。
 - **归档回封、图像回转与脚本回写闭环**：支持 20 种归档格式回封（含 XP3 / CatSystem2 INT / ZIP / Siglus PCK / Escu:de / YU-RIS 加密回封与已保存方案带入）、6 种经典图像格式回转编码（`TLG` / `HG-3` / `BGI CBG` / `AdvHD PNA` / `AdvHD WIP` / `Siglus G00`），以及 5 类经典脚本回写编码（`Siglus .ss` / `CatSystem2 .cst` / `Escu:de @mess:__` / `BGI` / `NeXAS .bin`），提供 CLI `pack` / `convert-image` / `encode-script` 与桌面端对应弹窗，均支持原子写入与取消清理。
 - **社区方案包热导入与脱敏诊断**：支持在不重启、不重新编译的前提下导入声明式社区方案包（`schemes --import-pack` 与桌面端“社区方案包”列表，独立存放在 `scheme-packs/` 且不污染个人 `schemes.user.json`）；支持一键复制不含本机路径的脱敏诊断报告（前 64 字节十六进制 + 探测候选），可直接配合 GitHub Issue 模板反馈问题。
 - **开箱即用的现代格式能力**：支持 Kirikiri XP3 HXV4 静态恢复与真实文件名哈希恢复、126 + 82 组内置 XP3 方案 Adler-32 强校验、Siglus 离线密钥求解、BGI `DSC`/`._bp`/`._bsi` 脚本反汇编与 JSON 导出、Entis `.mio` 音频解码与加密 NOA 自动口令验证。
+- **资源浏览与查找**　列表和缩略图网格支持多选。按 `Ctrl+Shift+F` 跨目录和封包查找文件名或脚本文本，双击结果跳转。文本预览支持 `Ctrl+F` 和手动切换编码，音频预览支持音量调节、单曲循环和自动连播。
 - **内置立绘合成工作台（Studio）**：直通 Alpha RGBA8888 精确混合、自动聚类分组、撤销/重做、自动边缘对齐、批量差分组合导出与 clean-room 分层 PSD（8-bit RGB + Unicode 图层名 + RLE）导出。
 - **纯 C# 骨骼动画预览**：内置 MIT 纯托管 Live2D Cubism 3/4/5（`.moc3`）与 Spine 3.x/4.x（`.json`/`.skel`）渲染器，无需闭源第三方 SDK 即可实时播放/拖动时间轴或 CLI 渲染 PNG 帧序列。
 - **稳定、快速、安全**：自动逐层识别文件格式、慢盘/外置盘随时可取消、严格 `SafePathValidator` 解压路径防越界校验，零 `BinaryFormatter` / 零不受限 `pickle`。
@@ -48,7 +49,7 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 ### 1. 直接使用发布包（推荐）
 
-前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.3.0-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
+前往 [GitHub Releases](https://github.com/yundehuohua/GalForge/releases/latest) 下载 **`GalForge-v1.4.0-win-x64.zip`**（Windows 10/11 原生双击直接解压）。
 
 解压后**保留整个文件夹结构**，双击 **`GalForge.exe`** 即可使用（已内置 .NET 10 运行时，无需额外安装环境）。
 
@@ -66,9 +67,18 @@ GalForge 是面向 Windows 10/11 x64 的现代化视觉小说资源工具（`.NE
 
 #### 批量合成立绘
 
-1. 在资源浏览器中单选立绘元数据文件，点击 **送入立绘合成**。请保留同目录的图层图片。
-2. 在 **属性 → 导出与差分组合** 查看识别出的分组和预计张数。明确指定底图的差分按对应关系合成。其余图层按目录层级、部位名称、可见性和位置推断，同一姿势下的眼睛和嘴型可以独立组合。
-3. 点击工具栏的 **合成全部**，选定目录即可导出 PNG。需要 WebP 时，在 **导出** 菜单中选择 **合成全部差分 (WebP)**。每批最多 5,000 张。
+1. 在资源浏览器中单选立绘元数据文件，点击 **送入立绘合成**。请保留同目录的图层图片。如需一次性导出整包多个角色，可多选立绘元数据后右键选择 **批量合成立绘…**（按角色自动分目录导出并逐个释放缓存）。
+2. 在 **属性 → 差分搭配** 中可直接通过下拉框或 `◀`/`▶` 实时切换服装、姿势、表情、脸红等组合（支持随机搭配与一步撤销/重做），或展开各维度 **筛选** 勾选子集批量导出，在 **导出与差分组合** 中查看预计张数、占位符快捷插入、示例文件名，并可配置裁切留白、最大输出尺寸与「PSD 仅导出可见图层」。
+3. 点击工具栏的 **合成全部 / 合成所选**，选定目录即可导出 PNG。需要 WebP 时，在 **导出** 菜单中选择 **合成全部差分 (WebP)**。单批最多 5,000 张（可按子集分批导出）。
+
+左侧图层栏支持关键词筛选、`Ctrl+F` 快速定位、「仅看可见图层」、右键 **独显此层** 与重做（`Ctrl+Y` / `Ctrl+Shift+Z`）。批量合成内部会按公共底图前缀复用渲染缓存，加快高清立绘多表情导出。
+
+现已支持 **27 类立绘/CG 差分元数据**与通用同组差分自动拼合：
+- **Artemis**：`pos` 坐标 PNG 立绘（自动关联同目录与基础 `.pfs` / 低编号 `.pfs.NNN` 中的表情/眉眼嘴补丁，排除 `/fa/` 头像）、`.ipt`（`diff` / `cut` / `anime_full`）与多角色 `exlist.tbl`。
+- **Kirikiri / KAGEX**：`*_info.txt` 与 `.sinfo`（含 `_l`/`_ll` 缩放后缀、`info/` 子目录、`dummy` 占位、直接打开 `.sinfo`、`facegroup`/`fgname`/`fgalias`）及 `.stand` 多姿势入口（含 `0xFE 0xFE` 混淆与带引号 `"filename"=>` 键名）。
+- **BGI / Ethornell**　识别 `*_base` 等底图，自动配对同名前缀、同画布的表情图层。大封包最多扫描 16,384 个同级条目，每组最多纳入 512 张差分。
+- **主流 Galgame 引擎**：`FAVORITE / FVP`（`NVSG` 多帧表情自动配对同名底图）、`Escu:de`（`.lsf` 分层/混合模式/透明度/state 差分轴）、`MAGES / 5pb.`（`.lay` 切片图集紧裁切与口型/表情联动）、`Entis GLS`（`<layer_set>` XML + ERI `#hot-spot` 偏移）、`QLIE`（`ABMP10..12` 多图容器）、`AdvHD`（`PNA`/`WIP`）、`CatSystem2`（`HG3`/`ATX`）、`ShiinaRio`（`S25` 多帧）、`SiglusEngine`（`G00` type 2）、`KaGuYa`（`ANM`/`PL00`/`PL10`）、`F&C FC01`（`MCA`）、`IKURA/D.O.`（`TAN`）、`LiLiM`（`ABM` 多帧）、`Malie`（`DZI` 多组）。
+- **通用格式与自动拼合**：`MNG`、`Adobe PSD` 多层（含 `luni` Unicode 图层名、`lsct` 分组、raw/PackBits RLE）以及资源列表右键 **自动拼合同组立绘/CG差分**（兼容 PNG `oFFs`/`.csv` 偏移与重叠区域聚类）。
 
 Kirikiri 立绘若同时提供 `角色.txt` 和 `角色_info.txt`，只需送入前者。`角色_0.txt` 等缩放版本也会查找共用的组合表。属性栏显示 **按组合表** 时，服装、姿势、表情及随附图层会按表自动搭配，同一组图层的多个别名只导出一次。如果组合表引用的图层名缺失或重名，程序会跳过受影响的搭配并记录诊断，避免把残缺的表情叠到其他立绘上。可用 `{name}_{dress}_{face}.png` 按服装和表情命名。保存项目后，组合规则会随项目保留。
 
@@ -133,9 +143,10 @@ dotnet run --project src/GalForge.Cli -c Release -- extract "data010.arc" --outp
 dotnet run --project src/GalForge.Cli -c Release -- runtime-key "D:\Games\Sample" --format archive.xp3 --key-name xp3_cxdec_scheme --archive "D:\Games\Sample\data.xp3" --exe "D:\Games\Sample\game.exe" --mode offline --save --json
 dotnet run --project src/GalForge.Cli -c Release -- runtime-key "D:\Games\Sample" --format archive.catsystem2.int --key-name v_code2 --archive "D:\Games\Sample\data.int" --exe "D:\Games\Sample\game.exe" --show-secret
 
-# 立绘合成（分层 PSD / 批量差分导出）
-dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --output "hero.psd" --format psd --rle
-dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --output "batch_out" --batch
+# 立绘合成（分层 PSD / 批量差分 / 子集筛选 / 多角色整包队列）
+dotnet run --project src/GalForge.Cli -c Release -- compose "sprites_dir" --output "hero.psd" --format psd --rle --visible-only
+dotnet run --project src/GalForge.Cli -c Release -- compose "hero.txt" --output "batch_out" --batch --filter "dress=uniform_p1" --template "{name}_{dress}_{face}.png" --trim --trim-padding 4
+dotnet run --project src/GalForge.Cli -c Release -- compose "fgimage.xp3" --output "all_chars" --batch-all
 
 # 归档回封与加密回封 / Archive Repack
 dotnet run --project src/GalForge.Cli -c Release -- pack --list-formats
