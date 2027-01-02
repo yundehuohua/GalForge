@@ -20,6 +20,7 @@ public sealed partial class MainWindowViewModel
     public bool CanImportStudio => CanOpenRoot;
     public bool CanExportStudio => CanImportStudio && HasStudioLayers;
     public bool CanUndoStudio => !IsClosing && _undo.CanUndo;
+    public bool CanRedoStudio => !IsClosing && _undo.CanRedo;
     public bool CanFitStudioCanvas => CanExportStudio;
     public bool CanApplyPendingAlign => _pendingAlign is { AppliedRevision: null } p && p.Revision == _studio.Revision;
     public bool CanRevertPendingAlign => _pendingAlign is { AppliedRevision: { } rev } && rev == _studio.Revision;
@@ -31,14 +32,20 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanExportStudio));
         OnPropertyChanged(nameof(CanFitStudioCanvas));
         OnPropertyChanged(nameof(CanUndoStudio));
+        OnPropertyChanged(nameof(CanRedoStudio));
         ClearStudioCommand.NotifyCanExecuteChanged();
         FitStudioCanvasToLayersCommand.NotifyCanExecuteChanged();
         UndoStudioCommand.NotifyCanExecuteChanged();
+        RedoStudioCommand.NotifyCanExecuteChanged();
         AutoAlignSelectedLayerCommand.NotifyCanExecuteChanged();
+        SoloSelectedLayerCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerUpCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerDownCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerToBackCommand.NotifyCanExecuteChanged();
         MoveSelectedLayerToFrontCommand.NotifyCanExecuteChanged();
+        RandomizeStudioVariantCommand.NotifyCanExecuteChanged();
+        ResetStudioVariantSelectionCommand.NotifyCanExecuteChanged();
+        ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
         NotifyAlignCommands();
     }
 
@@ -54,7 +61,9 @@ public sealed partial class MainWindowViewModel
     {
         _undo.Push(edit, _studio);
         OnPropertyChanged(nameof(CanUndoStudio));
+        OnPropertyChanged(nameof(CanRedoStudio));
         UndoStudioCommand.NotifyCanExecuteChanged();
+        RedoStudioCommand.NotifyCanExecuteChanged();
     }
 
     private void SetCanvasSize(int width, int height)
@@ -211,15 +220,29 @@ public sealed partial class MainWindowViewModel
         if (StudioLayers.Count == 0)
         {
             StudioBatchComboSummary = string.Empty;
+            StudioBatchSampleName = string.Empty;
+            OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
             return;
         }
 
-        var plan = BatchSpriteExporter.Summarize(BuildCurrentComposition(), BatchFilenameTemplate(webp: false),
-            ResourceLimits.Default, InferStudioGroups);
-        StudioBatchButtonText = plan.ExceedsLimit ? "组合超限" : $"合成全部 ({plan.TotalCombinations:N0})";
+        var filter = BuildCurrentVariantFilter();
+        bool hasFilter = filter is not null;
+        var plan = BatchSpriteExporter.SummarizeDetailed(BuildCurrentComposition(), BatchFilenameTemplate(webp: false),
+            ResourceLimits.Default, InferStudioGroups, filter);
+        OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+        StudioBatchButtonText = plan.ExceedsLimit
+            ? "组合超限"
+            : hasFilter
+                ? $"合成所选 ({plan.TotalCombinations:N0})"
+                : $"合成全部 ({plan.TotalCombinations:N0})";
+        StudioBatchSampleName = plan.SampleFileName is { Length: > 0 } sample ? $"示例：{sample}" : string.Empty;
         if (plan.ExceedsLimit)
         {
-            StudioBatchComboSummary = $"组合数 ({plan.TotalCombinations:N0}) 超出上限 ({ResourceLimits.Default.MaxBatchCombinations:N0})";
+            StudioBatchComboSummary = $"组合数 ({plan.TotalCombinations:N0}) 超出上限 ({ResourceLimits.Default.MaxBatchCombinations:N0})，可在上方「差分搭配」勾选子集分批导出";
+        }
+        else if (plan.TotalCombinations == 0)
+        {
+            StudioBatchComboSummary = "当前筛选条件下没有可导出的组合，请至少为每个维度保留一项。";
         }
         else if (plan.CollisionCount > 0)
         {
@@ -227,11 +250,292 @@ public sealed partial class MainWindowViewModel
         }
         else
         {
-            StudioBatchComboSummary = plan.TotalCombinations == 1 && InferStudioGroups && _studioVariantAxes is null
+            string prefix = hasFilter ? "已筛选 · " : InferStudioGroups && _studioVariantAxes is not null ? "按组合表 · " : "";
+            StudioBatchComboSummary = plan.TotalCombinations == 1 && !hasFilter && InferStudioGroups && _studioVariantAxes is null
                 ? "未识别到多组差分，仅生成 1 张。可单独送入立绘元数据以读取完整分组。"
-                : (InferStudioGroups && _studioVariantAxes is not null ? "按组合表 · " : "") +
-                  $"预计导出 {plan.TotalCombinations:N0} 张" + (plan.Groups.Length > 0 ? $" · {plan.Groups}" : "");
+                : $"{prefix}预计导出 {plan.TotalCombinations:N0} 张" + (plan.Groups.Length > 0 ? $" · {plan.Groups}" : "");
         }
+        ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
+    }
+
+    private SpriteVariantFilter? BuildCurrentVariantFilter()
+    {
+        if (StudioVariantAxes.Count == 0) return null;
+        Dictionary<string, IReadOnlySet<string>>? map = null;
+        foreach (var axis in StudioVariantAxes)
+        {
+            if (axis.GetAllowedBatchKeys() is not { } allowed) continue;
+            map ??= new Dictionary<string, IReadOnlySet<string>>(StringComparer.OrdinalIgnoreCase);
+            map[axis.Id] = allowed;
+        }
+        return map is null ? null : new SpriteVariantFilter(map);
+    }
+
+    private void RebuildStudioVariantAxes()
+    {
+        if (StudioLayers.Count == 0)
+        {
+            _studioVariantInspection = null;
+            StudioVariantAxes.Clear();
+            StudioTemplateTokens.Clear();
+            OnPropertyChanged(nameof(HasStudioVariantAxes));
+            OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+            RandomizeStudioVariantCommand.NotifyCanExecuteChanged();
+            ResetStudioVariantSelectionCommand.NotifyCanExecuteChanged();
+            ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        var inspection = SpriteVariantInspector.Inspect(BuildCurrentComposition(), InferStudioGroups);
+        _studioVariantInspection = inspection;
+
+        if (StudioVariantAxes.Count == inspection.Axes.Count &&
+            StudioVariantAxes.Zip(inspection.Axes).All(pair => pair.First.MatchesDefinition(pair.Second)))
+        {
+            SyncVariantPickerSelectionFromLayers();
+            OnPropertyChanged(nameof(HasStudioVariantAxes));
+            OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+            RandomizeStudioVariantCommand.NotifyCanExecuteChanged();
+            ResetStudioVariantSelectionCommand.NotifyCanExecuteChanged();
+            ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        var prevSelected = StudioVariantAxes.ToDictionary(
+            a => a.Id, a => a.SelectedOption?.Key, StringComparer.OrdinalIgnoreCase);
+        var prevBatch = StudioVariantAxes.ToDictionary(
+            a => a.Id, a => a.GetAllowedBatchKeys(), StringComparer.OrdinalIgnoreCase);
+        var prevExpanded = StudioVariantAxes.ToDictionary(
+            a => a.Id, a => a.IsBatchFilterExpanded, StringComparer.OrdinalIgnoreCase);
+
+        _suppressVariantApply = true;
+        try
+        {
+            StudioVariantAxes.Clear();
+            foreach (var axisInfo in inspection.Axes)
+            {
+                var axisVm = new StudioVariantAxisViewModel(axisInfo, ApplyVariantSelection, OnVariantBatchFilterChanged);
+                if (prevExpanded.TryGetValue(axisInfo.Id, out bool expanded))
+                    axisVm.IsBatchFilterExpanded = expanded;
+                if (prevBatch.TryGetValue(axisInfo.Id, out var allowed) && allowed is not null)
+                {
+                    foreach (var choice in axisVm.FilteredBatchChoices)
+                        choice.IsIncludedInBatch = allowed.Contains(choice.Key);
+                }
+                StudioVariantAxes.Add(axisVm);
+            }
+
+            StudioTemplateTokens.Clear();
+            foreach (var token in inspection.AvailableTokens)
+                StudioTemplateTokens.Add(new($"{{{token}}}", $"{{{token}}}"));
+        }
+        finally
+        {
+            _suppressVariantApply = false;
+        }
+
+        SyncVariantPickerSelectionFromLayers(prevSelected);
+        OnPropertyChanged(nameof(HasStudioVariantAxes));
+        OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+        RandomizeStudioVariantCommand.NotifyCanExecuteChanged();
+        ResetStudioVariantSelectionCommand.NotifyCanExecuteChanged();
+        ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SyncVariantPickerSelectionFromLayers(Dictionary<string, string?>? preferredKeys = null)
+    {
+        if (_studioVariantInspection is not { } inspection || StudioVariantAxes.Count == 0) return;
+        var inferred = SpriteVariantInspector.InferSelectionFromLayers(inspection, StudioLayers.Select(l => l.ToDefinition()).ToArray());
+        string? activeOutfit = null;
+        var outfitAxis = inspection.Axes.FirstOrDefault(a => !a.ScopedByOutfit && a.Options.Any(o => o.Outfit is not null));
+        if (outfitAxis is not null && inferred.TryGetValue(outfitAxis.Id, out var outfitKey))
+            activeOutfit = outfitAxis.Options.FirstOrDefault(o => string.Equals(o.Key, outfitKey, StringComparison.Ordinal))?.Outfit;
+
+        _suppressVariantApply = true;
+        try
+        {
+            foreach (var axisVm in StudioVariantAxes)
+            {
+                string? key = inferred.GetValueOrDefault(axisVm.Id);
+                if (key is null && preferredKeys is not null)
+                    preferredKeys.TryGetValue(axisVm.Id, out key);
+                axisVm.SetSelectedKeySilently(key, activeOutfit);
+            }
+        }
+        finally
+        {
+            _suppressVariantApply = false;
+        }
+    }
+
+    private void OnVariantBatchFilterChanged()
+    {
+        if (_suppressVariantApply) return;
+        OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+        ResetAllBatchFiltersCommand.NotifyCanExecuteChanged();
+        RefreshStudioBatchSummary();
+    }
+
+    private void ApplyVariantSelection(StudioVariantAxisViewModel changedAxis)
+    {
+        if (_suppressVariantApply || _suppressLayerRefresh || _studioVariantInspection is not { } inspection) return;
+        string? activeOutfit = null;
+        var outfitAxisVm = StudioVariantAxes.FirstOrDefault(a => !a.ScopedByOutfit && a.AvailableOptions.Any(o => o.Outfit is not null));
+        if (outfitAxisVm is not null)
+            activeOutfit = outfitAxisVm.SelectedOption?.Outfit;
+
+        if (ReferenceEquals(changedAxis, outfitAxisVm) || outfitAxisVm is not null)
+        {
+            foreach (var axisVm in StudioVariantAxes.Where(a => a.ScopedByOutfit))
+                axisVm.UpdateActiveOutfit(activeOutfit);
+        }
+
+        var selectedKeys = StudioVariantAxes
+            .Where(a => a.SelectedOption is not null)
+            .ToDictionary(a => a.Id, a => a.SelectedOption!.Key, StringComparer.OrdinalIgnoreCase);
+        var activeManaged = SpriteVariantInspector.ResolveActiveManagedLayers(inspection, selectedKeys, activeOutfit);
+        var managed = inspection.ManagedLayerIds;
+
+        var previous = StudioLayers.Select(l => (Layer: l, l.Visible)).ToArray();
+        bool changed = false;
+        _suppressLayerRefresh = true;
+        try
+        {
+            foreach (var layer in StudioLayers)
+            {
+                if (!managed.Contains(layer.LayerId)) continue;
+                bool nextVisible = activeManaged.Contains(layer.LayerId);
+                if (layer.Visible == nextVisible) continue;
+                layer.Visible = nextVisible;
+                changed = true;
+            }
+        }
+        finally
+        {
+            _suppressLayerRefresh = false;
+        }
+
+        if (!changed) return;
+        RecordEdit(new StudioUndoHistory.Visibility(previous));
+        BumpStudioRevision();
+        RefreshFilteredStudioLayers();
+        ScheduleStudioPreviewRefresh(0);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasStudioVariantAxes))]
+    private void RandomizeStudioVariant()
+    {
+        if (_studioVariantInspection is not { } inspection || StudioVariantAxes.Count == 0) return;
+        var previous = StudioLayers.Select(l => (Layer: l, l.Visible)).ToArray();
+        _suppressVariantApply = true;
+        string? activeOutfit = null;
+        try
+        {
+            var outfitAxisVm = StudioVariantAxes.FirstOrDefault(a => !a.ScopedByOutfit && a.AvailableOptions.Any(o => o.Outfit is not null));
+            if (outfitAxisVm is not null && outfitAxisVm.AvailableOptions.Count > 0)
+            {
+                outfitAxisVm.SelectedOption = outfitAxisVm.AvailableOptions[_variantRandom.Next(outfitAxisVm.AvailableOptions.Count)];
+                activeOutfit = outfitAxisVm.SelectedOption?.Outfit;
+            }
+            foreach (var axisVm in StudioVariantAxes)
+            {
+                if (ReferenceEquals(axisVm, outfitAxisVm)) continue;
+                if (axisVm.ScopedByOutfit) axisVm.UpdateActiveOutfit(activeOutfit);
+                if (axisVm.AvailableOptions.Count > 0)
+                    axisVm.SelectedOption = axisVm.AvailableOptions[_variantRandom.Next(axisVm.AvailableOptions.Count)];
+            }
+        }
+        finally
+        {
+            _suppressVariantApply = false;
+        }
+        ApplyVariantSelection(StudioVariantAxes[0]);
+        if (StudioLayers.Zip(previous).Any(p => p.First.Visible != p.Second.Visible))
+            StudioHint = "已随机切换一组差分搭配（可 Ctrl+Z 撤销）";
+    }
+
+    [RelayCommand(CanExecute = nameof(HasStudioVariantAxes))]
+    private void ResetStudioVariantSelection()
+    {
+        if (StudioVariantAxes.Count == 0) return;
+        _suppressVariantApply = true;
+        try
+        {
+            string? activeOutfit = null;
+            var outfitAxisVm = StudioVariantAxes.FirstOrDefault(a => !a.ScopedByOutfit && a.AvailableOptions.Any(o => o.Outfit is not null));
+            if (outfitAxisVm is not null && outfitAxisVm.AvailableOptions.Count > 0)
+            {
+                outfitAxisVm.SelectedOption = outfitAxisVm.AvailableOptions[0];
+                activeOutfit = outfitAxisVm.SelectedOption?.Outfit;
+            }
+            foreach (var axisVm in StudioVariantAxes)
+            {
+                if (ReferenceEquals(axisVm, outfitAxisVm)) continue;
+                if (axisVm.ScopedByOutfit) axisVm.UpdateActiveOutfit(activeOutfit);
+                if (axisVm.AvailableOptions.Count > 0)
+                    axisVm.SelectedOption = axisVm.AvailableOptions[0];
+            }
+        }
+        finally
+        {
+            _suppressVariantApply = false;
+        }
+        ApplyVariantSelection(StudioVariantAxes[0]);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasActiveBatchSubsetFilter))]
+    private void ResetAllBatchFilters()
+    {
+        _suppressVariantApply = true;
+        try
+        {
+            foreach (var axis in StudioVariantAxes) axis.ResetBatchSelectionSilently();
+        }
+        finally
+        {
+            _suppressVariantApply = false;
+        }
+        OnPropertyChanged(nameof(HasActiveBatchSubsetFilter));
+        RefreshStudioBatchSummary();
+    }
+
+    [RelayCommand]
+    private void InsertBatchToken(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return;
+        string tpl = string.IsNullOrWhiteSpace(BatchTemplate) ? "{name}_{index:D4}.png" : BatchTemplate;
+        string ext = Path.GetExtension(tpl);
+        string stem = ext.Length > 0 ? tpl[..^ext.Length] : tpl;
+        string sep = stem.Length > 0 && !stem.EndsWith('_') && !stem.EndsWith('-') && !stem.EndsWith('/') ? "_" : "";
+        BatchTemplate = stem + sep + token + (ext.Length > 0 ? ext : ".png");
+        RefreshStudioBatchSummary();
+    }
+
+    [RelayCommand]
+    private void ClearStudioLayerFilter()
+    {
+        StudioLayerSearchQuery = string.Empty;
+        ShowOnlyVisibleStudioLayers = false;
+    }
+
+    private void RefreshFilteredStudioLayers()
+    {
+        string query = StudioLayerSearchQuery.Trim();
+        bool onlyVisible = ShowOnlyVisibleStudioLayers;
+        var filtered = StudioLayers.Where(layer =>
+            (!onlyVisible || layer.Visible) &&
+            (query.Length == 0 ||
+             layer.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+             (layer.GroupId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))).ToArray();
+
+        if (!FilteredStudioLayers.SequenceEqual(filtered))
+        {
+            var selected = SelectedStudioLayer;
+            FilteredStudioLayers.ReplaceAll(filtered);
+            if (selected is not null && filtered.Contains(selected) && !ReferenceEquals(SelectedStudioLayer, selected))
+                SelectedStudioLayer = selected;
+        }
+        OnPropertyChanged(nameof(StudioLayerCountText));
     }
 
     private void ClearPendingAlign()
@@ -454,13 +758,19 @@ public sealed partial class MainWindowViewModel
         {
             _studioSourceFormatId = null;
             _studioVariantAxes = null;
+            _studioVariantInspection = null;
             InferStudioGroups = false;
             _undo.Clear();
             _portableProjectPath = null;
             _portableSources.Clear();
+            StudioVariantAxes.Clear();
+            StudioTemplateTokens.Clear();
+            StudioLayerSearchQuery = string.Empty;
+            ShowOnlyVisibleStudioLayers = false;
         }
         SelectedStudioLayer = null;
         StudioLayers.Clear();
+        FilteredStudioLayers.Clear();
         StudioGroups.Clear();
         _studio.Clear();
         ReplaceStudioBitmap(null);
@@ -484,6 +794,26 @@ public sealed partial class MainWindowViewModel
     private void UndoStudio()
     {
         if (!CanUndoStudio || _undo.Pop(_studio) is not { } edit) return;
+        ApplyHistoryEdit(edit, isRedo: false);
+        StudioHint = "已撤销上一步编辑";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRedoStudio))]
+    private void RedoStudio()
+    {
+        if (!CanRedoStudio || _undo.PopRedo(_studio) is not { } edit) return;
+        ApplyHistoryEdit(edit, isRedo: true);
+        StudioHint = "已重做上一步编辑";
+    }
+
+    private void ApplyHistoryEdit(StudioUndoHistory.Edit edit, bool isRedo)
+    {
+        void PushInverse(StudioUndoHistory.Edit inverse)
+        {
+            if (isRedo) _undo.PushUndoFromRedo(inverse, _studio);
+            else _undo.PushRedo(inverse, _studio);
+        }
+
         _dragLayer = null;
         ClearPendingAlign();
         _suppressLayerRefresh = true;
@@ -503,6 +833,35 @@ public sealed partial class MainWindowViewModel
                     StudioLayers.Insert(Math.Min(removed.Index, StudioLayers.Count), removed.Layer);
                     SelectedStudioLayer = removed.Layer;
                     if (StudioLayers.Count > 1) ReindexLayers();
+                    PushInverse(new StudioUndoHistory.ReRemove(removed.Layer));
+                    break;
+                case StudioUndoHistory.ReRemove reRemove:
+                    int removeIdx = StudioLayers.IndexOf(reRemove.Layer);
+                    if (removeIdx < 0)
+                    {
+                        NotifyStudioCommands();
+                        return;
+                    }
+                    var remGroup = StudioGroups.FirstOrDefault(g => StringComparer.OrdinalIgnoreCase.Equals(g.GroupId, reRemove.Layer.GroupId));
+                    PushInverse(new StudioUndoHistory.Removal(reRemove.Layer, removeIdx, remGroup,
+                        remGroup is null ? -1 : StudioGroups.IndexOf(remGroup),
+                        StudioTitle, StudioCanvasWidth, StudioCanvasHeight, _studio.AuthorizedBaseDir));
+                    StudioLayers.RemoveAt(removeIdx);
+                    if (remGroup is not null && !StudioGroups.Any(g => g.ParentGroupId == remGroup.GroupId) &&
+                        !StudioLayers.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l.GroupId, remGroup.GroupId)))
+                        StudioGroups.Remove(remGroup);
+                    if (!StudioLayers.Any(l => StringComparer.OrdinalIgnoreCase.Equals(l.SourceRef, reRemove.Layer.SourceRef)))
+                        _studio.RemoveAsset(reRemove.Layer.SourceRef);
+                    if (!HasStudioLayers)
+                    {
+                        SelectedStudioLayer = null;
+                        ReplaceStudioBitmap(null);
+                    }
+                    else
+                    {
+                        ReindexLayers();
+                        SelectedStudioLayer = StudioLayers[Math.Min(removeIdx, StudioLayers.Count - 1)];
+                    }
                     break;
                 case StudioUndoHistory.Move move:
                     int currentIdx = StudioLayers.IndexOf(move.Layer);
@@ -511,19 +870,25 @@ public sealed partial class MainWindowViewModel
                         NotifyStudioCommands();
                         return;
                     }
+                    PushInverse(new StudioUndoHistory.Move(move.Layer, currentIdx));
                     StudioLayers.Move(currentIdx, move.Index);
                     SelectedStudioLayer = move.Layer;
                     ReindexLayers();
                     break;
                 case StudioUndoHistory.Offset offset:
+                    PushInverse(new StudioUndoHistory.Offset(offset.Layer, offset.Layer.OffsetX, offset.Layer.OffsetY));
                     offset.Layer.OffsetX = offset.X;
                     offset.Layer.OffsetY = offset.Y;
                     SelectedStudioLayer = offset.Layer;
                     break;
                 case StudioUndoHistory.Visibility visibility:
+                    PushInverse(new StudioUndoHistory.Visibility(
+                        visibility.States.Select(s => (s.Layer, s.Layer.Visible)).ToArray()));
                     foreach (var (layer, visible) in visibility.States) layer.Visible = visible;
                     break;
                 case StudioUndoHistory.Fit fit:
+                    PushInverse(new StudioUndoHistory.Fit(StudioCanvasWidth, StudioCanvasHeight,
+                        fit.Positions.Select(p => new StudioUndoHistory.Offset(p.Layer, p.Layer.OffsetX, p.Layer.OffsetY)).ToArray()));
                     SetCanvasSize(fit.Width, fit.Height);
                     foreach (var point in fit.Positions)
                     {
@@ -536,13 +901,14 @@ public sealed partial class MainWindowViewModel
         finally { _suppressLayerRefresh = false; }
         BumpStudioRevision();
         NotifyStudioCommands();
+        RefreshFilteredStudioLayers();
+        RebuildStudioVariantAxes();
         RefreshStudioBatchSummary();
         ScheduleStudioPreviewRefresh(0);
         if (_savedComposition is { } saved && saved.Name == StudioTitle &&
             saved.CanvasWidth == StudioCanvasWidth && saved.CanvasHeight == StudioCanvasHeight &&
             saved.Groups.SequenceEqual(StudioGroups) && saved.Layers.SequenceEqual(StudioLayers.Select(l => l.ToDefinition())))
             MarkStudioSaved();
-        StudioHint = "已撤销上一步编辑";
     }
 
     [RelayCommand(CanExecute = nameof(CanFitStudioCanvas))]
@@ -657,6 +1023,33 @@ public sealed partial class MainWindowViewModel
     [RelayCommand(CanExecute = nameof(HasStudioLayers))]
     private void HideAllLayers() => SetAllLayersVisible(false);
 
+    [RelayCommand(CanExecute = nameof(CanRemoveSelectedLayer))]
+    private void SoloSelectedLayer()
+    {
+        if (SelectedStudioLayer is not { } target) return;
+        var previous = StudioLayers.Select(layer => (Layer: layer, layer.Visible)).ToArray();
+        bool changed = false;
+        _suppressLayerRefresh = true;
+        try
+        {
+            foreach (var layer in StudioLayers)
+            {
+                bool next = ReferenceEquals(layer, target);
+                if (layer.Visible == next) continue;
+                layer.Visible = next;
+                changed = true;
+            }
+        }
+        finally { _suppressLayerRefresh = false; }
+        if (!changed) return;
+        RecordEdit(new StudioUndoHistory.Visibility(previous));
+        BumpStudioRevision();
+        RefreshFilteredStudioLayers();
+        SyncVariantPickerSelectionFromLayers();
+        if (InferStudioGroups) RefreshStudioBatchSummary();
+        ScheduleStudioPreviewRefresh(0);
+    }
+
     private void SetAllLayersVisible(bool show)
     {
         var seenExclusiveGroups = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -678,6 +1071,8 @@ public sealed partial class MainWindowViewModel
         if (!changed) return;
         RecordEdit(new StudioUndoHistory.Visibility(previous));
         BumpStudioRevision();
+        RefreshFilteredStudioLayers();
+        SyncVariantPickerSelectionFromLayers();
         if (InferStudioGroups) RefreshStudioBatchSummary();
         ScheduleStudioPreviewRefresh(0);
     }
@@ -762,6 +1157,11 @@ public sealed partial class MainWindowViewModel
                 ClearPendingAlign();
             }
             BumpStudioRevision();
+            if (args.PropertyName == nameof(StudioLayerViewModel.Visible))
+            {
+                RefreshFilteredStudioLayers();
+                SyncVariantPickerSelectionFromLayers();
+            }
             if (InferStudioGroups && args.PropertyName != nameof(StudioLayerViewModel.Opacity) &&
                 args.PropertyName != nameof(StudioLayerViewModel.BlendMode))
                 ScheduleStudioBatchSummaryRefresh();
@@ -802,7 +1202,16 @@ public sealed partial class MainWindowViewModel
         {
             _suppressLayerRefresh = false;
         }
+        StudioLayerSearchQuery = string.Empty;
+        ShowOnlyVisibleStudioLayers = false;
+        RefreshFilteredStudioLayers();
+        // Replacing the whole composition starts a fresh variant picker: never carry
+        // selection or batch-subset filters over from the previous project/character.
+        StudioVariantAxes.Clear();
+        _studioVariantInspection = null;
+        RebuildStudioVariantAxes();
         RefreshStudioBatchSummary();
+        NotifyStudioCommands();
     }
 
     private SpriteCompositionDefinition BuildCurrentComposition() => new(

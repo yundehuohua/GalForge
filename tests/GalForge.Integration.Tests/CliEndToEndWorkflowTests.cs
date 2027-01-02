@@ -464,6 +464,356 @@ public sealed class CliEndToEndWorkflowTests
         Assert.Equal("b.001", Path.GetFileName(Assert.Single(Directory.GetFiles(output))));
     }
 
+    [Fact]
+    public async Task ComposeSupportsDirectMetadataFilterRenderOptionsPsdVisibleOnlyAndBatchAll()
+    {
+        using var ws = new TempWorkspace();
+        string charsDir = Directory.CreateDirectory(Path.Combine(ws.Root, "chars")).FullName;
+        static void WritePng(string path, int w, int h, byte r, byte g, byte b)
+        {
+            using var bmp = new SkiaSharp.SKBitmap(w, h);
+            bmp.Erase(new SkiaSharp.SKColor(r, g, b, 255));
+            using var data = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+
+        WritePng(Path.Combine(charsDir, "alice_0.png"), 20, 20, 255, 0, 0);
+        WritePng(Path.Combine(charsDir, "alice_1.png"), 20, 20, 0, 255, 0);
+        WritePng(Path.Combine(charsDir, "alice_2.png"), 6, 6, 0, 0, 255);
+        await File.WriteAllTextAsync(Path.Combine(charsDir, "alice.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n" +
+            "0\tbodyA\t0\t0\t20\t20\t0\t1\n" +
+            "0\tbodyB\t0\t0\t20\t20\t1\t0\n" +
+            "0\tface1\t4\t4\t6\t6\t2\t1\n");
+        await File.WriteAllTextAsync(Path.Combine(charsDir, "alice_info.txt"),
+            "dress\td1\tdiff\tp1\tbodyA\n" +
+            "dress\td2\tdiff\tp1\tbodyB\n" +
+            "face\tf1\tbase\tface1\n");
+
+        WritePng(Path.Combine(charsDir, "bob_0.png"), 8, 8, 10, 200, 100);
+        await File.WriteAllTextAsync(Path.Combine(charsDir, "bob.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n" +
+            "0\tbody\t0\t0\t8\t8\t0\t1\n");
+
+        string filteredDir = Path.Combine(ws.Root, "filtered");
+        var filtered = await ws.RunCliAsync("compose", Path.Combine(charsDir, "alice.txt"),
+            "-o", filteredDir, "--batch", "--filter", "dress=d1_p1", "--filter", "face=f1",
+            "--template", "{name}_{dress}_{face}.png", "--trim", "--trim-padding", "2",
+            "--max-width", "16", "--max-height", "16", "--json");
+        Assert.Equal(0, filtered.ExitCode);
+        var filteredPng = Assert.Single(Directory.GetFiles(filteredDir, "*.png"));
+        Assert.Equal("alice_d1_p1_f1.png", Path.GetFileName(filteredPng));
+        using (var codec = SkiaSharp.SKCodec.Create(filteredPng))
+        {
+            Assert.NotNull(codec);
+            Assert.InRange(codec.Info.Width, 1, 16);
+            Assert.InRange(codec.Info.Height, 1, 16);
+        }
+
+        string psdPath = Path.Combine(ws.Root, "vis.psd");
+        var psd = await ws.RunCliAsync("compose", Path.Combine(charsDir, "alice.txt"),
+            "-o", psdPath, "--format", "psd", "--visible-only", "--json");
+        Assert.Equal(0, psd.ExitCode);
+        using (var doc = JsonDocument.Parse(psd.StdOut))
+        {
+            Assert.Equal(2, doc.RootElement.GetProperty("layers").GetInt32());
+        }
+
+        string queueDir = Path.Combine(ws.Root, "queue_out");
+        var queued = await ws.RunCliAsync("compose", charsDir, "-o", queueDir, "--batch-all", "--json");
+        Assert.Equal(0, queued.ExitCode);
+        using (var doc = JsonDocument.Parse(queued.StdOut))
+        {
+            Assert.Equal(2, doc.RootElement.GetProperty("succeededCharacters").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("totalFailedImages").GetInt32());
+        }
+        Assert.Equal(2, Directory.GetFiles(Path.Combine(queueDir, "alice"), "*.png").Length);
+        Assert.Single(Directory.GetFiles(Path.Combine(queueDir, "bob"), "*.png"));
+    }
+
+    [Fact]
+    public async Task ComposeMixedSizePosPngFolderAndPatchPfsBatchAll()
+    {
+        using var ws = new TempWorkspace();
+        byte[] bodyPng = CreateSolidPosPng(240, 480, 100, 50, SkiaSharp.SKColors.Blue);
+        byte[] face1Png = CreateSolidPosPng(80, 60, 180, 120, SkiaSharp.SKColors.Red);
+        byte[] face2Png = CreateSolidPosPng(80, 60, 180, 120, SkiaSharp.SKColors.Yellow);
+
+        // 1. Mixed-size pos-PNG folder composes relative offsets accurately via SpriteDiffSetAssembler.
+        string posDir = Directory.CreateDirectory(Path.Combine(ws.Root, "pos_folder")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(posDir, "abc_z2a0800.png"), bodyPng);
+        await File.WriteAllBytesAsync(Path.Combine(posDir, "face_01.png"), face1Png);
+
+        string outPng = Path.Combine(ws.Root, "composed.png");
+        var single = await ws.RunCliAsync("compose", posDir, "-o", outPng, "--json");
+        Assert.True(single.ExitCode == 0, $"compose folder failed: {single.StdOut}\n{single.StdErr}");
+        Assert.True(File.Exists(outPng));
+        using (var bmp = SkiaSharp.SKBitmap.Decode(outPng))
+        {
+            Assert.NotNull(bmp);
+            Assert.Equal((240, 480), (bmp.Width, bmp.Height));
+            var bg = bmp.GetPixel(10, 10);
+            var fg = bmp.GetPixel(80, 70);
+            Assert.Equal((0, 0, 255), ((int)bg.Red, (int)bg.Green, (int)bg.Blue));
+            Assert.Equal((255, 0, 0), ((int)fg.Red, (int)fg.Green, (int)fg.Blue));
+        }
+
+        // 2. Patch .pfs.010 batch-all resolves sibling face overlays from base .pfs.
+        string basePfs = Path.Combine(ws.Root, "sample.pfs");
+        string patchPfs = Path.Combine(ws.Root, "sample.pfs.010");
+        await File.WriteAllBytesAsync(basePfs, BuildSimplePfs6([
+            ("image/fg/abc/z2/a0001.png", face1Png),
+            ("image/fg/abc/z2/a0002.png", face2Png),
+        ]));
+        await File.WriteAllBytesAsync(patchPfs, BuildSimplePfs6([
+            ("image/fg/abc/z2/abc_z2a0800.png", bodyPng),
+        ]));
+
+        string batchOut = Path.Combine(ws.Root, "pfs_batch_out");
+        var batch = await ws.RunCliAsync("compose", patchPfs, "-o", batchOut, "--batch-all", "--json");
+        Assert.True(batch.ExitCode == 0, $"compose patch pfs failed: {batch.StdOut}\n{batch.StdErr}");
+        using (var doc = JsonDocument.Parse(batch.StdOut))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("succeededCharacters").GetInt32());
+            Assert.Equal(0, doc.RootElement.GetProperty("totalFailedImages").GetInt32());
+        }
+        Assert.Equal(2, Directory.GetFiles(batchOut, "*.png", SearchOption.AllDirectories).Length);
+    }
+
+    [Fact]
+    public async Task ComposeSingleOutputIsAtomicRefusesOverwriteAndProtectsInputs()
+    {
+        using var ws = new TempWorkspace();
+        string dir = Directory.CreateDirectory(Path.Combine(ws.Root, "compose_single")).FullName;
+        static void WritePng(string path, int w, int h, byte r, byte g, byte b)
+        {
+            using var bmp = new SkiaSharp.SKBitmap(w, h);
+            bmp.Erase(new SkiaSharp.SKColor(r, g, b, 255));
+            using var data = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+
+        string layerPng = Path.Combine(dir, "alice_0.png");
+        WritePng(layerPng, 8, 8, 255, 0, 0);
+        string metadata = Path.Combine(dir, "alice.txt");
+        await File.WriteAllTextAsync(metadata,
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n" +
+            "0\tbody\t0\t0\t8\t8\t0\t1\n");
+        byte[] layerBefore = await File.ReadAllBytesAsync(layerPng);
+        byte[] metadataBefore = await File.ReadAllBytesAsync(metadata);
+
+        string outPng = Path.Combine(ws.Root, "composed.png");
+        var created = await ws.RunCliAsync("compose", metadata, "-o", outPng, "--json");
+        Assert.Equal(0, created.ExitCode);
+        byte[] composed = await File.ReadAllBytesAsync(outPng);
+        Assert.Equal(new byte[] { 137, 80, 78, 71 }, composed[..4]);
+
+        // Existing output is refused without --overwrite and left untouched.
+        byte[] marker = [1, 2, 3, 4];
+        await File.WriteAllBytesAsync(outPng, marker);
+        var refused = await ws.RunCliAsync("compose", metadata, "-o", outPng, "--json");
+        Assert.NotEqual(0, refused.ExitCode);
+        Assert.Equal(marker, await File.ReadAllBytesAsync(outPng));
+
+        // --overwrite replaces it atomically.
+        var replaced = await ws.RunCliAsync("compose", metadata, "-o", outPng, "--overwrite", "--json");
+        Assert.Equal(0, replaced.ExitCode);
+        Assert.Equal(composed, await File.ReadAllBytesAsync(outPng));
+
+        // WebP and PSD follow the same overwrite protection.
+        string outWebp = Path.Combine(ws.Root, "composed.webp");
+        var createdWebp = await ws.RunCliAsync("compose", metadata, "-o", outWebp, "--format", "webp", "--json");
+        Assert.Equal(0, createdWebp.ExitCode);
+        byte[] webpBytes = await File.ReadAllBytesAsync(outWebp);
+        Assert.Equal("WEBP"u8.ToArray(), webpBytes[8..12]);
+        await File.WriteAllBytesAsync(outWebp, marker);
+        var refusedWebp = await ws.RunCliAsync("compose", metadata, "-o", outWebp, "--format", "webp", "--json");
+        Assert.NotEqual(0, refusedWebp.ExitCode);
+        Assert.Equal(marker, await File.ReadAllBytesAsync(outWebp));
+
+        string outPsd = Path.Combine(ws.Root, "composed.psd");
+        var createdPsd = await ws.RunCliAsync("compose", metadata, "-o", outPsd, "--format", "psd", "--json");
+        Assert.Equal(0, createdPsd.ExitCode);
+        byte[] psdBytes = await File.ReadAllBytesAsync(outPsd);
+        await File.WriteAllBytesAsync(outPsd, marker);
+        var refusedPsd = await ws.RunCliAsync("compose", metadata, "-o", outPsd, "--format", "psd", "--json");
+        Assert.NotEqual(0, refusedPsd.ExitCode);
+        Assert.Equal(marker, await File.ReadAllBytesAsync(outPsd));
+        var replacedPsd = await ws.RunCliAsync("compose", metadata, "-o", outPsd, "--format", "psd", "--overwrite", "--json");
+        Assert.Equal(0, replacedPsd.ExitCode);
+        Assert.Equal(psdBytes, await File.ReadAllBytesAsync(outPsd));
+
+        // Input files themselves are never overwritten, even with --overwrite.
+        var self = await ws.RunCliAsync("compose", metadata, "-o", metadata, "--overwrite", "--json");
+        Assert.NotEqual(0, self.ExitCode);
+        Assert.Equal(metadataBefore, await File.ReadAllBytesAsync(metadata));
+        var layerOverwrite = await ws.RunCliAsync("compose", metadata, "-o", layerPng, "--overwrite", "--json");
+        Assert.NotEqual(0, layerOverwrite.ExitCode);
+        Assert.Equal(layerBefore, await File.ReadAllBytesAsync(layerPng));
+    }
+
+    [Fact]
+    public async Task ComposeBatchRejectsUnsupportedFormatsAndEmptyPlans()
+    {
+        using var ws = new TempWorkspace();
+        string dir = Directory.CreateDirectory(Path.Combine(ws.Root, "compose_batch")).FullName;
+        static void WritePng(string path, int w, int h, byte r, byte g, byte b)
+        {
+            using var bmp = new SkiaSharp.SKBitmap(w, h);
+            bmp.Erase(new SkiaSharp.SKColor(r, g, b, 255));
+            using var data = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+
+        WritePng(Path.Combine(dir, "alice_0.png"), 20, 20, 255, 0, 0);
+        WritePng(Path.Combine(dir, "alice_1.png"), 20, 20, 0, 255, 0);
+        WritePng(Path.Combine(dir, "alice_2.png"), 6, 6, 0, 0, 255);
+        string metadata = Path.Combine(dir, "alice.txt");
+        await File.WriteAllTextAsync(metadata,
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n" +
+            "0\tbodyA\t0\t0\t20\t20\t0\t1\n" +
+            "0\tbodyB\t0\t0\t20\t20\t1\t0\n" +
+            "0\tface1\t4\t4\t6\t6\t2\t1\n");
+        await File.WriteAllTextAsync(Path.Combine(dir, "alice_info.txt"),
+            "dress\td1\tdiff\tp1\tbodyA\n" +
+            "dress\td2\tdiff\tp1\tbodyB\n" +
+            "face\tf1\tbase\tface1\n");
+
+        string batchOut = Path.Combine(ws.Root, "batch_out");
+        foreach (var args in new[]
+        {
+            new[] { "compose", metadata, "-o", batchOut, "--batch", "--format", "psd", "--json" },
+            new[] { "compose", metadata, "-o", batchOut, "--batch", "--format", "gif", "--json" },
+            new[] { "compose", dir, "-o", batchOut, "--batch-all", "--format", "psd", "--json" },
+            new[] { "compose", metadata, "-o", batchOut, "--batch", "--filter", "dress=missing", "--json" }
+        })
+        {
+            var result = await ws.RunCliAsync(args);
+            Assert.NotEqual(0, result.ExitCode);
+            using var doc = JsonDocument.Parse(result.StdOut);
+            Assert.False(doc.RootElement.GetProperty("ok").GetBoolean());
+            Assert.False(Directory.Exists(batchOut), $"Unexpected output directory for: {string.Join(' ', args)}");
+        }
+    }
+
+    [Fact]
+    public async Task ComposeProtectsFallbackCompanionLayersAndInputsInSingleAndBatch()
+    {
+        using var ws = new TempWorkspace();
+        string dir = Directory.CreateDirectory(Path.Combine(ws.Root, "compose_fallback")).FullName;
+        static void WritePng(string path, int w, int h, byte r, byte g, byte b)
+        {
+            using var bmp = new SkiaSharp.SKBitmap(w, h);
+            bmp.Erase(new SkiaSharp.SKColor(r, g, b, 255));
+            using var data = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+
+        string layerPng = Path.Combine(dir, "alice_0.png");
+        WritePng(layerPng, 8, 8, 255, 0, 0);
+        string metadata = Path.Combine(dir, "alice.txt");
+        // The metadata references a missing .tlg; the loader must fall back to the sibling PNG
+        // and report that actual PNG as the source file used for rendering.
+        await File.WriteAllTextAsync(metadata,
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\tsource\n" +
+            "0\tbody\t0\t0\t8\t8\t0\t1\talice_0.tlg\n");
+        byte[] layerBefore = await File.ReadAllBytesAsync(layerPng);
+        byte[] metadataBefore = await File.ReadAllBytesAsync(metadata);
+
+        string singleOut = Path.Combine(ws.Root, "fallback_single.png");
+        var composed = await ws.RunCliAsync("compose", metadata, "-o", singleOut, "--json");
+        Assert.True(composed.ExitCode == 0, $"compose fallback layer failed: {composed.StdOut}\n{composed.StdErr}");
+        Assert.Equal(new byte[] { 137, 80, 78, 71 }, (await File.ReadAllBytesAsync(singleOut))[..4]);
+
+        // Single output must not overwrite the fallback PNG layer even with --overwrite.
+        var singleConflict = await ws.RunCliAsync("compose", metadata, "-o", layerPng, "--overwrite", "--json");
+        Assert.NotEqual(0, singleConflict.ExitCode);
+        using (var doc = JsonDocument.Parse(singleConflict.StdOut))
+            Assert.Equal("collisionDetected", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(layerBefore, await File.ReadAllBytesAsync(layerPng));
+
+        // --batch custom templates must not overwrite the fallback layer or the metadata input.
+        var batchLayerConflict = await ws.RunCliAsync("compose", metadata, "-o", dir,
+            "--batch", "--template", "alice_0.png", "--overwrite", "--json");
+        Assert.NotEqual(0, batchLayerConflict.ExitCode);
+        using (var doc = JsonDocument.Parse(batchLayerConflict.StdOut))
+            Assert.Equal("collisionDetected", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(layerBefore, await File.ReadAllBytesAsync(layerPng));
+
+        var batchMetadataConflict = await ws.RunCliAsync("compose", metadata, "-o", dir,
+            "--batch", "--template", "alice.txt", "--overwrite", "--json");
+        Assert.NotEqual(0, batchMetadataConflict.ExitCode);
+        using (var doc = JsonDocument.Parse(batchMetadataConflict.StdOut))
+            Assert.Equal("collisionDetected", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(metadataBefore, await File.ReadAllBytesAsync(metadata));
+
+        // --overwrite still replaces unrelated existing batch outputs.
+        string batchOut = Directory.CreateDirectory(Path.Combine(ws.Root, "fallback_batch_out")).FullName;
+        string existingOut = Path.Combine(batchOut, "alice_0.png");
+        byte[] marker = [1, 2, 3, 4];
+        await File.WriteAllBytesAsync(existingOut, marker);
+        var overwrite = await ws.RunCliAsync("compose", metadata, "-o", batchOut,
+            "--batch", "--template", "alice_0.png", "--overwrite", "--json");
+        Assert.True(overwrite.ExitCode == 0, $"batch overwrite failed: {overwrite.StdOut}\n{overwrite.StdErr}");
+        byte[] overwritten = await File.ReadAllBytesAsync(existingOut);
+        Assert.Equal(new byte[] { 137, 80, 78, 71 }, overwritten[..4]);
+        Assert.False(overwritten.AsSpan().SequenceEqual(marker));
+        Assert.Equal(layerBefore, await File.ReadAllBytesAsync(layerPng));
+        Assert.Equal(metadataBefore, await File.ReadAllBytesAsync(metadata));
+    }
+
+    private static byte[] CreateSolidPosPng(int w, int h, int ox, int oy, SkiaSharp.SKColor color)
+    {
+        using var bmp = new SkiaSharp.SKBitmap(w, h);
+        bmp.Erase(color);
+        using var encoded = bmp.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+        byte[] png = encoded.ToArray();
+        byte[] payload = Encoding.Latin1.GetBytes($"comment\0pos,{ox},{oy},{w},{h}");
+        using var ms = new MemoryStream();
+        ms.Write(png, 0, 33);
+        Span<byte> buf = stackalloc byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)payload.Length);
+        ms.Write(buf);
+        byte[] tag = Encoding.ASCII.GetBytes("tEXt");
+        ms.Write(tag);
+        ms.Write(payload);
+        uint crc = uint.MaxValue;
+        foreach (byte b in tag) { crc ^= b; for (int t = 0; t < 8; t++) crc = (crc >> 1) ^ (0xedb88320u * (crc & 1)); }
+        foreach (byte b in payload) { crc ^= b; for (int t = 0; t < 8; t++) crc = (crc >> 1) ^ (0xedb88320u * (crc & 1)); }
+        BinaryPrimitives.WriteUInt32BigEndian(buf, ~crc);
+        ms.Write(buf);
+        ms.Write(png, 33, png.Length - 33);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildSimplePfs6(IReadOnlyList<(string Path, byte[] Data)> files)
+    {
+        using var indexBody = new MemoryStream();
+        indexBody.Write(BitConverter.GetBytes(files.Count));
+        long indexLen = 4;
+        foreach (var (p, _) in files)
+            indexLen += 4 + Encoding.UTF8.GetByteCount(p) + 4 + 8;
+
+        long dataOff = 7 + indexLen;
+        foreach (var (p, data) in files)
+        {
+            byte[] pathBytes = Encoding.UTF8.GetBytes(p);
+            indexBody.Write(BitConverter.GetBytes(pathBytes.Length));
+            indexBody.Write(pathBytes);
+            indexBody.Write(new byte[4]);
+            indexBody.Write(BitConverter.GetBytes((uint)dataOff));
+            indexBody.Write(BitConverter.GetBytes((uint)data.Length));
+            dataOff += data.Length;
+        }
+        byte[] idxBytes = indexBody.ToArray();
+        using var ms = new MemoryStream();
+        ms.Write("pf6"u8);
+        ms.Write(BitConverter.GetBytes((uint)idxBytes.Length));
+        ms.Write(idxBytes);
+        foreach (var (_, data) in files) ms.Write(data);
+        return ms.ToArray();
+    }
+
     private static string PackJson(string version) => $$"""
         {
           "schemaVersion": 1,

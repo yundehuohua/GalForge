@@ -1,4 +1,6 @@
+using GalForge.App.Presentation;
 using GalForge.Application;
+using GalForge.Core.Archives;
 using GalForge.Core.IO;
 using GalForge.Core.Media;
 using GalForge.Core.Operations;
@@ -9,7 +11,17 @@ using GalForge.Studio;
 
 namespace GalForge.App.Services;
 
-internal sealed record ImportedLayer(string Key, string Name, int Width, int Height, int X = 0, int Y = 0, int CanvasWidth = 0, int CanvasHeight = 0);
+internal sealed record ImportedLayer(
+    string Key,
+    string Name,
+    int Width,
+    int Height,
+    int X = 0,
+    int Y = 0,
+    int CanvasWidth = 0,
+    int CanvasHeight = 0,
+    SpriteSourceRect? SourceRect = null,
+    bool HasEmbeddedOffset = false);
 
 /// <summary>One import, staged off the UI thread until the editor accepts its revision.</summary>
 internal sealed class StudioImport
@@ -35,6 +47,7 @@ internal sealed class StudioImport
 
 internal sealed class StudioImportReader(FormatRegistry registry, ISpriteCompositor compositor)
 {
+    private readonly SpriteManifestLoader _manifestLoader = new(registry, compositor);
     public static async Task<StudioImport> ReadFilesAsync(IReadOnlyList<string> paths, CancellationToken ct)
     {
         var result = new StudioImport();
@@ -54,7 +67,8 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         return result;
     }
 
-    private static void AddStandardImage(StudioImport result, string key, string name, byte[] bytes, ResourceLimits limits)
+    private static void AddStandardImage(StudioImport result, string key, string name, byte[] bytes, ResourceLimits limits,
+        (int X, int Y, int CanvasW, int CanvasH)? offsetOverride = null)
     {
         var decoded = StraightAlphaImageDecoder.DecodeBytes(bytes, limits, name);
         if (!decoded.IsSuccess)
@@ -63,12 +77,23 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
             return;
         }
         using var image = decoded.Value;
+        bool hasCoord = PngCoordinateMetadata.TryRead(bytes, out var coord, limits.MaxImageDimension);
+        int ox = offsetOverride?.X ?? (hasCoord ? coord.OffsetX : 0);
+        int oy = offsetOverride?.Y ?? (hasCoord ? coord.OffsetY : 0);
+        int cw = offsetOverride?.CanvasW ?? 0;
+        int ch = offsetOverride?.CanvasH ?? 0;
+        SpriteSourceRect? srcRect = hasCoord && coord.FrameCount > 1 && coord.FrameWidth is int fw && coord.FrameHeight is int fh
+            ? new SpriteSourceRect(0, 0, fw, fh)
+            : null;
         result.Assets[key] = bytes;
-        result.Layers.Add(new(key, Path.GetFileName(name), image.Width, image.Height));
+        result.Layers.Add(new(key, Path.GetFileName(name), image.Width, image.Height, ox, oy, cw, ch, srcRect,
+            HasEmbeddedOffset: offsetOverride is not null || hasCoord));
     }
 
-    private static readonly string[] CompanionImageExtensions = [".tlg", ".png", ".webp", ".bmp", ".jpg", ".jpeg"];
-    private static readonly string[] SiblingMetadataExtensions = [".pbd", ".txt", ".sinfo", ".json"];
+    private static readonly string[] SiblingMetadataExtensions = [".pbd", ".txt", ".sinfo", ".json", ".ipt"];
+
+    private static bool IsBestEffortSiblingSpriteMetadata(string formatId) =>
+        formatId is "metadata.artemis.pospng" or "metadata.bgi.base";
 
     public async Task<StudioImport> ReadSelectionAsync(
         VirtualFileSystem vfs, IReadOnlyList<VfsNode> nodes, OperationContext context, bool emptyStudio)
@@ -97,9 +122,19 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
                 if (read.IsSuccess && read.Value.Count > 0)
                 {
                     var definition = read.Value[0];
+                    if (read.Value.Count > 1)
+                    {
+                        result.Diagnostics.Add(DiagnosticMessage.Info(
+                            $"该元数据包含 {read.Value.Count} 组立绘，已载入「{definition.Name}」；在资源列表右键选择「批量合成立绘…」可一次导出全部 {read.Value.Count} 组。",
+                            node.Name));
+                    }
                     await ReadManifestAsync(result, definition with { SourceFormatId = definition.SourceFormatId ?? metadata.Reader.FormatId },
                         vfs.SessionId, node, source, ctx, metadata.Reader as IEmbeddedSpriteLayerReader).ConfigureAwait(false);
                     return result;
+                }
+                if (read.Error is not null && !IsBestEffortSiblingSpriteMetadata(metadata.Reader.FormatId))
+                {
+                    result.Diagnostics.Add(read.Error);
                 }
             }
 
@@ -128,7 +163,8 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
 
             var bytes = await source.ReadAllBytesBoundedAsync(ctx.Limits.MaxDecodedImageBytes, ct).ConfigureAwait(false);
             ct.ThrowIfCancellationRequested();
-            AddStandardImage(result, StudioSessionManager.MakeVfsKey(vfs.SessionId, node.Id.Value), node.Name, bytes, ctx.Limits);
+            var csvOffset = await TryReadSiblingCsvOffsetAsync(node.Name, ctx).ConfigureAwait(false);
+            AddStandardImage(result, StudioSessionManager.MakeVfsKey(vfs.SessionId, node.Id.Value), node.Name, bytes, ctx.Limits, csvOffset);
         }
         // Preserve group relationships when a complete set of sibling slices is sent to an empty canvas.
         // A partial or mixed selection keeps the normal append semantics.
@@ -146,7 +182,99 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
             }
             result.Composition = sibling with { Layers = layers };
         }
+        else if (emptyStudio && !single && result.Composition is null && result.Layers.Count >= 2)
+        {
+            var diffInputs = result.Layers.Select(l => new SpriteDiffLayerInput(
+                l.Key, l.Name, l.Width, l.Height, l.X, l.Y, l.CanvasWidth, l.CanvasHeight,
+                l.HasEmbeddedOffset, l.SourceRect)).ToArray();
+            if (SpriteDiffSetAssembler.TryAssembleSelection(
+                    Path.GetFileNameWithoutExtension(nodes[0].Name), diffInputs, requireStrongSignal: true, out var assembled) &&
+                assembled is not null)
+            {
+                result.Composition = assembled;
+            }
+        }
         return result;
+    }
+
+    public async Task<StudioImport> ReadSiblingDiffGroupAsync(
+        VirtualFileSystem vfs, VfsNode seedNode, IReadOnlyList<VfsNode> siblingNodes, OperationContext context)
+    {
+        var result = new StudioImport();
+        var ct = context.CancellationToken;
+        ct.ThrowIfCancellationRequested();
+
+        // Check Artemis pos-PNG metadata first so body + pose-matched faces work seamlessly.
+        var openedSeed = await vfs.OpenSourceAsync(seedNode.Id, context).ConfigureAwait(false);
+        if (openedSeed.IsSuccess)
+        {
+            await using var seedSrc = openedSeed.Value;
+            var ctx = context.WithCompanionResolver(vfs.CreateCompanionResolver(seedNode.Id));
+            if (registry.MatchSpriteMetadata(seedNode.Name, seedSrc, ctx.Limits) is { } meta &&
+                IsBestEffortSiblingSpriteMetadata(meta.Reader.FormatId))
+            {
+                var parsed = await meta.Reader.ReadAsync(seedNode.Name, seedSrc, ctx).ConfigureAwait(false);
+                if (parsed.IsSuccess && parsed.Value.Count > 0)
+                {
+                    await ReadManifestAsync(result, parsed.Value[0], vfs.SessionId, seedNode, seedSrc, ctx, null).ConfigureAwait(false);
+                    return result;
+                }
+            }
+        }
+
+        var imageSiblings = siblingNodes
+            .Where(n => (n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 &&
+                        !UiFormat.IsContainer(n) && !UiFormat.IsUnavailable(n))
+            .ToArray();
+        var nameMap = new Dictionary<string, VfsNode>(StringComparer.OrdinalIgnoreCase);
+        foreach (var n in imageSiblings) nameMap.TryAdd(n.Name, n);
+        nameMap.TryAdd(seedNode.Name, seedNode);
+
+        var matchedNames = SpriteDiffSetAssembler.FindSiblingDiffNames(seedNode.Name, nameMap.Keys.ToArray());
+        var selectedNodes = matchedNames
+            .Select(n => nameMap.GetValueOrDefault(n))
+            .Where(n => n is not null)
+            .Cast<VfsNode>()
+            .ToArray();
+        if (selectedNodes.Length == 0) selectedNodes = [seedNode];
+
+        var imported = await ReadSelectionAsync(vfs, selectedNodes, context, emptyStudio: false).ConfigureAwait(false);
+        if (imported.Composition is not null || imported.Layers.Count < 2)
+            return imported;
+
+        var diffInputs = imported.Layers.Select(l => new SpriteDiffLayerInput(
+            l.Key, l.Name, l.Width, l.Height, l.X, l.Y, l.CanvasWidth, l.CanvasHeight,
+            l.HasEmbeddedOffset, l.SourceRect)).ToArray();
+        if (SpriteDiffSetAssembler.TryAssembleSelection(
+                Path.GetFileNameWithoutExtension(seedNode.Name), diffInputs, requireStrongSignal: false, out var assembled) &&
+            assembled is not null)
+        {
+            imported.Composition = assembled;
+        }
+        return imported;
+    }
+
+    private static async Task<(int X, int Y, int CanvasW, int CanvasH)?> TryReadSiblingCsvOffsetAsync(
+        string nodeName, OperationContext ctx)
+    {
+        if (ctx.CompanionResolver is null) return null;
+        string csvName = Path.GetFileNameWithoutExtension(nodeName) + ".csv";
+        var norm = SafePathValidator.NormalizeRelativePath(csvName);
+        if (!norm.IsSuccess) return null;
+        var opened = await ctx.CompanionResolver.TryOpenCompanionAsync(norm.Value, ctx).ConfigureAwait(false);
+        if (!opened.IsSuccess) return null;
+        await using var src = opened.Value;
+        if (src.Length is <= 0 or > 4096) return null;
+        byte[] raw = await src.ReadAllBytesBoundedAsync(4096, ctx.CancellationToken).ConfigureAwait(false);
+        string text = System.Text.Encoding.UTF8.GetString(raw).Trim().TrimStart('\ufeff');
+        string[] parts = text.Split([',', '\r', '\n', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 2 &&
+            int.TryParse(parts[0], out int ox) &&
+            int.TryParse(parts[1], out int oy))
+        {
+            return (ox, oy, 0, 0);
+        }
+        return null;
     }
 
     private async Task<(int X, int Y, int CanvasW, int CanvasH)?> TryResolveSiblingOffsetAsync(
@@ -227,7 +355,8 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
                 layers.Add(new($"layer_{i}", name, key, ox, oy, i, true));
             else
                 result.Layers.Add(new(key, set.Images.Count == 1 ? node.Name : name,
-                    frame.Width, frame.Height, ox, oy, canvasW, canvasH));
+                    frame.Width, frame.Height, ox, oy, canvasW, canvasH,
+                    HasEmbeddedOffset: offsetOverride is not null || frame.OffsetX != 0 || frame.OffsetY != 0));
         }
 
         if (layers is not { Count: > 0 }) return;
@@ -236,7 +365,8 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
         {
             var layer = layers[0];
             result.Layers.Add(new(layer.SourceRef, layer.DisplayName,
-                set.Images[0].Width, set.Images[0].Height, layer.OffsetX, layer.OffsetY, canvasW, canvasH));
+                set.Images[0].Width, set.Images[0].Height, layer.OffsetX, layer.OffsetY, canvasW, canvasH,
+                HasEmbeddedOffset: offsetOverride is not null || layer.OffsetX != 0 || layer.OffsetY != 0));
         }
         else
         {
@@ -260,123 +390,10 @@ internal sealed class StudioImportReader(FormatRegistry registry, ISpriteComposi
     private async Task ReadManifestAsync(StudioImport result, SpriteCompositionDefinition definition,
         string sessionId, VfsNode node, IBinarySource source, OperationContext ctx, IEmbeddedSpriteLayerReader? layerReader)
     {
-        DecodedImageSet? embedded = null;
-        var embeddedKeys = new Dictionary<string, string>();
-        if (layerReader is not null)
-        {
-            int index = 0;
-            foreach (var (id, frame) in layerReader.ReadEmbeddedLayers(source, definition, ctx))
-            {
-                using var owned = frame;
-                string key = StudioSessionManager.MakeVfsKey(sessionId, node.Id.Value, index++);
-                if (CacheFrame(result, key, frame)) embeddedKeys[id] = key;
-            }
-        }
-        else if (registry.MatchImage(node.Name, source, ctx.Limits) is { } image)
-        {
-            var decoded = await image.Decoder.DecodeAsync(node.Name, source, ctx).ConfigureAwait(false);
-            if (decoded.IsSuccess) embedded = decoded.Value;
-        }
-        using var ownedImages = embedded;
-
-        var layers = new List<SpriteLayerDefinition>(definition.Layers.Count);
-        foreach (var layer in definition.Layers)
-        {
-            ctx.CancellationToken.ThrowIfCancellationRequested();
-            if (embeddedKeys.TryGetValue(layer.LayerId, out var embeddedKey))
-            {
-                layers.Add(layer with { SourceRef = embeddedKey });
-                continue;
-            }
-            string? key = null;
-            if (embedded is not null && layer.SubImageIndex is int i && i >= 0 && i < embedded.Images.Count &&
-                (string.Equals(layer.SourceRef, node.Name, StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(Path.GetFileName(layer.SourceRef), node.Name, StringComparison.OrdinalIgnoreCase)))
-            {
-                key = StudioSessionManager.MakeVfsKey(sessionId, node.Id.Value, i);
-                CacheFrame(result, key, embedded.Images[i]);
-            }
-            else if (!string.IsNullOrEmpty(layer.SourceRef) && ctx.CompanionResolver is not null)
-            {
-                key = await CacheCompanionAsync(result, layer, sessionId, node, ctx).ConfigureAwait(false);
-            }
-            layers.Add(key is null ? layer : layer with { SourceRef = key });
-        }
-        result.Composition = definition with { Layers = layers };
-    }
-
-    private async Task<string?> CacheCompanionAsync(StudioImport result, SpriteLayerDefinition layer,
-        string sessionId, VfsNode node, OperationContext ctx)
-    {
-        var normalized = SafePathValidator.NormalizeRelativePath(layer.SourceRef);
-        if (!normalized.IsSuccess)
-        {
-            result.Diagnostics.Add(normalized.Error!);
-            return null;
-        }
-
-        int index = Math.Max(0, layer.SubImageIndex ?? 0);
-        string key = StudioSessionManager.MakeVfsCompanionKey(sessionId, node.Id.Value, normalized.Value, index);
-        if (result.Assets.ContainsKey(key)) return key;
-
-        string resolvedPath = normalized.Value;
-        var opened = await ctx.CompanionResolver!.TryOpenCompanionAsync(resolvedPath, ctx).ConfigureAwait(false);
-        if (!opened.IsSuccess)
-        {
-            string currentExt = Path.GetExtension(resolvedPath);
-            string withoutExt = Path.ChangeExtension(resolvedPath, null);
-            bool knownImageExt = CompanionImageExtensions.Contains(currentExt, StringComparer.OrdinalIgnoreCase);
-            foreach (string altExt in CompanionImageExtensions)
-            {
-                if (string.Equals(altExt, currentExt, StringComparison.OrdinalIgnoreCase)) continue;
-                ctx.CancellationToken.ThrowIfCancellationRequested();
-                string candidate = withoutExt + altExt;
-                var altAttempt = await ctx.CompanionResolver.TryOpenCompanionAsync(candidate, ctx).ConfigureAwait(false);
-                if (altAttempt.IsSuccess)
-                {
-                    opened = altAttempt;
-                    resolvedPath = candidate;
-                    break;
-                }
-                if (!knownImageExt && currentExt.Length > 0)
-                {
-                    ctx.CancellationToken.ThrowIfCancellationRequested();
-                    string appended = resolvedPath + altExt;
-                    var appendAttempt = await ctx.CompanionResolver.TryOpenCompanionAsync(appended, ctx).ConfigureAwait(false);
-                    if (appendAttempt.IsSuccess)
-                    {
-                        opened = appendAttempt;
-                        resolvedPath = appended;
-                        break;
-                    }
-                }
-            }
-        }
-        if (!opened.IsSuccess)
-        {
-            result.Diagnostics.Add(DiagnosticMessage.Warn(DiagnosticCode.MissingCompanion,
-                $"立绘元数据引用的图层未能解析: {layer.SourceRef}", node.Name));
-            return null;
-        }
-
-        await using var source = opened.Value;
-        if (registry.MatchImage(resolvedPath, source, ctx.Limits) is { } match)
-        {
-            var decoded = await match.Decoder.DecodeAsync(resolvedPath, source, ctx).ConfigureAwait(false);
-            if (decoded.IsSuccess)
-            {
-                using var set = decoded.Value;
-                if (set.Images.Count > 0)
-                {
-                    CacheFrame(result, key, set.Images[index < set.Images.Count ? index : 0]);
-                    return key;
-                }
-            }
-        }
-
-        if (source.Length <= ctx.Limits.MaxDecodedImageBytes)
-            result.Assets[key] = await source.ReadAllBytesBoundedAsync(ctx.Limits.MaxDecodedImageBytes, ctx.CancellationToken)
-                .ConfigureAwait(false);
-        return key;
+        var loaded = await _manifestLoader.LoadFromDefinitionAsync(
+            definition, sessionId, node.Id.Value, node.Name, source, ctx, layerReader).ConfigureAwait(false);
+        foreach (var (key, bytes) in loaded.Assets) result.Assets[key] = bytes;
+        result.Diagnostics.AddRange(loaded.Diagnostics);
+        result.Composition = loaded.Composition;
     }
 }

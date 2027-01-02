@@ -96,6 +96,77 @@ public sealed partial class MainWindow
         }
     }
 
+    private void OnGalleryListPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(GalleryRowList).Properties.IsRightButtonPressed) return;
+        var src = e.Source as Visual;
+        var hitTile = src?.GetVisualAncestors().Append(src).OfType<Border>()
+            .FirstOrDefault(b => b.DataContext is GalleryTileViewModel);
+        _lastEntryContextClickOnItem = hitTile is not null;
+        if (hitTile is null && Vm is { } vm)
+        {
+            vm.SelectedFileNode = null;
+            vm.UpdateSelectedFileNodes([]);
+            vm.SyncGalleryTileSelection();
+        }
+    }
+
+    private void OnGalleryTilePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Vm is not { } vm || sender is not Control { DataContext: GalleryTileViewModel tile }) return;
+        var pt = e.GetCurrentPoint(sender as Visual);
+        bool right = pt.Properties.IsRightButtonPressed;
+        if (!pt.Properties.IsLeftButtonPressed && !right) return;
+        bool ctrl = e.KeyModifiers.HasFlag(KeyModifiers.Control);
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        _lastEntryContextClickOnItem = true;
+        vm.SelectGalleryTile(tile, ctrl, shift, right);
+        if (!right) e.Handled = true;
+    }
+
+    private async void OnGalleryTileDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        if (Vm is not { } vm || sender is not Control { DataContext: GalleryTileViewModel tile }) return;
+        e.Handled = true;
+        await RunSafeAsync(() => vm.OpenEntryAsync(tile.Node), "打开条目");
+    }
+
+    private void OnGalleryRowContainerPrepared(object? sender, ContainerPreparedEventArgs e)
+    {
+        if (Vm is { } vm && e.Container.DataContext is GalleryRowViewModel row)
+            vm.RequestGalleryRowThumbnails(row);
+    }
+
+    private void OnGalleryRowContainerClearing(object? sender, ContainerClearingEventArgs e)
+    {
+        if (Vm is { } vm && e.Container.DataContext is GalleryRowViewModel row)
+            vm.ReleaseGalleryRowThumbnails(row);
+    }
+
+    private void OnPreviewTextSearchBoxKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (e.Key == Key.Enter)
+        {
+            e.Handled = true;
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                if (vm.PrevPreviewTextMatchCommand.CanExecute(null))
+                    vm.PrevPreviewTextMatchCommand.Execute(null);
+            }
+            else if (vm.NextPreviewTextMatchCommand.CanExecute(null))
+            {
+                vm.NextPreviewTextMatchCommand.Execute(null);
+            }
+        }
+        else if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            vm.ClosePreviewTextSearchCommand.Execute(null);
+            PreviewTextBox.Focus();
+        }
+    }
+
     private void OnStudioLayersKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key == Key.Delete && Vm is { SelectedTabIndex: 1 } vm &&
@@ -513,14 +584,56 @@ public sealed partial class MainWindow
             }
         }
 
-        // Ctrl+F focuses current page's search box
+        // Ctrl+Shift+F opens Global Search dialog on Explorer
+        if (ctrl && shift && e.Key == Key.F && Vm.SelectedTabIndex == 0 && Vm.HasOpenedRoot)
+        {
+            e.Handled = true;
+            OnGlobalSearchClick(sender, new RoutedEventArgs());
+            return;
+        }
+
+        // F3 / Shift+F3 steps text preview search matches
+        if (e.Key == Key.F3 && Vm.SelectedTabIndex == 0 &&
+            Vm.InspectorState == InspectorState.Text && Vm.IsPreviewTextSearchOpen)
+        {
+            if (shift)
+            {
+                if (Vm.PrevPreviewTextMatchCommand.CanExecute(null))
+                {
+                    Vm.PrevPreviewTextMatchCommand.Execute(null);
+                    e.Handled = true;
+                }
+            }
+            else if (Vm.NextPreviewTextMatchCommand.CanExecute(null))
+            {
+                Vm.NextPreviewTextMatchCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
+
+        // Ctrl+F focuses current page's search box (or Inspector text find bar when focused inside Inspector)
         if (ctrl && e.Key == Key.F)
         {
             if (Vm.SelectedTabIndex == 0 && Vm.HasOpenedRoot)
             {
+                bool focusInInspector = focused is Visual focusedVisual &&
+                    focusedVisual.GetVisualAncestors().Append(focusedVisual).Any(v => ReferenceEquals(v, InspectorPane));
+                if (Vm.InspectorState == InspectorState.Text && (_previewExpanded || focusInInspector))
+                {
+                    Vm.OpenPreviewTextSearchCommand.Execute(null);
+                    e.Handled = true;
+                    return;
+                }
                 if (_previewExpanded) SetPreviewExpanded(false);
                 SearchBox.Focus();
                 SearchBox.SelectAll();
+                e.Handled = true;
+            }
+            else if (Vm.SelectedTabIndex == 1 && Vm.HasStudioLayers)
+            {
+                StudioLayerSearchBox.Focus();
+                StudioLayerSearchBox.SelectAll();
                 e.Handled = true;
             }
             else if (Vm.SelectedTabIndex == 2)
@@ -544,6 +657,12 @@ public sealed partial class MainWindow
             if (ReferenceEquals(focused, SearchBox) && Vm.HasSearchQuery)
             {
                 Vm.ClearSearchCommand.Execute(null);
+                e.Handled = true;
+                return;
+            }
+            if (ReferenceEquals(focused, StudioLayerSearchBox) && Vm.HasStudioLayerFilter)
+            {
+                Vm.StudioLayerSearchQuery = string.Empty;
                 e.Handled = true;
                 return;
             }
@@ -592,12 +711,29 @@ public sealed partial class MainWindow
             }
         }
 
-        // Ctrl+Z undo in Studio (outside text inputs)
-        if (ctrl && !shift && e.Key == Key.Z && Vm.SelectedTabIndex == 1 && !inText)
+        // Ctrl+Z undo and Ctrl+Y / Ctrl+Shift+Z redo in Studio (outside text inputs)
+        if (ctrl && e.Key == Key.Z && Vm.SelectedTabIndex == 1 && !inText)
         {
-            if (Vm.UndoStudioCommand.CanExecute(null))
+            if (shift)
+            {
+                if (Vm.RedoStudioCommand.CanExecute(null))
+                {
+                    Vm.RedoStudioCommand.Execute(null);
+                    e.Handled = true;
+                }
+            }
+            else if (Vm.UndoStudioCommand.CanExecute(null))
             {
                 Vm.UndoStudioCommand.Execute(null);
+                e.Handled = true;
+            }
+            return;
+        }
+        if (ctrl && !shift && e.Key == Key.Y && Vm.SelectedTabIndex == 1 && !inText)
+        {
+            if (Vm.RedoStudioCommand.CanExecute(null))
+            {
+                Vm.RedoStudioCommand.Execute(null);
                 e.Handled = true;
             }
             return;

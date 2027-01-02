@@ -18,12 +18,54 @@ public sealed partial class MainWindowViewModel
     private byte[]? _convertedWav;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel), nameof(CanSeekAudio))] private bool _isAudioPlaying;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioPlayButtonLabel), nameof(CanSeekAudio))] private bool _isAudioPaused;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioVolumeLabel), nameof(EffectiveAudioVolume), nameof(IsAudioEffectivelyMuted))] private double _audioVolumePercent = 100.0;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(AudioVolumeLabel), nameof(EffectiveAudioVolume), nameof(IsAudioEffectivelyMuted))] private bool _isAudioMuted;
+    [ObservableProperty] private bool _audioLoopSingle;
+    [ObservableProperty] private bool _audioAutoAdvance;
+    public double EffectiveAudioVolume => IsAudioMuted ? 0.0 : Math.Clamp(AudioVolumePercent / 100.0, 0.0, 1.0);
+    public bool IsAudioEffectivelyMuted => IsAudioMuted || AudioVolumePercent <= 0.1;
+    public string AudioVolumeLabel => IsAudioMuted ? "静音" : $"{Math.Round(Math.Clamp(AudioVolumePercent, 0, 100)):0}%";
+    public string AudioVolumeIconKey => IsAudioEffectivelyMuted ? "Icon.VolumeMute" : "Icon.Volume";
+    public bool CanPreviousAudioEntry => FindAdjacentAudioNode(-1) is not null;
+    public bool CanNextAudioEntry => FindAdjacentAudioNode(1) is not null;
     public string AudioPlayButtonLabel => IsAudioPlaying ? "暂停" : IsAudioPaused ? "继续" : "播放";
     public bool CanExportAudio => HasAudioPreview && CanOpenRoot;
     public bool CanOpenVideoExternally => HasVideoPreview && CanOpenRoot && !IsMultiSelection && !IsVideoOpening &&
         !VideoRequiresSpecializedPlayer;
     public bool CanConvertSelectedAudio => CanExportAudio && VgmstreamEnabled && VgmstreamValidationOk != false &&
         !string.IsNullOrWhiteSpace(VgmstreamPath) && !string.IsNullOrWhiteSpace(VgmstreamArgs);
+
+    partial void OnAudioVolumePercentChanged(double value)
+    {
+        double clamped = double.IsFinite(value) ? Math.Clamp(value, 0.0, 100.0) : 100.0;
+        if (Math.Abs(clamped - value) > 0.0001)
+        {
+            AudioVolumePercent = clamped;
+            return;
+        }
+        if (clamped > 0.0 && IsAudioMuted) IsAudioMuted = false;
+        _audioPlayer.Volume = (float)EffectiveAudioVolume;
+        OnPropertyChanged(nameof(AudioVolumeIconKey));
+        SaveSettings();
+    }
+
+    partial void OnIsAudioMutedChanged(bool value)
+    {
+        _audioPlayer.Volume = (float)EffectiveAudioVolume;
+        OnPropertyChanged(nameof(AudioVolumeIconKey));
+    }
+
+    partial void OnAudioLoopSingleChanged(bool value)
+    {
+        if (value && AudioAutoAdvance) AudioAutoAdvance = false;
+        SaveSettings();
+    }
+
+    partial void OnAudioAutoAdvanceChanged(bool value)
+    {
+        if (value && AudioLoopSingle) AudioLoopSingle = false;
+        SaveSettings();
+    }
 
     partial void OnHasAudioPreviewChanged(bool value) => NotifyAudioCommands();
     partial void OnHasVideoPreviewChanged(bool value) => NotifyVideoCommands();
@@ -38,8 +80,46 @@ public sealed partial class MainWindowViewModel
     {
         OnPropertyChanged(nameof(CanExportAudio));
         OnPropertyChanged(nameof(CanConvertSelectedAudio));
+        OnPropertyChanged(nameof(CanPreviousAudioEntry));
+        OnPropertyChanged(nameof(CanNextAudioEntry));
         ToggleAudioPlaybackCommand.NotifyCanExecuteChanged();
         ConvertSelectedAudioWithToolCommand.NotifyCanExecuteChanged();
+        PreviousAudioEntryCommand.NotifyCanExecuteChanged();
+        NextAudioEntryCommand.NotifyCanExecuteChanged();
+    }
+
+    private VfsNode? FindAdjacentAudioNode(int direction)
+    {
+        int start = EntryIndex;
+        if (start < 0 || VisibleEntries.Count <= 1) return null;
+        for (int i = start + direction; (uint)i < (uint)VisibleEntries.Count; i += direction)
+        {
+            var candidate = VisibleEntries[i];
+            if ((candidate.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0 &&
+                !UiFormat.IsContainer(candidate) &&
+                !UiFormat.IsUnavailable(candidate))
+            {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    [RelayCommand]
+    private void ToggleAudioMute() => IsAudioMuted = !IsAudioMuted;
+
+    [RelayCommand(CanExecute = nameof(CanPreviousAudioEntry))]
+    private void PreviousAudioEntry() => StepToAdjacentAudio(-1, autoPlay: true);
+
+    [RelayCommand(CanExecute = nameof(CanNextAudioEntry))]
+    private void NextAudioEntry() => StepToAdjacentAudio(1, autoPlay: true);
+
+    private void StepToAdjacentAudio(int direction, bool autoPlay)
+    {
+        if (FindAdjacentAudioNode(direction) is not { } next) return;
+        SelectRow(next);
+        if (autoPlay)
+            Volatile.Write(ref _autoPlayPreviewSeq, Volatile.Read(ref _previewSeq));
     }
 
     private void NotifyVideoCommands()
@@ -99,6 +179,26 @@ public sealed partial class MainWindowViewModel
             if (Volatile.Read(ref _disposed) != 0) return;
             if (seq != Volatile.Read(ref _previewSeq) || _audioPlayer.IsPlaying || !HasAudioPreview) return;
             if (_audioPlayer.IsPaused) return;
+            if (SelectedTabIndex == 0 && ShowInspectorPane)
+            {
+                if (AudioLoopSingle)
+                {
+                    PlayAudioPreview();
+                    return;
+                }
+                if (AudioAutoAdvance)
+                {
+                    if (FindAdjacentAudioNode(1) is { } next)
+                    {
+                        SelectRow(next);
+                        Volatile.Write(ref _autoPlayPreviewSeq, Volatile.Read(ref _previewSeq));
+                        return;
+                    }
+                    ResetAudioTimeline(completed: true);
+                    AudioStatus = $"列表播放完毕 ({_currentAudioExt})";
+                    return;
+                }
+            }
             ResetAudioTimeline(completed: true);
             AudioStatus = $"播放完毕 ({_currentAudioExt})";
         }

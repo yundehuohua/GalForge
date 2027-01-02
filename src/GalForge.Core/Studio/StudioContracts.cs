@@ -118,3 +118,34 @@ public sealed record BatchExportPlan(
     IReadOnlyList<BatchExportItem> Items,
     IReadOnlyList<string> CollisionPaths,
     bool ExceedsLimit);
+
+public sealed record SpriteVariantFilter(
+    IReadOnlyDictionary<string, IReadOnlySet<string>> AllowedChoicesByAxisId);
+
+public sealed record SpriteVariantOptionInfo(
+    string Key,
+    string DisplayName,
+    IReadOnlyList<string> LayerIds,
+    string? Outfit = null,
+    bool IsEmpty = false);
+
+public sealed record SpriteVariantAxisInfo(
+    string Id,
+    string TokenName,
+    string DisplayName,
+    bool IsOptional,
+    bool ScopedByOutfit,
+    IReadOnlyList<SpriteVariantOptionInfo> Options);
+
+public sealed record SpriteVariantInspection(
+    IReadOnlyList<SpriteVariantAxisInfo> Axes,
+    IReadOnlyList<string> FixedLayerIds,
+    IReadOnlySet<string> ManagedLayerIds,
+    IReadOnlyList<string> AvailableTokens);
+
+public sealed record BatchExportSummary(
+    int TotalCombinations,
+    int CollisionCount,
+    bool ExceedsLimit,
+    string Groups,
+    string? SampleFileName);

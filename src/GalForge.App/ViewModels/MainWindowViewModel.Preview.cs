@@ -109,6 +109,7 @@ public sealed partial class MainWindowViewModel
         PreviewNote = null;
         PreviewErrorText = string.Empty;
         PreviewTruncated = false;
+        ResetTextPreviewState();
         _audioPlayer.Stop();
         _convertedWav = null;
         ResetAudioTimeline();
@@ -230,6 +231,7 @@ public sealed partial class MainWindowViewModel
                 PreviewNote = text.Note;
                 PreviewText = text.Content;
                 PreviewTruncated = text.Truncated;
+                AttachTextPreviewState(node, text);
                 InspectorState = InspectorState.Text;
                 break;
 

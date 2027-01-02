@@ -352,6 +352,10 @@ public sealed class ClassicWave5ArchiveTests_Part2
         byte[] hPacked = [..I(hPlain.Length), ..ClassicWave5ArchiveTests_Part1.EncodeSimpleHuffman(hPlain)];
         byte[] aos1 = [..FixedAscii("a.scr", 0x10), ..I(0x20), ..I(hPacked.Length), ..new byte[8], ..new byte[0x20], ..hPacked];
         Assert.Equal(hPlain, (await OpenAll(new LilimAosV1ArchiveFormat(), "a.aos", aos1))["a.scr"]);
+        // A BGI/Ethornell voice companion ("bwef") must not be mistaken for an AOS archive.
+        byte[] bgiCompanion = [.."bwef    "u8, ..new byte[8], ..I(0x20), ..I(0x10), ..new byte[0x40]];
+        using (var companion = new MemoryBinarySource(bgiCompanion))
+            Assert.False(new LilimAosV1ArchiveFormat().Probe("ik_0001+", companion, ResourceLimits.Default).IsMatch);
 
         // 47. Riddle Soft PAC1 (.scp with CMP1)
         byte[] rCmp = RiddleCmpLiterals(payload);

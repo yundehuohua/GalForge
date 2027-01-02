@@ -128,10 +128,19 @@ public sealed partial class MainWindow
             }
             else
             {
-                EntryList.Focus();
-                if (vm.SelectedFileNode is { } selected)
+                if (vm.IsExplorerGalleryView)
                 {
-                    EntryList.ScrollIntoView(selected);
+                    GalleryRowList.Focus();
+                    if (vm.SelectedFileNode is { } selected && vm.FindGalleryRowForNode(selected) is { } row)
+                        GalleryRowList.ScrollIntoView(row);
+                }
+                else
+                {
+                    EntryList.Focus();
+                    if (vm.SelectedFileNode is { } selected)
+                    {
+                        EntryList.ScrollIntoView(selected);
+                    }
                 }
             }
             UpdatePreviewFitScale();

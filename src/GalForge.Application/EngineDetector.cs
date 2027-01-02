@@ -85,7 +85,7 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
 
             string rel = isSingleFile ? Path.GetFileName(file) : Path.GetRelativePath(fullPath, file).Replace('\\', '/');
             string ext = Path.GetExtension(file).ToLowerInvariant();
-            if (ext is ".pimg" or ".pbd" or ".ipt" or ".sinfo" or ".g00" or ".hg3" or ".pna" or ".pgd" or ".gyu" or ".rct" or ".rc8")
+            if (ext is ".pimg" or ".pbd" or ".ipt" or ".sinfo" or ".stand" or ".g00" or ".hg3" or ".pna" or ".atx" or ".s25" or ".wip" or ".anm" or ".mng" or ".dzi" or ".pgd" or ".gyu" or ".rct" or ".rc8" or ".lsf" or ".lay" or ".plt" or ".abm" or ".mca" or ".tan")
             {
                 spriteMetadataPaths.Add(rel);
             }
@@ -134,7 +134,7 @@ public sealed class EngineDetector(FormatRegistry registry) : IEngineDetector
                     continue;
                 }
 
-                if (ext == ".ast" && matches.Any(m => m.Probe is ISpriteMetadataReader))
+                if (matches.Any(m => m.Probe is ISpriteMetadataReader) && !spriteMetadataPaths.Contains(rel))
                 {
                     spriteMetadataPaths.Add(rel);
                 }

@@ -398,6 +398,14 @@
                 </WrapPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                  <Button x:Name="GlobalSearchButton" Classes="ghost small" Click="OnGlobalSearchClick"
+                          IsEnabled="{Binding HasOpenedRoot}"
+                          ToolTip.Tip="跨封包文件名检索与脚本全文搜索 (Ctrl+Shift+F)">
+                    <StackPanel Orientation="Horizontal" Spacing="4">
+                      <PathIcon Classes="i12" Data="{StaticResource Icon.Search}" />
+                      <TextBlock Text="全局查找" />
+                    </StackPanel>
+                  </Button>
                   <Button Classes="ghost small" Content="全局扫描" Command="{Binding InspectFullyCommand}"
                           IsEnabled="{Binding CanOpenRoot}"
                           ToolTip.Tip="当前层已自动识别。点击将返回根目录并额外扫描其子目录中的引擎特征，可随时取消。" />
@@ -552,7 +560,7 @@
 
                   <!-- Shrink-to-Fit Segmented Filter + Elastic Search Row -->
                   <Border DockPanel.Dock="Top" Padding="8,6">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                       <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                         <ListBox Classes="segmented" HorizontalAlignment="Left" SelectionMode="Single,AlwaysSelected"
                                  SelectedIndex="{Binding MediaFilterIndex, Mode=TwoWay}">
@@ -579,11 +587,25 @@
                           </Button>
                         </TextBox.InnerRightContent>
                       </TextBox>
+                      <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+                        <ToggleButton x:Name="ListViewToggleButton" Classes="icon" Width="26" Height="26" MinWidth="26" MinHeight="26"
+                                      IsChecked="{Binding IsExplorerListView, Mode=OneWay}"
+                                      Command="{Binding SetExplorerListViewCommand}"
+                                      AutomationProperties.Name="列表视图" ToolTip.Tip="列表视图">
+                          <PathIcon Classes="i12" Data="{StaticResource Icon.ListView}" />
+                        </ToggleButton>
+                        <ToggleButton x:Name="GalleryViewToggleButton" Classes="icon" Width="26" Height="26" MinWidth="26" MinHeight="26"
+                                      IsChecked="{Binding IsExplorerGalleryView, Mode=OneWay}"
+                                      Command="{Binding SetExplorerGalleryViewCommand}"
+                                      AutomationProperties.Name="缩略图网格视图" ToolTip.Tip="缩略图网格视图">
+                          <PathIcon Classes="i12" Data="{StaticResource Icon.GridView}" />
+                        </ToggleButton>
+                      </StackPanel>
                     </Grid>
                   </Border>
 
                   <!-- Clickable Sortable Table Header (aligned with row text) -->
-                  <Border DockPanel.Dock="Top" Classes="table-header">
+                  <Border DockPanel.Dock="Top" Classes="table-header" IsVisible="{Binding IsExplorerListView}">
                     <Grid ColumnDefinitions="2,24,*,96,80" Margin="4,0,12,0">
                       <Button Grid.Column="2" Classes="col-header" HorizontalAlignment="Left"
                               Content="{Binding SortNameHeader}"
@@ -623,6 +645,7 @@
                   <!-- Entry List (Multi-Select) + Empty State -->
                   <Panel>
                     <ListBox x:Name="EntryList" Classes="dense"
+                             IsVisible="{Binding IsExplorerListView}"
                              SelectionMode="Multiple"
                              ItemsSource="{Binding VisibleEntries}"
                              SelectedItem="{Binding SelectedFileNode}"
@@ -633,6 +656,9 @@
                           <MenuItem Header="进入 / 播放" Command="{Binding OpenSelectedEntryCommand}" />
                           <MenuItem Header="{Binding ExtractSelectedButtonText}" Click="OnExtractSelectedClick" IsEnabled="{Binding CanExtractSelected}" />
                           <MenuItem Header="{Binding SendToStudioButtonText}" Click="OnSendToStudioClick" IsEnabled="{Binding CanSendSelectedToStudio}" />
+                          <MenuItem Header="自动拼合同组立绘/CG差分" Click="OnComposeSiblingDiffsClick" IsEnabled="{Binding CanComposeSiblingDiffs}" />
+                          <MenuItem Header="{Binding BatchComposeSelectedButtonText}" Click="OnBatchComposeSelectedPngClick" IsEnabled="{Binding CanBatchComposeSelectedMetadata}" />
+                          <MenuItem Header="批量合成立绘为 WebP…" Click="OnBatchComposeSelectedWebpClick" IsEnabled="{Binding CanBatchComposeSelectedMetadata}" />
                           <Separator />
                           <MenuItem Header="在资源管理器中显示" Click="OnRevealSelectedInExplorerClick" IsEnabled="{Binding CanRevealSelectedInExplorer}" />
                           <MenuItem Header="复制路径" Click="OnCopySelectedPathClick" IsEnabled="{Binding HasSelection}" />
@@ -669,6 +695,70 @@
                             <TextBlock Grid.Column="4" Classes="mono muted" HorizontalAlignment="Right" VerticalAlignment="Center"
                                        Text="{Binding Size, Converter={x:Static conv:GfConverters.FileSize}}" />
                           </Grid>
+                        </DataTemplate>
+                      </ListBox.ItemTemplate>
+                    </ListBox>
+                    <ListBox x:Name="GalleryRowList" Classes="gallery-rows"
+                             IsVisible="{Binding IsExplorerGalleryView}"
+                             ItemsSource="{Binding GalleryRows}">
+                      <ListBox.ContextMenu>
+                        <ContextMenu Opening="OnEntryContextMenuOpening">
+                          <MenuItem Header="进入 / 播放" Command="{Binding OpenSelectedEntryCommand}" />
+                          <MenuItem Header="{Binding ExtractSelectedButtonText}" Click="OnExtractSelectedClick" IsEnabled="{Binding CanExtractSelected}" />
+                          <MenuItem Header="{Binding SendToStudioButtonText}" Click="OnSendToStudioClick" IsEnabled="{Binding CanSendSelectedToStudio}" />
+                          <MenuItem Header="自动拼合同组立绘/CG差分" Click="OnComposeSiblingDiffsClick" IsEnabled="{Binding CanComposeSiblingDiffs}" />
+                          <MenuItem Header="{Binding BatchComposeSelectedButtonText}" Click="OnBatchComposeSelectedPngClick" IsEnabled="{Binding CanBatchComposeSelectedMetadata}" />
+                          <MenuItem Header="批量合成立绘为 WebP…" Click="OnBatchComposeSelectedWebpClick" IsEnabled="{Binding CanBatchComposeSelectedMetadata}" />
+                          <Separator />
+                          <MenuItem Header="在资源管理器中显示" Click="OnRevealSelectedInExplorerClick" IsEnabled="{Binding CanRevealSelectedInExplorer}" />
+                          <MenuItem Header="复制路径" Click="OnCopySelectedPathClick" IsEnabled="{Binding HasSelection}" />
+                          <MenuItem Header="复制脱敏诊断报告" Click="OnCopySanitizedDiagnosticReportClick" />
+                        </ContextMenu>
+                      </ListBox.ContextMenu>
+                      <ListBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:GalleryRowViewModel">
+                          <ItemsControl ItemsSource="{Binding Tiles}">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8" />
+                              </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:GalleryTileViewModel">
+                                <Border Classes="gallery-tile" Classes.selected="{Binding IsSelected}"
+                                        Width="148" Height="162"
+                                        ToolTip.Tip="{Binding Node.DisplayPath}"
+                                        PointerPressed="OnGalleryTilePointerPressed"
+                                        DoubleTapped="OnGalleryTileDoubleTapped">
+                                  <Grid RowDefinitions="104,*" RowSpacing="4">
+                                    <Border Background="{DynamicResource GF.SurfaceBrush}" CornerRadius="4" ClipToBounds="True">
+                                      <Panel>
+                                        <Image Source="{Binding Thumbnail}" Stretch="Uniform" IsVisible="{Binding HasThumbnail}" />
+                                        <PathIcon Classes="i20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  IsVisible="{Binding !HasThumbnail}"
+                                                  Data="{Binding Node, Converter={x:Static conv:GfConverters.NodeIcon}}"
+                                                  Classes.folder="{Binding Node.Kind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreVfs:VfsNodeKind.Directory}}"
+                                                  Classes.archive="{Binding Node.Kind, Converter={x:Static conv:GfConverters.EnumEquals}, ConverterParameter={x:Static coreVfs:VfsNodeKind.Archive}}"
+                                                  Classes.image="{Binding Node.Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.PreviewImage}}"
+                                                  Classes.audio="{Binding Node.Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.PreviewAudio}}"
+                                                  Classes.video="{Binding Node.Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.PreviewVideo}}"
+                                                  Classes.text="{Binding Node.Capabilities, Converter={x:Static conv:GfConverters.FlagSet}, ConverterParameter={x:Static coreArch:ArchiveEntryCapabilities.PreviewText}}" />
+                                        <TextBlock Classes="muted" Text="…" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                   Margin="0,0,5,2" FontSize="11" IsVisible="{Binding IsThumbnailLoading}" />
+                                      </Panel>
+                                    </Border>
+                                    <Grid Grid.Row="1" RowDefinitions="*,Auto">
+                                      <TextBlock Text="{Binding Node.Name}" FontSize="11.5" MaxLines="2"
+                                                 TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="14" />
+                                      <TextBlock Grid.Row="1" Classes="mono muted" FontSize="10" TextTrimming="CharacterEllipsis">
+                                        <Run Text="{Binding KindText}" /><Run Text=" · " /><Run Text="{Binding SizeText}" />
+                                      </TextBlock>
+                                    </Grid>
+                                  </Grid>
+                                </Border>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
                         </DataTemplate>
                       </ListBox.ItemTemplate>
                     </ListBox>
@@ -1076,6 +1166,10 @@
                           <TextBlock Grid.Column="2" Classes="mono secondary" Text="{Binding AudioDurationLabel}" VerticalAlignment="Center" />
                         </Grid>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                          <Button Classes="icon" Command="{Binding PreviousAudioEntryCommand}"
+                                  AutomationProperties.Name="上一首" ToolTip.Tip="上一首音频">
+                            <PathIcon Classes="i14" Data="{StaticResource Icon.SkipPrev}" />
+                          </Button>
                           <Button Classes="primary" Command="{Binding ToggleAudioPlaybackCommand}" MinWidth="88" HorizontalContentAlignment="Center">
                             <StackPanel Orientation="Horizontal" Spacing="6">
                               <PathIcon Classes="i12" Data="{Binding IsAudioPlaying, Converter={x:Static conv:GfConverters.PlayPauseIcon}}" />
@@ -1083,6 +1177,45 @@
                             </StackPanel>
                           </Button>
                           <Button Classes="secondary" Command="{Binding StopAudioPreviewCommand}" Content="停止" MinWidth="72" HorizontalContentAlignment="Center" />
+                          <Button Classes="icon" Command="{Binding NextAudioEntryCommand}"
+                                  AutomationProperties.Name="下一首" ToolTip.Tip="下一首音频">
+                            <PathIcon Classes="i14" Data="{StaticResource Icon.SkipNext}" />
+                          </Button>
+                        </StackPanel>
+                        <StackPanel Spacing="8">
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8">
+                            <ToggleButton x:Name="AudioLoopToggle" Classes="ghost small"
+                                          IsChecked="{Binding AudioLoopSingle, Mode=TwoWay}"
+                                          ToolTip.Tip="单曲循环播放当前音频">
+                              <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.Repeat}" />
+                                <TextBlock Text="单曲循环" />
+                              </StackPanel>
+                            </ToggleButton>
+                            <ToggleButton x:Name="AudioAutoAdvanceToggle" Classes="ghost small"
+                                          IsChecked="{Binding AudioAutoAdvance, Mode=TwoWay}"
+                                          ToolTip.Tip="播放完毕后自动切换到当前列表下一首音频">
+                              <StackPanel Orientation="Horizontal" Spacing="4">
+                                <PathIcon Classes="i12" Data="{StaticResource Icon.PlayNext}" />
+                                <TextBlock Text="自动连播" />
+                              </StackPanel>
+                            </ToggleButton>
+                          </StackPanel>
+                          <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" MaxWidth="260" HorizontalAlignment="Stretch">
+                            <Button x:Name="AudioMuteButton" Classes="icon" Command="{Binding ToggleAudioMuteCommand}"
+                                    AutomationProperties.Name="静音切换" ToolTip.Tip="静音 / 取消静音">
+                              <Panel>
+                                <PathIcon Classes="i14" Data="{StaticResource Icon.Volume}" IsVisible="{Binding !IsAudioEffectivelyMuted}" />
+                                <PathIcon Classes="i14 muted" Data="{StaticResource Icon.VolumeMute}" IsVisible="{Binding IsAudioEffectivelyMuted}" />
+                              </Panel>
+                            </Button>
+                            <Slider x:Name="AudioVolumeSlider" Grid.Column="1" Minimum="0" Maximum="100"
+                                    Value="{Binding AudioVolumePercent, Mode=TwoWay}"
+                                    SmallChange="5" LargeChange="10" VerticalAlignment="Center"
+                                    AutomationProperties.Name="音频音量" ToolTip.Tip="调整预览音量" />
+                            <TextBlock Grid.Column="2" Classes="mono secondary" Text="{Binding AudioVolumeLabel}"
+                                       MinWidth="38" TextAlignment="Right" VerticalAlignment="Center" />
+                          </Grid>
                         </StackPanel>
                         <WrapPanel HorizontalAlignment="Center">
                           <Button Classes="secondary" Click="OnExportDecodedAudioClick" IsEnabled="{Binding CanExportAudio}" Margin="0,0,6,6" Content="保存音频…" />
@@ -1123,17 +1256,57 @@
                           <TextBlock Classes="warning-text" TextWrapping="Wrap"
                                      Text="内容较大，仅预览前段字符，请解包查看完整文件。" />
                         </Border>
-                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                          <ToggleButton Grid.Column="1" Classes="ghost small" IsChecked="{Binding PreviewTextWrap}" Content="自动换行" />
-                          <Button Grid.Column="2" Classes="ghost small" Click="OnCopyPreviewTextClick">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                          <ComboBox x:Name="PreviewTextEncodingBox" Grid.Column="0" MinWidth="104"
+                                    ItemsSource="{Binding PreviewTextEncodingOptions}"
+                                    SelectedIndex="{Binding PreviewTextEncodingIndex, Mode=TwoWay}"
+                                    IsVisible="{Binding CanSwitchPreviewTextEncoding}"
+                                    AutomationProperties.Name="文本预览编码" ToolTip.Tip="手动切换当前文本解码编码" />
+                          <ToggleButton x:Name="PreviewTextFindToggle" Grid.Column="2" Classes="ghost small"
+                                        IsChecked="{Binding IsPreviewTextSearchOpen, Mode=TwoWay}"
+                                        ToolTip.Tip="在当前文本中查找 (Ctrl+F)">
+                            <StackPanel Orientation="Horizontal" Spacing="4">
+                              <PathIcon Classes="i12" Data="{StaticResource Icon.Search}" />
+                              <TextBlock Text="查找" />
+                            </StackPanel>
+                          </ToggleButton>
+                          <ToggleButton Grid.Column="3" Classes="ghost small" IsChecked="{Binding PreviewTextWrap}" Content="自动换行" />
+                          <Button Grid.Column="4" Classes="ghost small" Click="OnCopyPreviewTextClick">
                             <StackPanel Orientation="Horizontal" Spacing="4">
                               <PathIcon Classes="i14" Data="{StaticResource Icon.Copy}" />
                               <TextBlock Text="复制文本" />
                             </StackPanel>
                           </Button>
                         </Grid>
+                        <Border Classes="text-find-bar" IsVisible="{Binding IsPreviewTextSearchOpen}">
+                          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="4">
+                            <TextBox x:Name="PreviewTextSearchBox" MinWidth="120"
+                                     Text="{Binding PreviewTextSearchQuery, Mode=TwoWay}"
+                                     PlaceholderText="在当前文本中查找…" />
+                            <TextBlock Grid.Column="1" Classes="mono muted" Text="{Binding PreviewTextMatchStatus}"
+                                       VerticalAlignment="Center" Margin="4,0" />
+                            <ToggleButton Grid.Column="2" Classes="ghost small" Content="Aa" MinWidth="28" Padding="4,0"
+                                          IsChecked="{Binding PreviewTextSearchCaseSensitive, Mode=TwoWay}"
+                                          ToolTip.Tip="区分大小写" />
+                            <Button Grid.Column="3" Classes="icon" Width="26" Height="26" MinWidth="26" MinHeight="26"
+                                    Command="{Binding PrevPreviewTextMatchCommand}"
+                                    AutomationProperties.Name="上一处匹配" ToolTip.Tip="上一处 (Shift+Enter / Shift+F3)">
+                              <PathIcon Classes="i12" Data="{StaticResource Icon.ArrowUp}" />
+                            </Button>
+                            <Button Grid.Column="4" Classes="icon" Width="26" Height="26" MinWidth="26" MinHeight="26"
+                                    Command="{Binding NextPreviewTextMatchCommand}"
+                                    AutomationProperties.Name="下一处匹配" ToolTip.Tip="下一处 (Enter / F3)">
+                              <PathIcon Classes="i12" Data="{StaticResource Icon.ArrowDown}" />
+                            </Button>
+                            <Button Grid.Column="5" Classes="icon" Width="26" Height="26" MinWidth="26" MinHeight="26"
+                                    Command="{Binding ClosePreviewTextSearchCommand}"
+                                    AutomationProperties.Name="关闭查找" ToolTip.Tip="关闭查找 (Esc)">
+                              <PathIcon Classes="i12 muted" Data="{StaticResource Icon.Close}" />
+                            </Button>
+                          </Grid>
+                        </Border>
                       </StackPanel>
-                      <TextBox Classes="mono" Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
+                      <TextBox x:Name="PreviewTextBox" Classes="mono" Text="{Binding PreviewText}" IsReadOnly="True" AcceptsReturn="True"
                                BorderThickness="0" Background="{DynamicResource GF.SurfaceSubtleBrush}"
                                TextWrapping="{Binding PreviewTextWrapping}" VerticalContentAlignment="Top" />
                     </DockPanel>
@@ -1229,6 +1402,10 @@
                         AutomationProperties.Name="撤销" ToolTip.Tip="撤销 (Ctrl+Z)">
                   <PathIcon Classes="i14" Data="{StaticResource Icon.Undo}" />
                 </Button>
+                <Button x:Name="StudioRedoButton" Classes="icon" Command="{Binding RedoStudioCommand}"
+                        AutomationProperties.Name="重做" ToolTip.Tip="重做 (Ctrl+Y / Ctrl+Shift+Z)">
+                  <PathIcon Classes="i14" Data="{StaticResource Icon.Redo}" />
+                </Button>
                 <Button Classes="icon" Command="{Binding FitStudioCanvasToLayersCommand}"
                         AutomationProperties.Name="画布适配图层" ToolTip.Tip="按图层范围适配画布">
                   <PathIcon Classes="i14" Data="{StaticResource Icon.FitCanvas}" />
@@ -1258,7 +1435,7 @@
                   <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                     <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" ClipToBounds="True">
                       <TextBlock Classes="pane-title" Text="图层" />
-                      <TextBlock Classes="mono muted" Text="{Binding StudioLayerCount}" />
+                      <TextBlock Classes="mono muted" Text="{Binding StudioLayerCountText}" />
                       <TextBlock Classes="hint" Text="底 → 顶" ToolTip.Tip="从上到下依次绘制，列表末尾的图层在最前面" />
                     </StackPanel>
                     <Button Grid.Column="1" Classes="icon" Command="{Binding ShowAllLayersCommand}"
@@ -1279,6 +1456,23 @@
                           </MenuItem>
                         </MenuFlyout>
                       </Button.Flyout>
+                    </Button>
+                  </Grid>
+                </Border>
+                <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1"
+                        BorderBrush="{DynamicResource GF.BorderSubtleBrush}"
+                        IsVisible="{Binding HasStudioLayers}">
+                  <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
+                    <TextBox x:Name="StudioLayerSearchBox" Text="{Binding StudioLayerSearchQuery}"
+                             PlaceholderText="筛选图层 (Ctrl+F)…" />
+                    <ToggleButton Grid.Column="1" Classes="icon" IsChecked="{Binding ShowOnlyVisibleStudioLayers}"
+                                  AutomationProperties.Name="仅看可见图层" ToolTip.Tip="仅显示当前可见图层">
+                      <PathIcon Classes="i14" Data="{StaticResource Icon.Eye}" />
+                    </ToggleButton>
+                    <Button Grid.Column="2" Classes="icon" Command="{Binding ClearStudioLayerFilterCommand}"
+                            IsVisible="{Binding HasStudioLayerFilter}"
+                            AutomationProperties.Name="清除图层筛选" ToolTip.Tip="清除筛选">
+                      <PathIcon Classes="i14 muted" Data="{StaticResource Icon.Close}" />
                     </Button>
                   </Grid>
                 </Border>
@@ -1305,9 +1499,10 @@
                 </Border>
 
                 <ListBox x:Name="StudioLayersList" Classes="dense"
-                         ItemsSource="{Binding StudioLayers}" SelectedItem="{Binding SelectedStudioLayer}">
+                         ItemsSource="{Binding FilteredStudioLayers}" SelectedItem="{Binding SelectedStudioLayer}">
                   <ListBox.ContextMenu>
                     <ContextMenu Opening="OnStudioLayerContextMenuOpening">
+                      <MenuItem Header="独显此层" Command="{Binding SoloSelectedLayerCommand}" />
                       <MenuItem Header="置于底层" Command="{Binding MoveSelectedLayerToBackCommand}" />
                       <MenuItem Header="置于顶层" Command="{Binding MoveSelectedLayerToFrontCommand}" />
                       <MenuItem Header="向底层移动一层" Command="{Binding MoveSelectedLayerUpCommand}" />
@@ -1315,6 +1510,7 @@
                       <MenuItem Header="归零偏移 (0, 0)" Command="{Binding ResetSelectedLayerOffsetCommand}" />
                       <Separator />
                       <MenuItem Header="撤销" Command="{Binding UndoStudioCommand}" />
+                      <MenuItem Header="重做" Command="{Binding RedoStudioCommand}" />
                       <MenuItem Header="删除图层" Command="{Binding RemoveSelectedLayerCommand}" />
                     </ContextMenu>
                   </ListBox.ContextMenu>
@@ -1451,6 +1647,72 @@
                       <TextBlock Classes="muted" Text="选择左侧图层以编辑变换与外观" />
                     </Border>
 
+                    <Expander x:Name="StudioVariantExpander" Classes="flat" Header="差分搭配" IsExpanded="True"
+                              IsVisible="{Binding HasStudioVariantAxes}">
+                      <StackPanel Spacing="8" Margin="0,6,0,0">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Button Classes="secondary small" Command="{Binding RandomizeStudioVariantCommand}" Content="随机搭配" />
+                          <Button Classes="ghost small" Command="{Binding ResetStudioVariantSelectionCommand}" Content="重置默认" />
+                          <Button Classes="ghost small" Command="{Binding ResetAllBatchFiltersCommand}"
+                                  IsVisible="{Binding HasActiveBatchSubsetFilter}" Content="重置筛选" />
+                        </StackPanel>
+                        <ItemsControl ItemsSource="{Binding StudioVariantAxes}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:StudioVariantAxisViewModel">
+                              <StackPanel Spacing="4" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                  <TextBlock Classes="field-label" Text="{Binding AxisHeader}" VerticalAlignment="Center" />
+                                  <ToggleButton Grid.Column="1" Classes="ghost small" IsChecked="{Binding IsBatchFilterExpanded}"
+                                                Content="{Binding BatchSelectionBadge}" ToolTip.Tip="勾选要参与批量导出的选项子集" />
+                                </Grid>
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                                  <Button Classes="icon" Command="{Binding PreviousOptionCommand}"
+                                          AutomationProperties.Name="上一项" ToolTip.Tip="切换上一项">
+                                    <PathIcon Classes="i14" Data="{StaticResource Icon.ChevronLeft}" />
+                                  </Button>
+                                  <ComboBox Grid.Column="1" ItemsSource="{Binding AvailableOptions}"
+                                            SelectedItem="{Binding SelectedOption}" HorizontalAlignment="Stretch">
+                                    <ComboBox.ItemTemplate>
+                                      <DataTemplate x:DataType="vm:StudioVariantChoiceViewModel">
+                                        <TextBlock Text="{Binding DisplayName}" TextTrimming="CharacterEllipsis" />
+                                      </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                  </ComboBox>
+                                  <Button Grid.Column="2" Classes="icon" Command="{Binding NextOptionCommand}"
+                                          AutomationProperties.Name="下一项" ToolTip.Tip="切换下一项">
+                                    <PathIcon Classes="i14" Data="{StaticResource Icon.ChevronRight}" />
+                                  </Button>
+                                </Grid>
+                                <Border IsVisible="{Binding IsBatchFilterExpanded}"
+                                        Padding="8" BorderThickness="1"
+                                        BorderBrush="{DynamicResource GF.BorderSubtleBrush}"
+                                        Background="{DynamicResource GF.SurfaceSubtleBrush}">
+                                  <StackPanel Spacing="6">
+                                    <TextBox Text="{Binding FilterQuery}" PlaceholderText="搜索选项…" />
+                                    <WrapPanel Orientation="Horizontal">
+                                      <Button Classes="ghost small" Command="{Binding SelectAllForBatchCommand}" Content="全选" Margin="0,0,4,0" />
+                                      <Button Classes="ghost small" Command="{Binding SelectOnlyCurrentForBatchCommand}" Content="仅当前" Margin="0,0,4,0" />
+                                      <Button Classes="ghost small" Command="{Binding InvertBatchSelectionCommand}" Content="反选" Margin="0,0,4,0" />
+                                      <Button Classes="ghost small" Command="{Binding ClearBatchSelectionCommand}" Content="清空" />
+                                    </WrapPanel>
+                                    <ScrollViewer MaxHeight="148" VerticalScrollBarVisibility="Auto">
+                                      <ItemsControl ItemsSource="{Binding FilteredBatchChoices}">
+                                        <ItemsControl.ItemTemplate>
+                                          <DataTemplate x:DataType="vm:StudioVariantChoiceViewModel">
+                                            <CheckBox IsChecked="{Binding IsIncludedInBatch}" Content="{Binding DisplayName}" Margin="0,1" />
+                                          </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                      </ItemsControl>
+                                    </ScrollViewer>
+                                  </StackPanel>
+                                </Border>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Expander>
+
                     <Expander Classes="flat" Header="变换" IsExpanded="True"
                               IsVisible="{Binding SelectedStudioLayer, Converter={x:Static ObjectConverters.IsNotNull}}">
                       <StackPanel Spacing="8" Margin="0,6,0,0">
@@ -1527,9 +1789,44 @@
                                   ToolTip.Tip="优先使用游戏的组合表。没有组合表时按图层分组、名称和位置推断。关闭后只展开明确的互斥组，其他图层按当前可见性合成。" />
                         <TextBlock Classes="secondary" Text="{Binding StudioBatchComboSummary}" TextWrapping="Wrap"
                                    IsVisible="{Binding StudioBatchComboSummary, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
-                        <CheckBox Content="导出时裁切透明边" IsChecked="{Binding TrimOnExport}" />
+                        <TextBlock Classes="mono hint" Text="{Binding StudioBatchSampleName}" TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding StudioBatchSampleName}"
+                                   IsVisible="{Binding StudioBatchSampleName, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}" />
                         <TextBlock Classes="field-label" Text="批量命名模板" />
                         <TextBox Classes="mono" Text="{Binding BatchTemplate}" PlaceholderText="{}{name}_{index:D4}.png" />
+                        <ItemsControl ItemsSource="{Binding StudioTemplateTokens}" IsVisible="{Binding HasStudioLayers}">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                              <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:StudioTemplateTokenViewModel">
+                              <Button Classes="ghost small" Margin="0,0,4,4" Content="{Binding Display}"
+                                      ToolTip.Tip="点击插入占位符到批量命名模板"
+                                      Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).InsertBatchTokenCommand}"
+                                      CommandParameter="{Binding Token}" />
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <CheckBox Content="导出时裁切透明边" IsChecked="{Binding TrimOnExport}" />
+                        <Grid ColumnDefinitions="76,*" IsVisible="{Binding TrimOnExport}">
+                          <TextBlock Classes="field-label" Text="裁切留白 (px)" />
+                          <NumericUpDown Grid.Column="1" ShowButtonSpinner="False" Minimum="0" Maximum="256" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding StudioTrimPadding, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                        </Grid>
+                        <CheckBox Content="限制最大输出尺寸" IsChecked="{Binding LimitStudioExportSize}" />
+                        <Grid ColumnDefinitions="*,Auto,*" IsVisible="{Binding LimitStudioExportSize}">
+                          <NumericUpDown Grid.Column="0" ShowButtonSpinner="False" Minimum="16" Maximum="16384" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding StudioMaxExportWidth, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                          <TextBlock Grid.Column="1" Classes="muted" Text="×" VerticalAlignment="Center" Margin="6,0" />
+                          <NumericUpDown Grid.Column="2" ShowButtonSpinner="False" Minimum="16" Maximum="16384" Increment="1" FormatString="0"
+                                         ParsingNumberStyle="Integer" ClipValueToMinMax="True"
+                                         Value="{Binding StudioMaxExportHeight, Mode=TwoWay, Converter={x:Static conv:GfConverters.IntToDecimal}}" />
+                        </Grid>
+                        <CheckBox Content="PSD 仅导出可见图层" IsChecked="{Binding PsdExportVisibleOnly}" />
                       </StackPanel>
                     </Expander>
                     <TextBlock Classes="muted" Margin="12,10" Text="{Binding StudioHint}" TextWrapping="Wrap" LineHeight="18" />

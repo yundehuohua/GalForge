@@ -2,7 +2,7 @@
 
 本文档汇总 GalForge 当前注册的归档、图像、音频、立绘元数据、骨骼动画、脚本/文本解码器以及视频识别与运行时密钥提取细节。经典引擎底层实现说明另见 [src/GalForge.Engines.Classic/FORMATS.md](../src/GalForge.Engines.Classic/FORMATS.md)。
 
-当前注册：**498 个归档和资源组读取器、313 个图像解码器、66 个音频解码器、6 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、13 个文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
+当前注册：**498 个归档和资源组读取器、313 个图像解码器、66 个音频解码器、27 个立绘元数据读取器、2 个骨骼动画渲染器（Live2D / Spine）、13 个文本解码器、20 个归档回封写入器、6 个图像回转编码器与 5 个脚本回写编码器**。一个引擎可以对应多个读取器，识别到封包后仍需检查具体版本和条目编码。
 
 ### 支持等级说明
 
@@ -20,12 +20,12 @@
 | 引擎 / 家族 | 归档解包 | 图像解码 | 音频解码 | 立绘合成 | 脚本文本解码 | 归档回封 | 图像回转 | 脚本回写 | 支持等级 | 已知限制 / 备注 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | Kirikiri / XP3 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | - | 需密钥或方案 | `.xp3` v1/v2、zlib/zstd/raw、多段、`hnfn`；自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案；HXV4 索引加密暂不支持回封；脚本 `.tjs`/`.ks` 按明文文本处理，无专有脚本回写 |
-| BGI / Ethornell | ✓ | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓（仅 v1 需模板） | 标准实现 | `.arc`（PackFile / BURIKO ARC20）；v1 字节码、`._bp` BP 系统脚本反汇编与 `BitmapNameDB`/`ScenarioDB`/`._bsi` 导出；`bw  ` 音频容器导出 OGG；脚本回写中仅 `v1` 字节码必须提供原始脚本模板做文本替换，`bsi` / `bitmap-db` / `scenario-db` 变体可独立编码；目录回写的 `--original` 按解包导出名匹配原始文件（如 `sc._bsi.json` → `sc._bsi`、`Scenario0000.txt` → `Scenario0000`） |
+| BGI / Ethornell | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（仅 v1 需模板） | 标准实现 | `.arc`（PackFile / BURIKO ARC20）；v1 字节码、`._bp` BP 系统脚本反汇编与 `BitmapNameDB`/`ScenarioDB`/`._bsi` 导出；`bw  ` 音频容器导出 OGG；脚本回写中仅 `v1` 字节码必须提供原始脚本模板做文本替换，`bsi` / `bitmap-db` / `scenario-db` 变体可独立编码；目录回写的 `--original` 按解包导出名匹配原始文件（如 `sc._bsi.json` → `sc._bsi`、`Scenario0000.txt` → `Scenario0000`） |
 | CatSystem2 | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | ✓（模板可选） | 需密钥或方案 | `.int`（KIF 明文 / Blowfish，自动恢复 `V_CODE2`/`V_CODE`/`KEY_CODE` 或回退公开口令表）；`.hg3` 图像；`.cst` CatScene 脚本解码，回写既可独立编码全新 `.cst`（始终带 zlib 框架），也可提供原始 `.cst` 模板替换文本并保留原指令区 |
 | SiglusEngine / RealLive | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓（模板） | 需密钥或方案 | `.pck`/`.ovk` 双层 XOR + LZSS，离线可从 EXE/`暗号.dat`/`key.txt` 或资源约束恢复 `siglus_key`；`.g00` 多切图；`.ss` 场景脚本解码与基于原始场景模板的回写；RealLive `.nwk`/`.nwa` 音频 |
 | Artemis Engine | ✓ | - | - | ✓ | ✓（文本） | ✓ | - | - | 标准实现 | `.pfs`（v2/v6/v8 SHA-1 掩码）；`.ipt`/`.ast` 立绘/场景元数据；`.ast` 声明式脚本按明文文本读取 |
 | AdvHD / WillPlus | ✓ | ✓ | - | ✓ | ✓ | ✓ | ✓ | - | 标准实现 | `.arc`/`.ar2`/`.ws2`/`.psp`；`.wip`（+`.msk` 融合）/`.pna` 图像，支持 16 位、灰度、调色板 + tRNS |
-| Escu:de | ✓ | - | - | - | ✓ | ✓ | - | ✓ | 标准实现 | `ESC-ARC2`/`ESC-ARC1`、`acp\0` LZW；`@code:__` 场景脚本反汇编；`@mess:__` 消息表支持独立消息表回写（按偏移表/消息池格式），伴生 `.001` 文本解析 |
+| Escu:de | ✓ | - | - | ✓ | ✓ | ✓ | - | ✓ | 标准实现 | `ESC-ARC2`/`ESC-ARC1`、`acp\0` LZW；`@code:__` 场景脚本反汇编；`@mess:__` 消息表支持独立消息表回写（按偏移表/消息池格式），伴生 `.001` 文本解析 |
 | Majiro | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `ARC` v1/v2/v3；`.rct`/`.rc8` 图像与 33 条已知密钥；`.mjo` 明文/加密脚本全操作码反汇编 |
 | SoftPal | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `PAC`（含 v1/v2 与 `EOF ` 尾标/脚本解密）；`.pgd` 图像；`TEXT.DAT` 文本表解码 |
 | YU-RIS | ✓ | ✓ | - | - | ✓ | ✓ | - | - | 标准实现 | `YPF\0` 多版本索引解密与 zlib；`.ybn` YSTB V2/V5 脚本解码；`.ydg` 图像 |
@@ -36,10 +36,10 @@
 | Leaf / Aquaplus | ✓ | ✓ | - | - | - | - | - | - | 标准实现 | `KCAP`/`LAC`/`LAC-Pak` 归档；`LFB`/`LGF`/`LCF`/`LFF`/`PX`/`BJR`/`G`/`P16`/`W` 图像 |
 | Nitro+ | ✓ | - | - | - | - | - | - | - | 需密钥或方案 | `NPA`/`NPK`（26 NPA + 3 NPK 内置方案）与 `NPP` 归档解密 |
 | SystemC / AliceSoft | ✓ | ✓ | - | ✓ | - | - | - | - | 标准实现 | `ALD`/`AFA`/旧版 `DAT`/`ALK`/`AAR` 归档；`.qnt`/`.dcf`/`.pcf`/`.dzi`/`.dif` 图像与图块/差分 |
-| Qlie | ✓ | ✓ | - | - | - | - | - | - | 需密钥或方案 | `FilePack` v1.0–3.1、`1PC\xFF` 压缩、`key.fkey` 与 PE 密钥提取；`pack_keyfile` 自动读取；`.qoi` 图像 |
-| Entis GLS | ✓ | ✓ | ✓ | - | - | - | - | - | 需密钥或方案 | `NOA` 嵌套目录与 `SimpleCrypt32`/`BSHF`/`ERISA-Crypt` 加密、伴生 EXE/`*data.noa` 口令派生；`ERI`/`EMI` 图像、`.mio` 音频解码 |
+| Qlie | ✓ | ✓ | - | ✓ | - | - | - | - | 需密钥或方案 | `FilePack` v1.0–3.1、`1PC\xFF` 压缩、`key.fkey` 与 PE 密钥提取；`pack_keyfile` 自动读取；`.qoi` 图像 |
+| Entis GLS | ✓ | ✓ | ✓ | ✓ | - | - | - | - | 需密钥或方案 | `NOA` 嵌套目录与 `SimpleCrypt32`/`BSHF`/`ERISA-Crypt` 加密、伴生 EXE/`*data.noa` 口令派生；`ERI`/`EMI` 图像、`.mio` 音频解码 |
 | Propeller | ✓ | ✓ | - | - | ✓ | - | - | - | 标准实现 | `MPK` 归档；`MGR` 多帧图像（1–256 帧）；`.msc` 脚本解码（含 XOR 0x88 变体） |
-| Favorite | ✓ | - | - | - | ✓ | - | - | - | 标准实现 | `ACPXPK` 归档；`.hcb`/`.bch` 场景脚本解码（CP932/GBK 自动判别） |
+| Favorite | ✓ | - | - | ✓ | ✓ | - | - | - | 标准实现 | `ACPXPK` 归档；`.hcb`/`.bch` 场景脚本解码（CP932/GBK 自动判别） |
 | RPG Maker MV/MZ | ✓ | ✓ | ✓ | - | - | - | - | - | 需密钥或方案 | `.rgssad`/`.rgss2a`/`.rgss3a` 归档；`.rpgmvp`/`.png_`、`.rpgmvo`/`.ogg_`、`.rpgmvm`/`.m4a_` 自动读取伴随 `System.json` 或显式 `encryptionKey` |
 | Ren'Py | ✓ | - | - | - | - | ✓ | - | - | 标准实现 | `.rpa` v2.0/v3.0；clean-room 受限 VM `SafePickleReader`，拒绝全部可执行/全局操作码；`.rpy` 未纳入专有解码 |
 | Unity | ✓ | ✓ | ✓ | - | ✓（TextAsset） | - | - | - | 标准实现 | `.bundle`/`.unity3d`/`.assets`/`.resource`/`.resS`；`Texture2D`/`Sprite`/`TextAsset` 提取；FSB5 音频；旧版 v9–v15 对象读取 |
@@ -76,16 +76,30 @@
 
 | 引擎 | 归档格式 | 图像解码 | 立绘元数据 | 参数 / 备注 |
 | :--- | :--- | :--- | :--- | :--- |
-| Kirikiri 2 / Z | `.xp3`（v1 / v2、zlib/zstd/raw、多段、`hnfn`） | `.tlg`（TLG0 标签 / TLG5 / TLG6，自动识别单字节 XOR） | `.txt` / `.sinfo` / `.json` / `.pbd` | 自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案（按受保护条目 Adler-32 自动验证匹配），支持 Akabei/Mado 种子（含 31 字节 XOR 过滤器）、Stripe/XOR、旧版 control block、完整 Cxdec JSON、`{"profile":"cxdec","known":"..."}` 引用、仅凭 `adlr` 判定加密、伴随 `xp3filter.tjs` 解析、伴随 `.tpm` 插件（支持向父目录 `plugin` 查找，并自动解析未混淆或经本地置换循环混淆的 `.decc` 段以恢复 mask/offset/分支顺序与控制块）、混淆索引（过滤 `x/../x` 重复诱饵条目、校验 info 大小并裁剪附加伪段）、EXE 内嵌 CXdec DLL 参数恢复、大文件流式检测、HXV4 静态恢复与真实文件名恢复 |
+| Kirikiri 2 / Z | `.xp3`（v1 / v2、zlib/zstd/raw、多段、`hnfn`） | `.tlg`（TLG0 标签 / TLG5 / TLG6，自动识别单字节 XOR） | `.txt` / `.sinfo` / `.json` / `.pbd` / `.stand` | 自动识别常见无密钥变换，内置 126 个 Cxdec + 82 个非 Cx 方案（按受保护条目 Adler-32 自动验证匹配），支持 Akabei/Mado 种子（含 31 字节 XOR 过滤器）、Stripe/XOR、旧版 control block、完整 Cxdec JSON、`{"profile":"cxdec","known":"..."}` 引用、仅凭 `adlr` 判定加密、伴随 `xp3filter.tjs` 解析、伴随 `.tpm` 插件（支持向父目录 `plugin` 查找，并自动解析未混淆或经本地置换循环混淆的 `.decc` 段以恢复 mask/offset/分支顺序与控制块）、混淆索引（过滤 `x/../x` 重复诱饵条目、校验 info 大小并裁剪附加伪段）、EXE 内嵌 CXdec DLL 参数恢复、大文件流式检测、HXV4 静态恢复与真实文件名恢复 |
 | SiglusEngine / RealLive | `.pck` / `.ovk` | `.g00`（Type 0/1/2 多切图） | `G00` 切图坐标 | 支持 Scene.pck 双层 XOR（内置 256 字节表 + 16 字节 exe key）与 LZSS 解压；离线可从 `SiglusEngine*.exe` 代码模式、`暗号.dat`/`key.txt` 或 `Gameexe.dat` + `Scene.pck` 资源约束求解恢复 `siglus_key` |
-| Artemis | `.pfs`（v2 / v6 / v8 SHA-1） | - | `.ipt` / `.ast` | 标准 v8 索引 SHA-1 掩码 |
-| BGI / Ethornell | `.arc`（PackFile / BURIKO ARC20） | 原始 / 无损 CompressedBG v1 / DCT CompressedBG v2 | - | 保留内部载荷压缩；归档打开时透明解压 `DSC FORMAT 1.00`；v1 字节码与 `._bp` BP 系统脚本反汇编预览/TXT 导出、`BitmapNameDB`/`ScenarioDB` 可读表格、BP2 `._bsi` 字符串表导出 UTF-8 JSON；`bw  ` 音频容器（Ogg Vorbis）支持预览与 OGG 导出；其他私有数据有界提取可读字符串 |
-| AdvHD / WillPlus | `.arc`（WillPlus 分组 / UTF-16LE） | `.wip`（+`.msk` 伴随融合）/ `.pna` | `PNA` 多层偏移 | 非交错 RGB8/RGBA8 PNG（升级支持 16 位、灰度 1/2/4 位、调色板 + tRNS） |
-| CatSystem2 | `.int`（`KIF\0` 明文 / Blowfish） | `.hg3`（zlib / RLE、JPEG、WebP、PNG、独立透明度） | `HG-3` 多层偏移 | 无显式密钥时自动从同目录/上级目录 EXE 的 `V_CODE2`/`V_CODE`/`KEY_CODE`（`windmill`）恢复口令，并回退公开口令表；仍支持显式 `v_code2` 覆盖 |
+| Artemis | `.pfs`（v2 / v6 / v8 SHA-1） | - | `.ipt` / `.ast` / `exlist.tbl` / 带 `pos` 坐标的 PNG | 标准 v8 索引 SHA-1 掩码 |
+| BGI / Ethornell | `.arc`（PackFile / BURIKO ARC20） | 原始 / 无损 CompressedBG v1 / DCT CompressedBG v2 | `*_base` 底图与同画布差分 | 保留内部载荷压缩；归档打开时透明解压 `DSC FORMAT 1.00`；v1 字节码与 `._bp` BP 系统脚本反汇编预览/TXT 导出、`BitmapNameDB`/`ScenarioDB` 可读表格、BP2 `._bsi` 字符串表导出 UTF-8 JSON；`bw  ` 音频容器（Ogg Vorbis）支持预览与 OGG 导出；其他私有数据有界提取可读字符串 |
+| AdvHD / WillPlus | `.arc`（WillPlus 分组 / UTF-16LE） | `.wip`（+`.msk` 伴随融合）/ `.pna` | `PNA` / `WIP` 多层偏移 | 非交错 RGB8/RGBA8 PNG（升级支持 16 位、灰度 1/2/4 位、调色板 + tRNS） |
+| CatSystem2 | `.int`（`KIF\0` 明文 / Blowfish） | `.hg3`（zlib / RLE、JPEG、WebP、PNG、独立透明度） | `HG-3` / `ATX` 多层偏移 | 无显式密钥时自动从同目录/上级目录 EXE 的 `V_CODE2`/`V_CODE`/`KEY_CODE`（`windmill`）恢复口令，并回退公开口令表；仍支持显式 `v_code2` 覆盖 |
 | Lucifen | `.lpk`（LPK1） | `.elg` | - | 默认 scheme、`SCRIPT.LPK` 内 `gameinit.sob` / `white04*.sob`（配合 EXE `{GUID}` 掩码）自动恢复密钥、22 个标题公开密钥库 |
-| M2 PSB / E-mote | - | `.pimg`（内嵌 TLG 图层合成，base/diff 变体） | `.pimg` / `.psb` / `.mdf`（clean-room MIT） | 无 FreeMote 代码；支持标志位明文元数据及 内置 13 个公开 PSB 密钥的加密头/树解密；首图默认预览完整 base，分组可见性/透明度生效，单文件最多输出 8 个 base/差分变体 |
+| M2 PSB / E-mote | - | `.pimg`（内嵌 TLG 图层合成，base/diff 变体） | `.pimg` / `.psb` / `.mdf`（clean-room MIT） | 无 FreeMote 代码；支持标志位明文元数据及 内置 13 个公开 PSB 密钥的加密头/树解密；首图默认预览完整 base，分组可见性/透明度生效，预览最多显示 8 个变体，立绘合成可读取全部内嵌图层 |
 
 ---
+
+### 立绘与 CG 差分
+
+| 来源 | 可读取的图层和组合 |
+| --- | --- |
+| Kirikiri / KAGEX | 图层表、`*_info.txt`、`.sinfo` 及 `.stand`，按姿势、服装、表情联动 |
+| Artemis | 带坐标的 PNG 与多帧条带、`.ipt`、`exlist.tbl`，支持从低编号补丁和基础包查找配套图层 |
+| BGI / Ethornell | 从底图配对同前缀的表情差分，最多检查 16,384 个同级条目，每组最多纳入 512 张差分 |
+| FAVORITE / FVP、Escu:de、MAGES、Entis GLS | NVSG 表情条带、LSF 分层记录、LAY 切片图集、XML 图层组与 ERI 坐标 |
+| ShiinaRio、KaGuYa、F&C FC01、IKURA / D.O.、LiLiM、Malie | S25、ANM / PL00 / PL10、MCA、TAN、ABM 多帧、DZI 多组 |
+| QLIE | ABMP 多图容器及嵌套图像，过滤常见 UI 控件和空槽位 |
+| 通用图像 | 多层 PSD（原始或 PackBits RLE）、MNG、PNG 像素偏移与同组散图 |
+
+没有明确搭配表时，自动分组根据名称和图层区域推断，可能与游戏脚本的实际搭配不同。支持多选元数据按角色导出，也可在立绘工作区筛选差分子集。
 
 ### 经典图像、动画帧与音频补充
 

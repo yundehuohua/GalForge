@@ -20,6 +20,7 @@ public sealed class AudioPreviewService : IDisposable
     private readonly Stopwatch _clock = new();
     private EventHandler<StoppedEventArgs>? _stopped;
     private long _generation;
+    private float _volume = 1.0f;
     private bool _disposed;
     private WaveStream? _reader;
     private VorbisReader? _vorbisReader;
@@ -63,6 +64,12 @@ public sealed class AudioPreviewService : IDisposable
                 _clock.Start();
             }
         }
+    }
+
+    public float Volume
+    {
+        get => Volatile.Read(ref _volume);
+        set => Volatile.Write(ref _volume, float.IsFinite(value) ? Math.Clamp(value, 0f, 1f) : 1f);
     }
 
     public bool IsPlaying
@@ -143,8 +150,9 @@ public sealed class AudioPreviewService : IDisposable
             ReleasePlayback(stop: true);
             try
             {
-                _source = OpenSource(audioBytes, NormalizeExt(extension));
+                IWaveProvider rawSource = OpenSource(audioBytes, NormalizeExt(extension));
                 _duration = GetDuration();
+                _source = new VolumeScalingWaveProvider(rawSource, () => Volatile.Read(ref _volume));
                 StartOutput(_source);
             }
             catch
@@ -423,5 +431,83 @@ public sealed class AudioPreviewService : IDisposable
         public override void SetLength(long value) => inner.SetLength(value);
         public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
         protected override void Dispose(bool disposing) { }
+    }
+
+    internal sealed class VolumeScalingWaveProvider(IWaveProvider inner, Func<float> getVolume) : IWaveProvider
+    {
+        public WaveFormat WaveFormat => inner.WaveFormat;
+
+        public int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+        public int Read(Span<byte> buffer)
+        {
+            int read = inner.Read(buffer);
+            if (read > 0) ApplyVolume(buffer[..read]);
+            return read;
+        }
+
+        private void ApplyVolume(Span<byte> data)
+        {
+            float vol = getVolume();
+            if (vol >= 0.999f) return;
+            var format = inner.WaveFormat;
+            if (vol <= 0.0001f)
+            {
+                // Unsigned 8-bit PCM silence is the midpoint (128), not zero.
+                if (format.Encoding == WaveFormatEncoding.Pcm && format.BitsPerSample == 8)
+                    data.Fill(128);
+                else
+                    data.Clear();
+                return;
+            }
+            if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32)
+            {
+                for (int i = 0; i + 4 <= data.Length; i += 4)
+                {
+                    float sample = System.Buffers.Binary.BinaryPrimitives.ReadSingleLittleEndian(data.Slice(i, 4)) * vol;
+                    System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(data.Slice(i, 4), sample);
+                }
+            }
+            else if (format.Encoding == WaveFormatEncoding.Pcm)
+            {
+                switch (format.BitsPerSample)
+                {
+                    case 16:
+                        for (int i = 0; i + 2 <= data.Length; i += 2)
+                        {
+                            short sample = System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(data.Slice(i, 2));
+                            int scaled = Math.Clamp((int)Math.Round(sample * vol), short.MinValue, short.MaxValue);
+                            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(data.Slice(i, 2), (short)scaled);
+                        }
+                        break;
+                    case 24:
+                        for (int i = 0; i + 3 <= data.Length; i += 3)
+                        {
+                            int sample = data[i] | (data[i + 1] << 8) | ((sbyte)data[i + 2] << 16);
+                            int scaled = Math.Clamp((int)Math.Round(sample * vol), -8388608, 8388607);
+                            data[i] = (byte)(scaled & 0xFF);
+                            data[i + 1] = (byte)((scaled >> 8) & 0xFF);
+                            data[i + 2] = (byte)((scaled >> 16) & 0xFF);
+                        }
+                        break;
+                    case 32:
+                        for (int i = 0; i + 4 <= data.Length; i += 4)
+                        {
+                            int sample = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(data.Slice(i, 4));
+                            long scaled = (long)Math.Round(sample * (double)vol);
+                            int clamped = (int)Math.Clamp(scaled, int.MinValue, int.MaxValue);
+                            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(data.Slice(i, 4), clamped);
+                        }
+                        break;
+                    case 8:
+                        for (int i = 0; i < data.Length; i++)
+                        {
+                            int centered = data[i] - 128;
+                            data[i] = (byte)Math.Clamp((int)Math.Round(centered * vol) + 128, 0, 255);
+                        }
+                        break;
+                }
+            }
+        }
     }
 }

@@ -10,6 +10,7 @@ namespace GalForge.Engines.Classic;
 internal static class EntisEriReference
 {
     private const string ReferenceTag = "reference-file";
+    private const string HotSpotTag = "hot-spot";
     private const int CancellationLineStride = 256;
     private const int CancellationPixelStrideBytes = 0x10000;
 
@@ -200,6 +201,76 @@ internal static class EntisEriReference
         }
 
         return referenceFile is not null;
+    }
+
+    internal static bool TryExtractHotSpot(
+        ReadOnlySpan<byte> raw,
+        CancellationToken cancellationToken,
+        out int hotX,
+        out int hotY)
+    {
+        hotX = 0;
+        hotY = 0;
+        if (raw.IsEmpty) return false;
+
+        cancellationToken.ThrowIfCancellationRequested();
+        string desc = DecodeDescription(raw);
+        if (desc.Length == 0 || desc[0] != '#') return false;
+
+        ReadOnlySpan<char> span = desc.AsSpan();
+        int position = 0;
+        int lineCount = 0;
+        if (!TryReadLine(span, ref position, out ReadOnlySpan<char> line)) return false;
+
+        while (true)
+        {
+            if ((++lineCount & (CancellationLineStride - 1)) == 0)
+                cancellationToken.ThrowIfCancellationRequested();
+            if (line.IsEmpty || line[0] != '#') break;
+
+            int i = 1;
+            while (i < line.Length && (line[i] == ' ' || line[i] == '\t')) i++;
+            int tagStart = i;
+            while (i < line.Length && !char.IsWhiteSpace(line[i])) i++;
+            if (i == tagStart) break;
+
+            bool isHotSpot = line[tagStart..i].SequenceEqual(HotSpotTag);
+            string? firstValue = null;
+            bool hasNext = false;
+            while (TryReadLine(span, ref position, out ReadOnlySpan<char> contentLine))
+            {
+                if ((++lineCount & (CancellationLineStride - 1)) == 0)
+                    cancellationToken.ThrowIfCancellationRequested();
+                if (contentLine.Length > 0 && contentLine[0] == '#')
+                {
+                    if (contentLine.Length < 2 || contentLine[1] != '#')
+                    {
+                        line = contentLine;
+                        hasNext = true;
+                        break;
+                    }
+                    contentLine = contentLine[1..];
+                }
+                if (isHotSpot && firstValue is null)
+                {
+                    string trimmed = contentLine.ToString().Trim();
+                    if (trimmed.Length > 0) firstValue = trimmed;
+                }
+            }
+
+            if (isHotSpot && firstValue is not null)
+            {
+                string[] parts = firstValue.Split([',', ' ', '\t'], StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length >= 2 &&
+                    int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out hotX) &&
+                    int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out hotY))
+                {
+                    return true;
+                }
+            }
+            if (!hasNext) break;
+        }
+        return false;
     }
 
     internal static HashSet<string> SeedVisited(string rootName)

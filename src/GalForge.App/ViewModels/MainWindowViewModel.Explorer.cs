@@ -173,6 +173,7 @@ public sealed partial class MainWindowViewModel
         var effective = GetEffectiveSelectedNodes();
         int extractableCount = effective.Count(static n => UiFormat.IsContainer(n) || !UiFormat.IsUnavailable(n));
         int studioImageCount = effective.Count(UiFormat.CanSendToStudio);
+        int metadataCount = effective.Count(UiFormat.IsSpriteMetadata);
 
         ExtractSelectedButtonText = extractableCount > 1
             ? $"解包选中项 ({extractableCount})…"
@@ -180,6 +181,9 @@ public sealed partial class MainWindowViewModel
         SendToStudioButtonText = studioImageCount > 1
             ? $"送入立绘合成 ({studioImageCount} 张)"
             : "送入立绘合成";
+        BatchComposeSelectedButtonText = metadataCount > 1
+            ? $"批量合成立绘 ({metadataCount} 份元数据)…"
+            : "批量合成立绘…";
 
         OnPropertyChanged(nameof(SelectedEntryCount));
         OnPropertyChanged(nameof(SelectionSummaryText));
@@ -189,11 +193,18 @@ public sealed partial class MainWindowViewModel
         OnPropertyChanged(nameof(CanNextEntry));
         PreviousEntryCommand.NotifyCanExecuteChanged();
         NextEntryCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanPreviousAudioEntry));
+        OnPropertyChanged(nameof(CanNextAudioEntry));
+        PreviousAudioEntryCommand.NotifyCanExecuteChanged();
+        NextAudioEntryCommand.NotifyCanExecuteChanged();
+        if (IsExplorerGalleryView) SyncGalleryTileSelection();
         OnPropertyChanged(nameof(HasSelection));
         OnPropertyChanged(nameof(IsMultiSelection));
         OnPropertyChanged(nameof(HasFileSelection));
         OnPropertyChanged(nameof(CanExtractSelected));
         OnPropertyChanged(nameof(CanSendSelectedToStudio));
+        OnPropertyChanged(nameof(CanComposeSiblingDiffs));
+        OnPropertyChanged(nameof(CanBatchComposeSelectedMetadata));
         OnPropertyChanged(nameof(ShowInspectorActionFooter));
         OpenSelectedEntryCommand.NotifyCanExecuteChanged();
         OpenVideoExternallyCommand.NotifyCanExecuteChanged();
@@ -403,6 +414,7 @@ public sealed partial class MainWindowViewModel
         _allCurrentEntries.AddRange(items);
         _sortedBy = null;
         _selectedFileNodes.Clear();
+        CancelGalleryThumbnails(clearCache: false, clearRows: false);
         CancelSearchDebounce();
         if (SearchQuery.Length > 0)
         {
@@ -413,6 +425,7 @@ public sealed partial class MainWindowViewModel
         ApplyEntryFilter();
 
         RebuildBreadcrumbs(target);
+        GlobalSearchDialogVm.RefreshLocationContext();
         CanNavigateUp = target.Parent is not null;
         CanNavigateBack = _backStack.Count > 0;
         CanNavigateForward = _forwardStack.Count > 0;
@@ -843,6 +856,11 @@ public sealed partial class MainWindowViewModel
 
         ClearEntryFilters();
         ResetVisibleEntriesState();
+        CancelGalleryThumbnails(clearCache: true, clearRows: true);
+        GlobalSearchDialogVm.CancelActiveSearch();
+        if (GlobalSearchDialogVm.ClearResultsCommand.CanExecute(null))
+            GlobalSearchDialogVm.ClearResultsCommand.Execute(null);
+        GlobalSearchDialogVm.RefreshLocationContext();
         InvalidateActivePreview();
         PreviewInfo = "选择左侧文件以预览";
         InspectorState = InspectorState.None;
@@ -1133,6 +1151,112 @@ public sealed partial class MainWindowViewModel
         finally { _suppressFileSelectionPreview = false; }
         if (previous?.Id != primary?.Id) OnSelectedFileNodeChanged(primary);
         else NotifySelectionChanged();
+        if (IsExplorerGalleryView) RebuildGalleryRows();
+    }
+
+    internal IReadOnlyList<string> GetCurrentContainerSegments()
+    {
+        if (_committedTreeNode is null) return [];
+        var segments = new List<string>();
+        for (var cur = _committedTreeNode; cur is not null && cur.Parent is not null; cur = cur.Parent)
+        {
+            segments.Add(cur.Node.Kind == VfsNodeKind.ArchiveEntry
+                ? cur.Node.DisplayPath.Replace('\\', '/').TrimStart('/')
+                : cur.Node.Name);
+        }
+        segments.Reverse();
+        return segments;
+    }
+
+    internal string GetCurrentLocationLabel() =>
+        Breadcrumbs.Count > 0 ? string.Join(" / ", Breadcrumbs.Select(static b => b.Label)) : RootLabel;
+
+    public Task NavigateToGlobalSearchHitAsync(
+        GlobalSearchHit hit, string query, bool useRegex, bool caseSensitive) =>
+        RunGuardedCommandAsync(async () =>
+        {
+            var vfs = _vfs;
+            if (vfs is null || TreeRoots.Count == 0) return;
+
+            static string NormalizePath(string path) => path.Replace('\\', '/').TrimStart('/');
+
+            SelectedTabIndex = 0;
+            ShowInspectorPane = true;
+            long jumpSeq = Interlocked.Increment(ref _navSeq);
+            var current = TreeRoots[0];
+            using var read = new BrowseActivity(this, _navCts?.Token ?? _lifetime.Token, hit.EntryName);
+
+            foreach (string rawSeg in hit.ContainerSegments)
+            {
+                string seg = NormalizePath(rawSeg);
+                if (seg.Length == 0) continue;
+
+                if (!current.IsLoaded)
+                {
+                    var res = await ListForBrowseAsync(vfs, current.Node.Id, read);
+                    if (jumpSeq != _navSeq || !ReferenceEquals(vfs, _vfs)) return;
+                    if (!res.IsSuccess)
+                    {
+                        StatusText = $"无法展开容器「{rawSeg}」: {res.Error!.Message}";
+                        return;
+                    }
+                    PopulateTreeChildren(current, res.Value);
+                }
+
+                var next = current.Children.FirstOrDefault(c =>
+                    !c.IsPlaceholder &&
+                    (string.Equals(NormalizePath(c.Node.DisplayPath), seg, StringComparison.OrdinalIgnoreCase) ||
+                     string.Equals(c.Name, seg, StringComparison.OrdinalIgnoreCase)));
+                if (next is null)
+                {
+                    StatusText = $"未能在目录树中定位容器：{rawSeg}";
+                    return;
+                }
+                if (_containerFailures.Remove(next.Node.Id.Value) || next.NeedsKey) next.ResetForRetry();
+                current.IsExpanded = true;
+                current = next;
+            }
+
+            var listRes = await ListForBrowseAsync(vfs, current.Node.Id, read);
+            if (jumpSeq != _navSeq || !ReferenceEquals(vfs, _vfs)) return;
+            if (!listRes.IsSuccess)
+            {
+                StatusText = $"无法读取目标容器: {listRes.Error!.Message}";
+                return;
+            }
+
+            string targetNormalized = NormalizePath(hit.TargetEntryPath);
+            var targetNode = listRes.Value.FirstOrDefault(n =>
+                string.Equals(NormalizePath(n.DisplayPath), targetNormalized, StringComparison.OrdinalIgnoreCase)) ??
+                listRes.Value.FirstOrDefault(n =>
+                    string.Equals(n.Name, hit.EntryName, StringComparison.OrdinalIgnoreCase));
+
+            if (targetNode is not null && hit.LineNumber is not null)
+            {
+                string jumpQuery = useRegex && !string.IsNullOrEmpty(hit.MatchSnippet)
+                    ? ExtractLiteralJumpToken(hit.MatchSnippet, query, caseSensitive) ?? query
+                    : query;
+                SetPendingPreviewTextJump(targetNode.Id, jumpQuery, caseSensitive, hit.LineNumber);
+            }
+
+            ClearEntryFilters();
+            SetTreeSelection(current);
+            CommitNavigation(new(current, _committedTreeNode, NavigationHistoryMode.PushCurrent, targetNode?.Id), listRes.Value);
+            if (targetNode is null)
+                StatusText = $"已定位到所在容器，但未找到条目「{hit.EntryName}」";
+        }, "定位全局搜索结果");
+
+    private static string? ExtractLiteralJumpToken(string snippet, string pattern, bool caseSensitive)
+    {
+        try
+        {
+            var opts = System.Text.RegularExpressions.RegexOptions.CultureInvariant |
+                       (caseSensitive ? System.Text.RegularExpressions.RegexOptions.None : System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var m = System.Text.RegularExpressions.Regex.Match(snippet, pattern, opts, TimeSpan.FromMilliseconds(200));
+            return m.Success && m.Length > 0 ? m.Value : null;
+        }
+        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return null; }
+        catch (ArgumentException) { return null; }
     }
 
     private void SortEntries(List<VfsNode> items)

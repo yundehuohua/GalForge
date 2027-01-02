@@ -556,6 +556,433 @@ public sealed class StudioImportTests(ViewModelHost host)
             ]));
     }
 
+    [Fact]
+    public Task VariantPickerSubsetFilterRenderOptionsAndPsdVisibleOnlyWorkEndToEnd() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "in")).FullName;
+        string output = Directory.CreateDirectory(Path.Combine(dir, "out")).FullName;
+        await WriteSolidPng(Path.Combine(input, "hero_0.png"), 12, 12, SKColors.Blue);
+        await WriteSolidPng(Path.Combine(input, "hero_1.png"), 12, 12, SKColors.Green);
+        await WriteSolidPng(Path.Combine(input, "hero_2.png"), 4, 4, SKColors.Red);
+        await WriteSolidPng(Path.Combine(input, "hero_3.png"), 4, 4, SKColors.Yellow);
+        await File.WriteAllTextAsync(Path.Combine(input, "hero.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n" +
+            "0\tbodyA\t0\t0\t12\t12\t0\t1\n" +
+            "0\tbodyB\t0\t0\t12\t12\t1\t0\n" +
+            "0\tface1\t4\t4\t4\t4\t2\t1\n" +
+            "0\tface2\t4\t4\t4\t4\t3\t0\n");
+        await File.WriteAllTextAsync(Path.Combine(input, "hero_info.txt"),
+            "dress\tu1\tdiff\tp1\tbodyA\n" +
+            "dress\tu2\tdiff\tp1\tbodyB\n" +
+            "face\tf1\tbase\tface1\n" +
+            "face\tf2\tbase\tface2\n");
+
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.txt")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.True(vm.HasStudioVariantAxes);
+        Assert.Equal(["dress", "face"], vm.StudioVariantAxes.Select(a => a.Id));
+        Assert.Contains(vm.StudioTemplateTokens, t => t.Token == "{dress}");
+        Assert.Contains(vm.StudioTemplateTokens, t => t.Token == "{face}");
+
+        var dressAxis = vm.StudioVariantAxes.Single(a => a.Id == "dress");
+        dressAxis.NextOptionCommand.Execute(null);
+        Assert.True(vm.StudioLayers.Single(l => l.DisplayName == "bodyB").Visible);
+        Assert.False(vm.StudioLayers.Single(l => l.DisplayName == "bodyA").Visible);
+        Assert.True(vm.CanUndoStudio);
+        vm.UndoStudioCommand.Execute(null);
+        Assert.True(vm.StudioLayers.Single(l => l.DisplayName == "bodyA").Visible);
+        Assert.True(vm.CanRedoStudio);
+        vm.RedoStudioCommand.Execute(null);
+        Assert.True(vm.StudioLayers.Single(l => l.DisplayName == "bodyB").Visible);
+
+        vm.BatchTemplate = "{name}.png";
+        vm.InsertBatchTokenCommand.Execute("{dress}");
+        vm.InsertBatchTokenCommand.Execute("{face}");
+        Assert.Equal("{name}_{dress}_{face}.png", vm.BatchTemplate);
+
+        // Subset filter: only u2 + f2 -> 1 image.
+        dressAxis.SelectOnlyCurrentForBatchCommand.Execute(null);
+        var faceAxis = vm.StudioVariantAxes.Single(a => a.Id == "face");
+        faceAxis.FilteredBatchChoices.Single(c => c.Key == "f1").IsIncludedInBatch = false;
+        Assert.True(vm.HasActiveBatchSubsetFilter);
+        Assert.Equal("合成所选 (1)", vm.StudioBatchButtonText);
+        Assert.Contains("hero_u2_p1_f2.png", vm.StudioBatchSampleName);
+
+        vm.TrimOnExport = true;
+        vm.StudioTrimPadding = 2;
+        vm.LimitStudioExportSize = true;
+        vm.StudioMaxExportWidth = 16;
+        vm.StudioMaxExportHeight = 16;
+        await vm.BatchExportStudioAsync(output, webp: false);
+        var files = Directory.GetFiles(output, "*.png");
+        var exported = Assert.Single(files);
+        Assert.Equal("hero_u2_p1_f2.png", Path.GetFileName(exported));
+
+        vm.PsdExportVisibleOnly = true;
+        string psdVis = Path.Combine(dir, "vis.psd");
+        await vm.ExportStudioPsdAsync(psdVis);
+        Assert.True(File.Exists(psdVis));
+        Assert.Contains("2 层", vm.StatusText);
+
+        vm.PsdExportVisibleOnly = false;
+        string psdAll = Path.Combine(dir, "all.psd");
+        await vm.ExportStudioPsdAsync(psdAll);
+        Assert.Contains("4 层", vm.StatusText);
+    });
+
+    [Fact]
+    public Task LayerSearchSoloAndRedoPreserveDeletedAssets() => host.Run(async (vm, dir) =>
+    {
+        string a = Path.Combine(dir, "a.png");
+        string b = Path.Combine(dir, "b.png");
+        await WriteSolidPng(a, 4, 4, SKColors.Red);
+        await WriteSolidPng(b, 4, 4, SKColors.Blue);
+        await vm.ImportStudioImagesAsync([a, b]);
+        Assert.Equal(2, vm.FilteredStudioLayers.Count);
+
+        vm.StudioLayerSearchQuery = "b.png";
+        Assert.Single(vm.FilteredStudioLayers);
+        Assert.Equal("1/2", vm.StudioLayerCountText);
+        vm.ClearStudioLayerFilterCommand.Execute(null);
+        Assert.Equal(2, vm.FilteredStudioLayers.Count);
+
+        vm.SelectedStudioLayer = vm.StudioLayers[0];
+        vm.SoloSelectedLayerCommand.Execute(null);
+        Assert.Equal([true, false], vm.StudioLayers.Select(l => l.Visible));
+        vm.ShowOnlyVisibleStudioLayers = true;
+        Assert.Single(vm.FilteredStudioLayers);
+        vm.ShowOnlyVisibleStudioLayers = false;
+
+        vm.RemoveSelectedLayerCommand.Execute(null);
+        Assert.Single(vm.StudioLayers);
+        vm.UndoStudioCommand.Execute(null);
+        Assert.Equal(2, vm.StudioLayers.Count);
+        vm.RedoStudioCommand.Execute(null);
+        Assert.Single(vm.StudioLayers);
+        vm.UndoStudioCommand.Execute(null);
+        Assert.Equal(2, vm.StudioLayers.Count);
+        await vm.RefreshStudioPreviewAsync();
+        Assert.NotNull(vm.StudioPreviewBitmap);
+    });
+
+    [Fact]
+    public Task BatchComposeSelectedMetadataExportsEachCharacterAndSkipsBroken() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "chars")).FullName;
+        string output = Directory.CreateDirectory(Path.Combine(dir, "out")).FullName;
+        await WriteSolidPng(Path.Combine(input, "alice_0.png"), 6, 6, SKColors.Red);
+        await File.WriteAllTextAsync(Path.Combine(input, "alice.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n0\tbody\t0\t0\t6\t6\t0\t1\n");
+        await WriteSolidPng(Path.Combine(input, "bob_0.png"), 6, 6, SKColors.Green);
+        await File.WriteAllTextAsync(Path.Combine(input, "bob.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n0\tbody\t0\t0\t6\t6\t0\t1\n");
+        await File.WriteAllTextAsync(Path.Combine(input, "broken.txt"),
+            "layer_type\tname\tleft\ttop\twidth\theight\tlayer_id\tvisible\n0\tbody\t0\t0\t6\t6\t0\t1\n");
+
+        Assert.True(await vm.OpenPathAsync(input));
+        var selected = vm.VisibleEntries.Where(n => n.Name is "alice.txt" or "bob.txt" or "broken.txt").ToArray();
+        vm.UpdateSelectedFileNodes(selected);
+        Assert.True(vm.CanBatchComposeSelectedMetadata);
+        await vm.BatchComposeSelectedMetadataAsync(output, webp: false);
+
+        Assert.True(Directory.Exists(Path.Combine(output, "alice")));
+        Assert.True(Directory.Exists(Path.Combine(output, "bob")));
+        Assert.Single(Directory.GetFiles(Path.Combine(output, "alice"), "*.png"));
+        Assert.Single(Directory.GetFiles(Path.Combine(output, "bob"), "*.png"));
+        Assert.Contains("2/3", vm.StatusText);
+    });
+
+    [Fact]
+    public Task BatchComposePreflightMatchesResolvedFoldersAndOnlyOverwritesAuthorizedFiles() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "chars")).FullName;
+        string output = Directory.CreateDirectory(Path.Combine(dir, "out")).FullName;
+        await WriteSolidPng(Path.Combine(input, "hero_0.png"), 4, 4, SKColors.Blue);
+        await File.WriteAllTextAsync(Path.Combine(input, "pack_one.pack"), "multi");
+        await File.WriteAllTextAsync(Path.Combine(input, "empty.pack"), "single");
+
+        string authorizedDir = Directory.CreateDirectory(Path.Combine(output, "hero.v2")).FullName;
+        string authorizedFile = Path.Combine(authorizedDir, "hero.v2_0001.png");
+        await File.WriteAllTextAsync(authorizedFile, "old-authorized");
+        await File.WriteAllTextAsync(Path.Combine(authorizedDir, "unrelated.txt"), "keep-unrelated");
+        string guessedDir = Directory.CreateDirectory(Path.Combine(output, "pack_one")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(guessedDir, "hero_0001.png"), "keep-guessed");
+
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([
+            vm.VisibleEntries.Single(n => n.Name == "pack_one.pack"),
+            vm.VisibleEntries.Single(n => n.Name == "empty.pack")]);
+        Assert.True(vm.CanBatchComposeSelectedMetadata);
+
+        var decline = new TestConfirmation(false);
+        vm.InteractionService = decline;
+        await vm.BatchComposeSelectedMetadataAsync(output, webp: false);
+        Assert.Equal(1, decline.Count);
+        Assert.Contains("已取消", vm.StatusText);
+        Assert.Equal("old-authorized", await File.ReadAllTextAsync(authorizedFile));
+        Assert.False(Directory.Exists(Path.Combine(output, "_CON")));
+        Assert.False(Directory.Exists(Path.Combine(output, "empty_2")));
+        Assert.False(Directory.Exists(Path.Combine(output, "empty_3")));
+        Assert.False(vm.IsBusy);
+
+        var confirm = new TestConfirmation(true) { Pending = new() };
+        vm.InteractionService = confirm;
+        var running = vm.BatchComposeSelectedMetadataAsync(output, webp: false);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            while (confirm.Count == 0) await Task.Delay(5, timeout.Token);
+        // Created after preflight: not part of the authorized set, so it must survive this run.
+        string lateDir = Directory.CreateDirectory(Path.Combine(output, "empty_3")).FullName;
+        string lateFile = Path.Combine(lateDir, "other_0001.png");
+        await File.WriteAllTextAsync(lateFile, "late-unauthorized");
+        confirm.Pending.SetResult(true);
+        await running;
+
+        Assert.Equal(1, confirm.Count);
+        Assert.True(Directory.Exists(Path.Combine(output, "_CON")));
+        Assert.Single(Directory.GetFiles(Path.Combine(output, "_CON"), "*.png"));
+        Assert.True(Directory.Exists(Path.Combine(output, "empty_2")));
+        Assert.Single(Directory.GetFiles(Path.Combine(output, "empty_2"), "*.png"));
+        Assert.True(Directory.Exists(Path.Combine(output, "empty_3")));
+        byte[] overwritten = await File.ReadAllBytesAsync(authorizedFile);
+        Assert.NotEqual("old-authorized", System.Text.Encoding.UTF8.GetString(overwritten));
+        Assert.True(overwritten.AsSpan().StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 }));
+        Assert.Equal("keep-unrelated", await File.ReadAllTextAsync(Path.Combine(authorizedDir, "unrelated.txt")));
+        Assert.Equal("keep-guessed", await File.ReadAllTextAsync(Path.Combine(guessedDir, "hero_0001.png")));
+        Assert.Equal("late-unauthorized", await File.ReadAllTextAsync(lateFile));
+        Assert.Contains("3/5", vm.StatusText);
+        Assert.Contains("跳过 1", vm.StatusText);
+        Assert.Contains("失败 1", vm.StatusText);
+        Assert.False(vm.IsBusy);
+    }, configure: registry => registry.AddSpriteMetadataReader(new MultiCompositionReader()));
+
+    [Fact]
+    public Task BatchExportOnlyOverwritesFilesConfirmedAtPreflight() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "input")).FullName;
+        string output = Directory.CreateDirectory(Path.Combine(dir, "output")).FullName;
+        await WriteSolidPng(Path.Combine(input, "hero_0.png"), 3, 1, SKColors.White);
+        await WriteSolidPng(Path.Combine(input, "hero_1.png"), 1, 1, SKColors.Blue);
+        await WriteSolidPng(Path.Combine(input, "hero_2.png"), 1, 1, SKColors.Red);
+        await WriteSolidPng(Path.Combine(input, "hero_3.png"), 1, 1, SKColors.Green);
+        await WriteSolidPng(Path.Combine(input, "hero_4.png"), 1, 1, SKColors.Yellow);
+        await File.WriteAllTextAsync(Path.Combine(input, "hero.json"), """
+            {"width":3,"height":1,"layers":[
+              {"layer_id":0,"name":"body"},
+              {"layer_id":10,"name":"目","layers":[
+                {"layer_id":1,"name":"open","left":1},{"layer_id":2,"name":"closed","left":1,"visible":false}]},
+              {"layer_id":11,"name":"嘴型","layers":[
+                {"layer_id":3,"name":"a","left":2},{"layer_id":4,"name":"b","left":2,"visible":false}]}]}
+            """);
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "hero.json")]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.True(vm.InferStudioGroups, vm.StatusText);
+        Assert.Equal("合成全部 (4)", vm.StudioBatchButtonText);
+
+        string confirmed = Path.Combine(output, "hero_0001.png");
+        await File.WriteAllTextAsync(confirmed, "old-confirmed");
+
+        var confirm = new TestConfirmation(true) { Pending = new() };
+        vm.InteractionService = confirm;
+        var running = vm.BatchExportStudioAsync(output, webp: false);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10)))
+            while (confirm.Count == 0) await Task.Delay(5, timeout.Token);
+        // Created after preflight: not part of the confirmed set, so it must survive this run.
+        string late = Path.Combine(output, "hero_0002.png");
+        await File.WriteAllTextAsync(late, "late-unauthorized");
+        confirm.Pending.SetResult(true);
+        await running;
+
+        Assert.Equal(1, confirm.Count);
+        byte[] overwritten = await File.ReadAllBytesAsync(confirmed);
+        Assert.NotEqual("old-confirmed", System.Text.Encoding.UTF8.GetString(overwritten));
+        Assert.True(overwritten.AsSpan().StartsWith(new byte[] { 0x89, 0x50, 0x4E, 0x47 }));
+        Assert.Equal("late-unauthorized", await File.ReadAllTextAsync(late));
+        using (var third = SKBitmap.Decode(Path.Combine(output, "hero_0003.png")))
+            Assert.Equal(SKColors.White, third.GetPixel(0, 0));
+        using (var fourth = SKBitmap.Decode(Path.Combine(output, "hero_0004.png")))
+            Assert.Equal(SKColors.White, fourth.GetPixel(0, 0));
+        Assert.Contains("成功 3/4", vm.StatusText);
+        Assert.Contains("失败 1", vm.StatusText);
+        Assert.False(vm.IsBusy);
+    });
+
+    [Fact]
+    public Task ArtemisPosPngIsDetectedAndResolvesSiblingFacesAcrossPatchPfs() => host.Run(async (vm, dir) =>
+    {
+        byte[] bodyPng = CreateSolidPosPng(240, 480, 100, 50, SKColors.Blue);
+        byte[] face1Png = CreateSolidPosPng(80, 60, 180, 120, SKColors.Red);
+        byte[] face2Png = CreateSolidPosPng(80, 60, 180, 120, SKColors.Yellow);
+
+        string basePfs = Path.Combine(dir, "sample.pfs");
+        string patchPfs = Path.Combine(dir, "sample.pfs.010");
+        await File.WriteAllBytesAsync(basePfs, BuildSimplePfs6([
+            ("image/fg/abc/z2/a0001.png", face1Png),
+            ("image/fg/abc/z2/a0002.png", face2Png),
+        ]));
+        await File.WriteAllBytesAsync(patchPfs, BuildSimplePfs6([
+            ("image/fg/abc/z2/abc_z2a0800.png", bodyPng),
+        ]));
+
+        Assert.True(await vm.OpenPathAsync(patchPfs), vm.StatusText);
+        var entry = Assert.Single(vm.VisibleEntries);
+        Assert.True(entry.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata));
+        Assert.Equal("立绘图像", GalForge.App.Presentation.UiFormat.KindLabel(entry));
+        Assert.True(vm.HasSpriteEntries);
+
+        vm.UpdateSelectedFileNodes([entry]);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(3, vm.StudioLayers.Count);
+        Assert.Equal(2, vm.StudioVariantAxes.Count);
+
+        string outDir = Directory.CreateDirectory(Path.Combine(dir, "exported")).FullName;
+        vm.BatchTemplate = "{name}_{dress}_{face}.png";
+        await vm.BatchExportStudioAsync(outDir, webp: false);
+        Assert.Equal(2, Directory.GetFiles(outDir, "*.png").Length);
+    });
+
+    [Fact]
+    public Task ComposeSiblingDiffsAssemblesEventCgPatchesAndPreservesOffsets() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "cg")).FullName;
+        await File.WriteAllBytesAsync(Path.Combine(input, "ev_01_a.png"), CreateSolidPosPng(100, 80, 0, 0, SKColors.Navy));
+        await File.WriteAllBytesAsync(Path.Combine(input, "ev_01_b.png"), CreateSolidPosPng(20, 20, 40, 30, SKColors.Red));
+        await File.WriteAllBytesAsync(Path.Combine(input, "ev_02_a.png"), CreateSolidPosPng(100, 80, 0, 0, SKColors.Green));
+
+        Assert.True(await vm.OpenPathAsync(input));
+        vm.UpdateSelectedFileNodes([vm.VisibleEntries.Single(n => n.Name == "ev_01_a.png")]);
+        Assert.True(vm.CanComposeSiblingDiffs);
+        await vm.ComposeSiblingDiffsForSelectedAsync();
+        Assert.Equal(2, vm.StudioLayers.Count);
+        var patch = vm.StudioLayers.Single(l => l.DisplayName == "ev_01_b");
+        Assert.Equal((40, 30), (patch.OffsetX, patch.OffsetY));
+    });
+
+    [Fact]
+    public Task DualArchiveAndSpriteMetadataLayContainerImportsIntoStudio() => host.Run(async (vm, dir) =>
+    {
+        string input = Directory.CreateDirectory(Path.Combine(dir, "mages")).FullName;
+        await WriteSolidPng(Path.Combine(input, "CHR_A.png"), 64, 64, SKColors.Purple);
+        using (var ms = new MemoryStream())
+        {
+            void I32(int v) => ms.Write(BitConverter.GetBytes(v));
+            void U32(uint v) => ms.Write(BitConverter.GetBytes(v));
+            void F32(float v) => I32(BitConverter.SingleToInt32Bits(v));
+            I32(3); I32(3);
+            U32(0x00000001u); I32(0); I32(1);
+            U32(0x20000001u); I32(1); I32(1);
+            U32(0x40000100u); I32(2); I32(1);
+            for (int i = 0; i < 3; i++) { F32(-1f); F32(-1f); F32(1f); F32(1f); }
+            await File.WriteAllBytesAsync(Path.Combine(input, "CHR_A_.lay"), ms.ToArray());
+        }
+
+        Assert.True(await vm.OpenPathAsync(input));
+        var layNode = vm.VisibleEntries.Single(n => n.Name == "CHR_A_.lay");
+        Assert.True(layNode.Capabilities.HasFlag(ArchiveEntryCapabilities.NestedArchive));
+        Assert.True(layNode.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata));
+        Assert.True(vm.HasSpriteEntries);
+        Assert.Equal("立绘容器", GalForge.App.Presentation.UiFormat.KindLabel(layNode));
+
+        vm.UpdateSelectedFileNodes([layNode]);
+        Assert.True(vm.CanSendSelectedToStudio);
+        await vm.SendSelectedToStudioAsync();
+        Assert.Equal(3, vm.StudioLayers.Count);
+        Assert.Equal(2, vm.StudioVariantAxes.Count);
+    });
+
+    private sealed class MultiCompositionReader : ISpriteMetadataReader
+    {
+        public string FormatId => "test.multi-composition";
+        public string DisplayName => "Test multi composition";
+        public string EngineFamily => "Test";
+        public IReadOnlyList<string> KnownExtensions => [".pack"];
+
+        public FormatProbeResult Probe(string virtualName, IBinarySource source, ResourceLimits limits) =>
+            virtualName.EndsWith(".pack", StringComparison.OrdinalIgnoreCase)
+                ? new(FormatId, 1, ["Synthetic multi manifest"])
+                : FormatProbeResult.NoMatch(FormatId);
+
+        public ValueTask<Result<IReadOnlyList<SpriteCompositionDefinition>>> ReadAsync(
+            string virtualName, IBinarySource source, OperationContext context)
+        {
+            static SpriteCompositionDefinition Comp(string id, string name, params SpriteLayerDefinition[] layers) =>
+                new(id, name, 4, 4, [], layers);
+            SpriteLayerDefinition Body() => new("body", "body", "hero_0.png");
+            IReadOnlyList<SpriteCompositionDefinition> result = virtualName == "pack_one.pack"
+                ?
+                [
+                    Comp("hero", "hero.v2", Body()),
+                    Comp("device", "CON", Body()),
+                    Comp("empty-skip", "empty"),
+                    Comp("empty-keep", "empty", Body())
+                ]
+                : [Comp("other", "other", Body())];
+            return ValueTask.FromResult(Result<IReadOnlyList<SpriteCompositionDefinition>>.Ok(result));
+        }
+    }
+
+    private static byte[] CreateSolidPosPng(int w, int h, int ox, int oy, SKColor color)
+    {
+        using var bmp = new SKBitmap(w, h);
+        bmp.Erase(color);
+        using var encoded = bmp.Encode(SKEncodedImageFormat.Png, 100);
+        byte[] png = encoded.ToArray();
+        // Inject tEXt comment=pos,ox,oy,w,h right after IHDR (byte 33).
+        byte[] payload = System.Text.Encoding.Latin1.GetBytes($"comment\0pos,{ox},{oy},{w},{h}");
+        using var ms = new MemoryStream();
+        ms.Write(png, 0, 33);
+        Span<byte> buf = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf, (uint)payload.Length);
+        ms.Write(buf);
+        byte[] tag = System.Text.Encoding.ASCII.GetBytes("tEXt");
+        ms.Write(tag);
+        ms.Write(payload);
+        uint crc = uint.MaxValue;
+        foreach (byte b in tag) { crc ^= b; for (int t = 0; t < 8; t++) crc = (crc >> 1) ^ (0xedb88320u * (crc & 1)); }
+        foreach (byte b in payload) { crc ^= b; for (int t = 0; t < 8; t++) crc = (crc >> 1) ^ (0xedb88320u * (crc & 1)); }
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf, ~crc);
+        ms.Write(buf);
+        ms.Write(png, 33, png.Length - 33);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildSimplePfs6(IReadOnlyList<(string Path, byte[] Data)> files)
+    {
+        using var indexBody = new MemoryStream();
+        indexBody.Write(BitConverter.GetBytes(files.Count));
+        long indexLen = 4;
+        foreach (var (p, _) in files)
+            indexLen += 4 + System.Text.Encoding.UTF8.GetByteCount(p) + 4 + 8;
+
+        long dataOff = 7 + indexLen;
+        foreach (var (p, data) in files)
+        {
+            byte[] pathBytes = System.Text.Encoding.UTF8.GetBytes(p);
+            indexBody.Write(BitConverter.GetBytes(pathBytes.Length));
+            indexBody.Write(pathBytes);
+            indexBody.Write(new byte[4]); // 4 reserved bytes in pf6 index entry
+            indexBody.Write(BitConverter.GetBytes((uint)dataOff));
+            indexBody.Write(BitConverter.GetBytes((uint)data.Length));
+            dataOff += data.Length;
+        }
+        byte[] idxBytes = indexBody.ToArray();
+        using var ms = new MemoryStream();
+        ms.Write("pf6"u8);
+        ms.Write(BitConverter.GetBytes((uint)idxBytes.Length));
+        ms.Write(idxBytes);
+        foreach (var (_, data) in files) ms.Write(data);
+        return ms.ToArray();
+    }
+
+    private static async Task WriteSolidPng(string path, int w, int h, SKColor color)
+    {
+        using var bmp = new SKBitmap(w, h);
+        bmp.Erase(color);
+        using var encoded = bmp.Encode(SKEncodedImageFormat.Png, 100);
+        await File.WriteAllBytesAsync(path, encoded.ToArray());
+    }
+
     private sealed class FrameDecoder(int count) : IImageDecoder
     {
         public string FormatId => "test.frames";

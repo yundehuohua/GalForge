@@ -14,6 +14,16 @@ namespace GalForge.App.Services;
 
 internal readonly record struct PreviewFrame(BitmapInterop.PremulBgraFrame Pixels, string Label);
 
+internal enum TextPreviewEncoding
+{
+    Auto = 0,
+    Utf8 = 1,
+    ShiftJis = 2,
+    Gbk = 3,
+    Utf16Le = 4,
+    Utf16Be = 5
+}
+
 // A successful bitmap or animation transfers ownership to the inspector. Discard stale
 // results before publishing them so native resources never wait for garbage collection.
 internal abstract record ResourcePreview
@@ -23,7 +33,8 @@ internal abstract record ResourcePreview
     public sealed record Image(Bitmap Bitmap, string Info, string? Note) : ResourcePreview;
     public sealed record Audio(byte[] Bytes, string Extension, string Status) : ResourcePreview;
     public sealed record Video(VideoFormatInfo Format) : ResourcePreview;
-    public sealed record Text(string Content, string Info, bool Truncated, string? Note) : ResourcePreview;
+    public sealed record Text(string Content, string Info, bool Truncated, string? Note,
+        byte[]? RawBytes = null, string? DetectedEncoding = null, bool CanSwitchEncoding = false) : ResourcePreview;
     public sealed record Binary(string Hex, string? Note, DiagnosticMessage? Diagnostic = null) : ResourcePreview;
     public sealed record Error(string Message, DiagnosticMessage? Diagnostic = null) : ResourcePreview;
 
@@ -155,7 +166,8 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
             var bytes = await ReadPrefixAsync(source, prefix, read, length, ct).ConfigureAwait(false);
             string content = DecodeText(bytes, truncated, out string encoding);
             return new ResourcePreview.Text(content, $"{node.Name} · 编码={encoding} · {UiFormat.Size(node.Size)}",
-                truncated, truncated ? UiFormat.TextPreviewLimit(length) : null);
+                truncated, truncated ? UiFormat.TextPreviewLimit(length) : null,
+                RawBytes: bytes.ToArray(), DetectedEncoding: encoding, CanSwitchEncoding: true);
         }
 
         if (video is not null)
@@ -286,8 +298,18 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
 
             string actual = $"{bitmap.PixelSize.Width}×{bitmap.PixelSize.Height}";
             string original = known ? $"{info.Width}×{info.Height}" : actual;
+            string offsetSuffix = string.Empty;
             string? note = scale ? $"原图尺寸 {original} 较大，预览已自动缩放至 {actual} 以节省内存；解包将保留原图。" : null;
-            return new ResourcePreview.Image(bitmap, $"{node.Name} · {original} ({UiFormat.Size(node.Size)})", note);
+            if (PngCoordinateMetadata.TryRead(bytes, out var coord))
+            {
+                offsetSuffix = $" · 偏移({coord.OffsetX},{coord.OffsetY})";
+                if (coord.IsArtemisPos && node.Capabilities.HasFlag(ArchiveEntryCapabilities.SpriteMetadata))
+                {
+                    string artemisNote = "已识别为 Artemis 坐标立绘，点击右下角「送入立绘合成」可自动关联同目录表情并拼合。";
+                    note = note is null ? artemisNote : $"{artemisNote} {note}";
+                }
+            }
+            return new ResourcePreview.Image(bitmap, $"{node.Name} · {original}{offsetSuffix} ({UiFormat.Size(node.Size)})", note);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -386,8 +408,47 @@ internal sealed class ResourcePreviewLoader(FormatRegistry registry)
         }
         catch (DecoderFallbackException)
         {
+            GalForgeServices.EnsureCodePagesRegistered();
             encodingName = "Shift-JIS (CP932)";
             return Decode(Encoding.GetEncoding(932));
+        }
+    }
+
+    internal static string DecodeTextWithEncoding(
+        ReadOnlyMemory<byte> bytes, bool truncated, TextPreviewEncoding choice, out string encodingName)
+    {
+        if (choice == TextPreviewEncoding.Auto)
+            return DecodeText(bytes, truncated, out encodingName);
+
+        GalForgeServices.EnsureCodePagesRegistered();
+        string Decode(Encoding encoding, int skip = 0)
+        {
+            var data = bytes.Span[skip..];
+            if (!truncated) return encoding.GetString(data);
+            int count = encoding.GetDecoder().GetCharCount(data, flush: false);
+            return string.Create(count, (encoding, bytes, skip), static (destination, state) =>
+                state.encoding.GetDecoder().GetChars(state.bytes.Span[state.skip..], destination, flush: false));
+        }
+
+        switch (choice)
+        {
+            case TextPreviewEncoding.Utf8:
+                encodingName = bytes.Span.StartsWith(Encoding.UTF8.Preamble) ? "UTF-8 BOM" : "UTF-8";
+                return Decode(new UTF8Encoding(false, false), bytes.Span.StartsWith(Encoding.UTF8.Preamble) ? 3 : 0);
+            case TextPreviewEncoding.ShiftJis:
+                encodingName = "Shift-JIS (CP932)";
+                return Decode(Encoding.GetEncoding(932));
+            case TextPreviewEncoding.Gbk:
+                encodingName = "GBK (CP936)";
+                return Decode(Encoding.GetEncoding(936));
+            case TextPreviewEncoding.Utf16Le:
+                encodingName = "UTF-16 LE";
+                return Decode(Encoding.Unicode, bytes.Span.StartsWith(Encoding.Unicode.Preamble) ? 2 : 0);
+            case TextPreviewEncoding.Utf16Be:
+                encodingName = "UTF-16 BE";
+                return Decode(Encoding.BigEndianUnicode, bytes.Span.StartsWith(Encoding.BigEndianUnicode.Preamble) ? 2 : 0);
+            default:
+                return DecodeText(bytes, truncated, out encodingName);
         }
     }
 }

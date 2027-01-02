@@ -116,4 +116,38 @@ public sealed class StudioLayoutTests(HeadlessAppFixture fixture)
             Assert.Equal(expectedFit * 1.25, vm.StudioZoom, 2);
         });
     }
+
+    [Fact]
+    public Task StudioVariantPanelSearchAndRedoRenderInBothThemes() => fixture.RunAsync((window, vm, _, _) =>
+    {
+        vm.SelectedTabIndex = 1;
+        vm.StudioLayers.Add(new(new("b1", "bodyA", "b1.png", Visible: true)));
+        vm.StudioLayers.Add(new(new("b2", "bodyB", "b2.png", Visible: false)));
+        vm.StudioLayers.Add(new(new("f1", "face1", "f1.png", Visible: true)));
+        vm.StudioLayers.Add(new(new("f2", "face2", "f2.png", Visible: false)));
+        vm.StudioGroups.Add(new("g", "表情", MutuallyExclusive: true));
+        vm.StudioLayers[2] = new(vm.StudioLayers[2].ToDefinition() with { GroupId = "g" }, true);
+        vm.StudioLayers[3] = new(vm.StudioLayers[3].ToDefinition() with { GroupId = "g" }, true);
+        vm.InferStudioGroups = true;
+
+        var variantExpander = window.FindControl<Expander>("StudioVariantExpander")!;
+        var searchBox = window.FindControl<TextBox>("StudioLayerSearchBox")!;
+        var redoBtn = window.FindControl<Button>("StudioRedoButton")!;
+        foreach (var variant in new[] { global::Avalonia.Styling.ThemeVariant.Dark, global::Avalonia.Styling.ThemeVariant.Light })
+        {
+            window.RequestedThemeVariant = variant;
+            HeadlessAppFixture.Layout(window);
+            Assert.True(variantExpander.IsEffectivelyVisible);
+            Assert.True(searchBox.IsEffectivelyVisible);
+            Assert.True(redoBtn.IsEffectivelyVisible);
+        }
+
+        vm.RandomizeStudioVariantCommand.Execute(null);
+        if (vm.CanUndoStudio)
+        {
+            vm.UndoStudioCommand.Execute(null);
+            Assert.True(vm.CanRedoStudio);
+            vm.RedoStudioCommand.Execute(null);
+        }
+    });
 }

@@ -20,6 +20,9 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _nodeLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _autoRecoveryAttempted = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CompanionIndex> _indexes = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _siblingBaseLocks = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (IArchiveSession Session, CompanionIndex Index, IReadOnlyList<ArchiveEntry> Entries)> _siblingBaseSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _siblingBaseFailed = new(StringComparer.Ordinal);
     private readonly SemaphoreSlim _admission = new(1, 1);
     private readonly object _activity = new();
     private TaskCompletionSource? _idle;
@@ -280,7 +283,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                         {
                             inspection?.Skip();
                             caps |= hint;
-                            if (fi.Extension.ToLowerInvariant() is ".g00" or ".hg3" or ".pna")
+                            if (fi.Extension.ToLowerInvariant() is ".g00" or ".hg3" or ".pna" or ".atx" or ".s25" or ".wip" or ".pimg" or ".pbd" or ".ipt" or ".stand" or ".sinfo" or ".lsf" or ".lay" or ".plt" or ".abm" or ".mca" or ".tan")
                                 caps |= ArchiveEntryCapabilities.SpriteMetadata;
                         }
                         else
@@ -633,8 +636,12 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             await WaitForIdleAsync().ConfigureAwait(false);
             // Close nested readers before releasing their backing archives.
-            var sessions = _sessions.OrderByDescending(pair => _nodes[pair.Key].Depth).ToArray();
+            var sessions = _sessions.OrderByDescending(pair => _nodes.TryGetValue(pair.Key, out var n) ? n.Depth : -1).ToArray();
             _sessions.Clear();
+            _siblingBaseSessions.Clear();
+            _siblingBaseFailed.Clear();
+            foreach (var gate in _siblingBaseLocks.Values) gate.Dispose();
+            _siblingBaseLocks.Clear();
             _indexes.Clear();
             _reports.Clear();
             _childrenCache.Clear();
@@ -987,7 +994,7 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                 or ".pmf" or ".psmf" or ".thp" or ".mjp" or ".mjpg" or ".mjpeg" or ".smk" or ".fli" or ".flc"
                 or ".y4m" or ".ivf" or ".nsv"
                 => ArchiveEntryCapabilities.PreviewVideo,
-            ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".rpy" or ".lua" or ".csv"
+            ".txt" or ".ks" or ".scn" or ".ast" or ".ipt" or ".json" or ".xml" or ".ini" or ".sinfo" or ".stand" or ".tbl" or ".rpy" or ".lua" or ".csv"
                 => ArchiveEntryCapabilities.PreviewText,
             ".c24" or ".c25" or ".cp3" or ".raw" => ArchiveEntryCapabilities.PreviewImage | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
             ".koe" => ArchiveEntryCapabilities.PreviewAudio | (nested ? ArchiveEntryCapabilities.NestedArchive : ArchiveEntryCapabilities.None),
@@ -1024,14 +1031,166 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
         ArchiveEntry? Entry,
         int Depth);
 
+    private IReadOnlyList<string> GetSiblingPfsPaths(string sessionKey)
+    {
+        if (!_nodes.TryGetValue(sessionKey, out var rec) || string.IsNullOrEmpty(rec.HostPath))
+            return [];
+        string hostPath = rec.HostPath;
+        string fileName = Path.GetFileName(hostPath);
+        int dot = fileName.LastIndexOf('.');
+        if (dot <= 4 || dot >= fileName.Length - 1) return [];
+        ReadOnlySpan<char> suffix = fileName.AsSpan(dot + 1);
+        if (suffix.Length is < 1 or > 3) return [];
+        foreach (char ch in suffix)
+            if (!char.IsAsciiDigit(ch)) return [];
+        if (!int.TryParse(suffix, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int currentPatch))
+            return [];
+
+        string baseName = fileName[..dot];
+        if (!baseName.EndsWith(".pfs", StringComparison.OrdinalIgnoreCase)) return [];
+        string? dir = Path.GetDirectoryName(hostPath);
+        if (string.IsNullOrEmpty(dir)) return [];
+
+        var patches = new List<(int Number, string Path)>();
+        try
+        {
+            foreach (string candidate in Directory.EnumerateFiles(dir, baseName + ".*"))
+            {
+                string candName = Path.GetFileName(candidate);
+                if (candName.Length <= baseName.Length + 1 ||
+                    !candName.StartsWith(baseName + ".", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                ReadOnlySpan<char> candSuffix = candName.AsSpan(baseName.Length + 1);
+                if (candSuffix.Length is < 1 or > 3) continue;
+                bool allDigits = true;
+                foreach (char ch in candSuffix)
+                    if (!char.IsAsciiDigit(ch)) { allDigits = false; break; }
+                if (!allDigits) continue;
+                if (!int.TryParse(candSuffix, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int patchNum))
+                    continue;
+                if (patchNum >= currentPatch) continue;
+                if (SafePathValidator.IsReparsePoint(candidate) || !ValidateHostNodePath(rec.HostRoot, candidate, out _))
+                    continue;
+                patches.Add((patchNum, candidate));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+
+        var result = new List<string>(Math.Min(17, patches.Count + 1));
+        foreach (var (_, path) in patches.OrderByDescending(p => p.Number).Take(16))
+            result.Add(path);
+
+        string baseCandidate = Path.Combine(dir, baseName);
+        if (File.Exists(baseCandidate) &&
+            !SafePathValidator.IsReparsePoint(baseCandidate) &&
+            ValidateHostNodePath(rec.HostRoot, baseCandidate, out _))
+        {
+            result.Add(baseCandidate);
+        }
+        return result;
+    }
+
+    private async ValueTask<(IArchiveSession Session, CompanionIndex Index, IReadOnlyList<ArchiveEntry> Entries)?> EnsureSiblingPfsAsync(
+        string basePath, OperationContext context)
+    {
+        if (string.IsNullOrEmpty(basePath)) return null;
+
+        string cacheKey = $"__sibling_base__:{basePath}";
+        if (_siblingBaseSessions.TryGetValue(cacheKey, out var cached))
+            return cached;
+        if (_siblingBaseFailed.ContainsKey(cacheKey))
+            return null;
+
+        var gate = _siblingBaseLocks.GetOrAdd(cacheKey, static _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(context.CancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0) return null;
+            if (_siblingBaseSessions.TryGetValue(cacheKey, out cached))
+                return cached;
+            if (_siblingBaseFailed.ContainsKey(cacheKey))
+                return null;
+
+            FileBinarySource? source = new(basePath);
+            IArchiveSession? session = null;
+            try
+            {
+                string fileName = Path.GetFileName(basePath);
+                var match = _registry.MatchArchive(fileName, source, context.Limits);
+                if (match is null)
+                {
+                    _siblingBaseFailed[cacheKey] = 1;
+                    return null;
+                }
+                var opened = await match.Value.Format.OpenAsync(fileName, source, context).ConfigureAwait(false);
+                if (!opened.IsSuccess)
+                {
+                    _siblingBaseFailed[cacheKey] = 1;
+                    return null;
+                }
+                session = opened.Value;
+                source = null;
+
+                var entries = new List<ArchiveEntry>();
+                await foreach (var entry in session.EnumerateEntriesAsync(context).ConfigureAwait(false))
+                {
+                    context.CancellationToken.ThrowIfCancellationRequested();
+                    if (entries.Count >= context.Limits.MaxEntryCount) break;
+                    entries.Add(entry);
+                }
+                var index = CompanionIndex.FromEntries(entries);
+                var record = (session, index, (IReadOnlyList<ArchiveEntry>)entries);
+                if (Volatile.Read(ref _disposed) != 0)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                    session = null;
+                    return null;
+                }
+                _sessions[cacheKey] = session;
+                _siblingBaseSessions[cacheKey] = record;
+                session = null;
+                return record;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch
+            {
+                _siblingBaseFailed[cacheKey] = 1;
+                return null;
+            }
+            finally
+            {
+                if (session is not null) await session.DisposeAsync().ConfigureAwait(false);
+                if (source is not null) await source.DisposeAsync().ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     // Build once from the published listing. TryAdd retains the first match in archive order.
-    private sealed class CompanionIndex(IReadOnlyList<VfsNode> nodes)
+    private sealed class CompanionIndex
     {
         private readonly object _gate = new();
         private volatile bool _ready;
+        private readonly IReadOnlyList<VfsNode>? _nodes;
+        private readonly IReadOnlyList<ArchiveEntry>? _entries;
         private readonly Dictionary<string, int> _paths = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _names = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _offsets = new(StringComparer.Ordinal);
+
+        public CompanionIndex(IReadOnlyList<VfsNode> nodes) => _nodes = nodes;
+
+        private CompanionIndex(IReadOnlyList<ArchiveEntry> entries) => _entries = entries;
+
+        public static CompanionIndex FromEntries(IReadOnlyList<ArchiveEntry> entries) => new(entries);
 
         public void EnsureBuilt(CancellationToken ct)
         {
@@ -1039,28 +1198,50 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             lock (_gate)
             {
                 if (_ready) return;
-                for (int i = 0; i < nodes.Count; i++)
+                if (_nodes is not null)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    var node = nodes[i];
-                    _paths.TryAdd(node.DisplayPath.Replace('\\', '/'), i);
-                    _names.TryAdd(node.Name, i);
-                    if (node.Metadata?.TryGetValue("archiveOffset", out var offset) == true)
-                        _offsets.TryAdd(offset, i);
+                    for (int i = 0; i < _nodes.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var node = _nodes[i];
+                        _paths.TryAdd(node.DisplayPath.Replace('\\', '/'), i);
+                        _names.TryAdd(node.Name, i);
+                        if (node.Metadata?.TryGetValue("archiveOffset", out var offset) == true)
+                            _offsets.TryAdd(offset, i);
+                    }
+                }
+                else if (_entries is not null)
+                {
+                    for (int i = 0; i < _entries.Count; i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var entry = _entries[i];
+                        string path = entry.NormalizedPath.Replace('\\', '/');
+                        _paths.TryAdd(path, i);
+                        _names.TryAdd(Path.GetFileName(path), i);
+                    }
                 }
                 _ready = true;
             }
         }
 
-        private VfsNode? Find(Dictionary<string, int> map, string key, int limit)
-            => map.TryGetValue(key, out int i) && i < limit ? nodes[i] : null;
+        private int? FindIndex(Dictionary<string, int> map, string key, int limit)
+            => map.TryGetValue(key, out int i) && i < limit ? i : null;
 
         public VfsNode? ByOffset(long offset, int limit) =>
-            Find(_offsets, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit);
+            FindIndex(_offsets, offset.ToString(System.Globalization.CultureInfo.InvariantCulture), limit) is int i ? _nodes![i] : null;
 
         public VfsNode? ByPath(string relative, string target, int limit, bool strictRelative) =>
-            Find(_paths, relative, limit) ?? (strictRelative ? null :
-                Find(_paths, target, limit) ?? Find(_names, Path.GetFileName(target), limit));
+            (FindIndex(_paths, relative, limit) ?? (strictRelative ? null :
+                FindIndex(_paths, target, limit) ?? FindIndex(_names, Path.GetFileName(target), limit))) is int i
+                ? _nodes![i]
+                : null;
+
+        public ArchiveEntry? EntryByPath(string relative, string target, int limit, bool strictRelative) =>
+            (FindIndex(_paths, relative, limit) ?? (strictRelative ? null :
+                FindIndex(_paths, target, limit) ?? FindIndex(_names, Path.GetFileName(target), limit))) is int i
+                ? _entries![i]
+                : null;
     }
 
     private sealed class ArchiveCompanionResolver(
@@ -1098,13 +1279,28 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
                     new CompanionIndex(vfs._childrenCache[key]), owner);
                 index.EnsureBuilt(ct);
                 int limit = context.Limits.MaxEntryCount;
+                string rel = target is null ? string.Empty : (string.IsNullOrEmpty(entryDir) ? target : $"{entryDir}/{target}");
                 var match = target is null ? index.ByOffset(offset, limit) :
-                    index.ByPath(string.IsNullOrEmpty(entryDir) ? target : $"{entryDir}/{target}", target, limit, strictRelative);
+                    index.ByPath(rel, target, limit, strictRelative);
                 if (match is not null)
                     return await session.OpenEntrySourceAsync(owner._nodes[match.Id.Value].Entry!.Id, context).ConfigureAwait(false);
                 if (target is null || strictRelative)
                     return Result<IBinarySource>.Fail(DiagnosticCode.MissingCompanion, "No matching archive entry.");
-                return await parentFallback.TryOpenCompanionAsync(target, context).ConfigureAwait(false);
+                var fallbackRes = await parentFallback.TryOpenCompanionAsync(target, context).ConfigureAwait(false);
+                if (fallbackRes.IsSuccess) return fallbackRes;
+
+                foreach (string siblingPath in owner.GetSiblingPfsPaths(sessionKey))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var siblingBase = await owner.EnsureSiblingPfsAsync(siblingPath, context).ConfigureAwait(false);
+                    if (siblingBase is { } baseArch)
+                    {
+                        baseArch.Index.EnsureBuilt(ct);
+                        if (baseArch.Index.EntryByPath(rel, target, limit, strictRelative: false) is { } baseEntry)
+                            return await baseArch.Session.OpenEntrySourceAsync(baseEntry.Id, context).ConfigureAwait(false);
+                    }
+                }
+                return fallbackRes;
             }
             finally { owner.ExitOp(); }
         }
@@ -1117,14 +1313,39 @@ public sealed class VirtualFileSystem : IVirtualFileSystem
             {
                 if (!IsCurrent) return [];
                 string dir = string.IsNullOrWhiteSpace(directoryOrEmpty) ? entryDir : directoryOrEmpty.Replace('\\', '/').Trim('/');
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 var names = new List<string>();
                 foreach (var node in owner._childrenCache[sessionKey])
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     string path = node.DisplayPath.Replace('\\', '/');
                     int slash = path.LastIndexOf('/');
-                    if (node.Name.Length > 0 && path.AsSpan(0, Math.Max(0, slash)).Equals(dir, StringComparison.OrdinalIgnoreCase))
+                    if (node.Name.Length > 0 && path.AsSpan(0, Math.Max(0, slash)).Equals(dir, StringComparison.OrdinalIgnoreCase) &&
+                        seen.Add(node.Name))
                         names.Add(node.Name);
+                }
+
+                if (!strictRelative)
+                {
+                    var siblingCtx = new OperationContext { CancellationToken = cancellationToken };
+                    foreach (string siblingPath in owner.GetSiblingPfsPaths(sessionKey))
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        var siblingBase = await owner.EnsureSiblingPfsAsync(siblingPath, siblingCtx).ConfigureAwait(false);
+                        if (siblingBase is { } baseArch)
+                        {
+                            foreach (var entry in baseArch.Entries)
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                string path = entry.NormalizedPath.Replace('\\', '/');
+                                int slash = path.LastIndexOf('/');
+                                string leaf = slash >= 0 ? path[(slash + 1)..] : path;
+                                if (leaf.Length > 0 && path.AsSpan(0, Math.Max(0, slash)).Equals(dir, StringComparison.OrdinalIgnoreCase) &&
+                                    seen.Add(leaf))
+                                    names.Add(leaf);
+                            }
+                        }
+                    }
                 }
                 names.Sort(StringComparer.OrdinalIgnoreCase);
                 return names;

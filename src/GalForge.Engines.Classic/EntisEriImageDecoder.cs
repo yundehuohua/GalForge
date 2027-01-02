@@ -26,7 +26,9 @@ public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "En
         int outputLength,
         Section palette,
         Section frame,
-        string? referencePath)
+        string? referencePath,
+        int offsetX,
+        int offsetY)
     {
         public IBinarySource Source { get; } = source;
         public bool OwnsSource { get; set; } = ownsSource;
@@ -45,6 +47,8 @@ public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "En
         public Section Palette { get; } = palette;
         public Section Frame { get; } = frame;
         public string? ReferencePath { get; } = referencePath;
+        public int OffsetX { get; } = offsetX;
+        public int OffsetY { get; } = offsetY;
     }
 
     private static Section Find(
@@ -134,11 +138,17 @@ public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "En
 
         int width = I32(h, 16), signedHeight = I32(h, 20), height = Math.Abs(signedHeight);
         string? referencePath = null;
+        int offsetX = 0, offsetY = 0;
         if (hasDesc && desc.Length > 0)
         {
             var raw = Bytes(s, desc.Data, desc.Length, limits.MaxMetadataBytes, ct);
             if (EntisEriReference.TryExtractReferenceFile(raw, ct, out string? parsedReference))
                 referencePath = parsedReference;
+            if (EntisEriReference.TryExtractHotSpot(raw, ct, out int hotX, out int hotY))
+            {
+                offsetX = unchecked(-hotX);
+                offsetY = unchecked(-hotY);
+            }
         }
 
         if (referencePath is not null && (channels < 3 || isLossy))
@@ -181,7 +191,57 @@ public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "En
 
         return new FrameEntry(
             s, ownsSource, kind, channels, width, signedHeight, degree, coding, transform, sampling, outputLength,
-            palette, frame, referencePath);
+            palette, frame, referencePath, offsetX, offsetY);
+    }
+
+    internal static bool TryReadHeaderGeometry(
+        IBinarySource s, ResourceLimits limits, CancellationToken ct,
+        out int width, out int height, out int offsetX, out int offsetY)
+    {
+        width = 0;
+        height = 0;
+        offsetX = 0;
+        offsetY = 0;
+        try
+        {
+            if (s.Length < 96 || !Magic(s, "Entis\x1a"u8) || !Magic(s, "Header  "u8, 64))
+                return false;
+            var budget = new EntisEriReference.DecodeBudget(limits);
+            var head = Find(s, 64, s.Length, "Header  "u8, budget, ct);
+            long headEnd = head.Data + head.Length;
+            long pos = head.Data;
+            Section info = default, desc = default;
+            bool hasInfo = false, hasDesc = false;
+            while (pos < headEnd)
+            {
+                ct.ThrowIfCancellationRequested();
+                budget.ChargeSection();
+                Bounds(pos, 16, headEnd);
+                long length = s.ReadInt64LE(pos + 8);
+                Bounds(pos + 16, length, headEnd);
+                if (Magic(s, "ImageInf"u8, pos)) { info = new(pos + 16, length); hasInfo = true; }
+                else if (Magic(s, "descript"u8, pos)) { desc = new(pos + 16, length); hasDesc = true; }
+                pos += 16 + length;
+            }
+            if (!hasInfo || info.Length < 56) return false;
+            var h = s.ReadBytesAt(info.Data, 56);
+            width = I32(h, 16);
+            height = Math.Abs(I32(h, 20));
+            if (width <= 0 || height <= 0 || width > limits.MaxImageDimension || height > limits.MaxImageDimension)
+                return false;
+            if (hasDesc && desc.Length > 0 && desc.Length <= limits.MaxMetadataBytes)
+            {
+                var raw = Bytes(s, desc.Data, desc.Length, limits.MaxMetadataBytes, ct);
+                if (EntisEriReference.TryExtractHotSpot(raw, ct, out int hotX, out int hotY))
+                {
+                    offsetX = unchecked(-hotX);
+                    offsetY = unchecked(-hotY);
+                }
+            }
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch { return false; }
     }
 
     private static void DisposeFrameSource(FrameEntry entry)
@@ -289,7 +349,11 @@ public sealed class EntisEriImageDecoder() : ClassicImage("image.entis.eri", "En
             IReadOnlyDictionary<string, string>? metadata = chain.Count > 1
                 ? EntisEriReference.BuildReferenceMetadata(chain.Count - 1)
                 : null;
-            return new DecodedImageSet([new(expectedWidth, expectedHeight, output)], metadata);
+            return new DecodedImageSet([new(expectedWidth, expectedHeight, output)
+            {
+                OffsetX = chain[0].OffsetX,
+                OffsetY = chain[0].OffsetY
+            }], metadata);
         }
         finally
         {

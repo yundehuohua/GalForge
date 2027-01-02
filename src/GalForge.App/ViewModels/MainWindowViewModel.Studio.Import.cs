@@ -1,6 +1,7 @@
 using GalForge.App.Presentation;
 using GalForge.App.Services;
 using GalForge.Application;
+using GalForge.Core.Archives;
 using GalForge.Core.Operations;
 using GalForge.Core.Studio;
 using GalForge.Infrastructure.Security;
@@ -30,6 +31,26 @@ public sealed partial class MainWindowViewModel
         await ImportLayersAsync(
             ct => reader.ReadSelectionAsync(vfs, nodes, BuildContext(root, ct), emptyStudio),
             single ? name : null, fromExplorer: true);
+    }
+
+    public bool CanComposeSiblingDiffs => !IsBusy && _vfs is not null &&
+        GetEffectiveSelectedNodes() is [{ } single] &&
+        (single.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 &&
+        !UiFormat.IsContainer(single) && !UiFormat.IsUnavailable(single);
+
+    public async Task ComposeSiblingDiffsForSelectedAsync()
+    {
+        if (!CanComposeSiblingDiffs || _vfs is not { } vfs) return;
+        var selected = GetEffectiveSelectedNodes();
+        if (selected.Count != 1) return;
+        var seed = selected[0];
+        var siblings = _allCurrentEntries.ToArray();
+        var root = _lastOpenedRoot;
+        var reader = new StudioImportReader(_registry, _compositor);
+        StatusText = $"正在自动检索并拼合「{seed.Name}」的同组差分…";
+        await ImportLayersAsync(
+            ct => reader.ReadSiblingDiffGroupAsync(vfs, seed, siblings, BuildContext(root, ct)),
+            seed.Name, fromExplorer: true);
     }
 
     public Task ImportStudioImagesAsync(IReadOnlyList<string> filePaths)
@@ -147,7 +168,8 @@ public sealed partial class MainWindowViewModel
 
                 string id = Guid.NewGuid().ToString("N");
                 StudioLayers.Add(new StudioLayerViewModel(new SpriteLayerDefinition(
-                    result.IsDecodedImage ? id : id[..8], item.Name, item.Key, item.X, item.Y, nextDepth++, true)));
+                    result.IsDecodedImage ? id : id[..8], item.Name, item.Key, item.X, item.Y, nextDepth++, true,
+                    SourceRect: item.SourceRect)));
             }
             SelectedStudioLayer = StudioLayers[^1];
         }
@@ -157,6 +179,8 @@ public sealed partial class MainWindowViewModel
         }
 
         BumpStudioRevision();
+        RefreshFilteredStudioLayers();
+        RebuildStudioVariantAxes();
         RefreshStudioBatchSummary();
     }
 
@@ -203,7 +227,7 @@ public sealed partial class MainWindowViewModel
             }
 
             bool sameCanvas = scan.All(f => f.Width == scan[0].Width && f.Height == scan[0].Height);
-            if (!sameCanvas || scan.Length == 1)
+            if (scan.Length == 1)
             {
                 fallbackFiles = scan.Select(f => f.FilePath).ToArray();
             }
@@ -212,6 +236,7 @@ public sealed partial class MainWindowViewModel
                 var loaded = await Task.Run(async () =>
                 {
                     var relFiles = new List<(string FilePath, int Width, int Height)>(scan.Length);
+                    var diffInputs = new List<SpriteDiffLayerInput>(scan.Length);
                     var cache = new Dictionary<string, byte[]>(scan.Length, StringComparer.OrdinalIgnoreCase);
                     var errors = new List<DiagnosticMessage>();
                     foreach (var item in scan)
@@ -226,22 +251,56 @@ public sealed partial class MainWindowViewModel
                         string rel = Path.GetRelativePath(rootCheck.Value, item.FilePath).Replace('\\', '/');
                         cache[rel] = readRes.Value;
                         relFiles.Add((rel, item.Width, item.Height));
+                        bool hasCoord = GalForge.Core.Media.PngCoordinateMetadata.TryRead(readRes.Value, out var coord, ResourceLimits.Default.MaxImageDimension);
+                        SpriteSourceRect? srcRect = hasCoord && coord.FrameCount > 1 && coord.FrameWidth is int fw && coord.FrameHeight is int fh
+                            ? new SpriteSourceRect(0, 0, fw, fh)
+                            : null;
+                        diffInputs.Add(new(rel, Path.GetFileName(item.FilePath), item.Width, item.Height,
+                            hasCoord ? coord.OffsetX : 0, hasCoord ? coord.OffsetY : 0, 0, 0, hasCoord, srcRect));
                     }
-                    return (relFiles, cache, errors);
+                    return (relFiles, diffInputs, cache, errors);
                 }, ct);
 
                 if (opSeq != Volatile.Read(ref _busyOpSeq) || !CanCommitImport(revision, ct)) return;
                 AddDiagnostics(loaded.errors);
-                if (loaded.relFiles.Count == 0 || !await ConfirmReplaceAsync(revision, ct)) return;
+                if (loaded.relFiles.Count == 0)
+                {
+                    StudioHint = "所选目录中没有可读取的图片文件";
+                    return;
+                }
 
-                _studio.Clear();
-                foreach (var kv in loaded.cache) _studio.ImageCache[kv.Key] = kv.Value;
+                bool hasAnyOffset = loaded.diffInputs.Any(d => d.HasOffset);
+                if (!sameCanvas || hasAnyOffset)
+                {
+                    string name = Path.GetFileName(rootCheck.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    if (SpriteDiffSetAssembler.TryAssembleSelection(
+                            string.IsNullOrEmpty(name) ? "sprite" : name, loaded.diffInputs, requireStrongSignal: false, out var assembled) &&
+                        assembled is not null)
+                    {
+                        if (!await ConfirmReplaceAsync(revision, ct)) return;
+                        _studio.Clear();
+                        foreach (var kv in loaded.cache) _studio.ImageCache[kv.Key] = kv.Value;
+                        LoadComposition(SpriteLayerOrder.ArrangeImport(assembled), rootCheck.Value);
+                        await RefreshStudioPreviewAsync();
+                        StudioHint = $"自动拼合差分完成：{assembled.Groups.Count} 组，{assembled.Layers.Count} 层";
+                    }
+                    else
+                    {
+                        fallbackFiles = scan.Select(f => f.FilePath).ToArray();
+                    }
+                }
+                else
+                {
+                    if (!await ConfirmReplaceAsync(revision, ct)) return;
+                    _studio.Clear();
+                    foreach (var kv in loaded.cache) _studio.ImageCache[kv.Key] = kv.Value;
 
-                string name = Path.GetFileName(rootCheck.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                var def = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(name) ? "sprite" : name, loaded.relFiles);
-                LoadComposition(SpriteLayerOrder.ArrangeImport(def), rootCheck.Value);
-                await RefreshStudioPreviewAsync();
-                StudioHint = $"智能分组完成：{def.Groups.Count} 组，{def.Layers.Count} 层";
+                    string name = Path.GetFileName(rootCheck.Value.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                    var def = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(name) ? "sprite" : name, loaded.relFiles);
+                    LoadComposition(SpriteLayerOrder.ArrangeImport(def), rootCheck.Value);
+                    await RefreshStudioPreviewAsync();
+                    StudioHint = $"智能分组完成：{def.Groups.Count} 组，{def.Layers.Count} 层";
+                }
             }
         }
         catch (OperationCanceledException)

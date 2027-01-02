@@ -138,10 +138,26 @@ public sealed partial class MainWindowViewModel
         finally { EndBusyOperation(opSeq, cts); }
     }
 
+    private SpriteRenderOptions BuildStudioRenderOptions() => new(
+        TrimTransparent: TrimOnExport,
+        TrimPadding: TrimOnExport ? Math.Clamp(StudioTrimPadding, 0, 256) : 0,
+        MaxOutputWidth: LimitStudioExportSize ? Math.Clamp(StudioMaxExportWidth, 16, 16384) : null,
+        MaxOutputHeight: LimitStudioExportSize ? Math.Clamp(StudioMaxExportHeight, 16, 16384) : null);
+
     public async Task ExportStudioPsdAsync(string outputPath)
     {
         if (!CanExportStudio) return;
         var comp = BuildCurrentComposition();
+        if (PsdExportVisibleOnly)
+        {
+            var visibleLayers = comp.Layers.Where(l => l.Visible).ToArray();
+            if (visibleLayers.Length == 0)
+            {
+                StatusText = "当前没有可见图层可供导出分层 PSD";
+                return;
+            }
+            comp = comp with { Layers = visibleLayers };
+        }
         var cacheSnapshot = _studio.CreateSnapshot();
         string? baseDirSnapshot = _studio.AuthorizedBaseDir;
 
@@ -236,6 +252,8 @@ public sealed partial class MainWindowViewModel
         var comp = BuildCurrentComposition();
         string tpl = BatchFilenameTemplate(webp);
         bool infer = InferStudioGroups;
+        var filter = BuildCurrentVariantFilter();
+        var renderOptions = BuildStudioRenderOptions();
         long opSeq = BeginBusyOperation(indeterminate: true, out var cts);
         var ct = cts.Token;
         var progress = new ThrottledProgress(p =>
@@ -250,9 +268,8 @@ public sealed partial class MainWindowViewModel
         {
             var cacheSnapshot = _studio.CreateSnapshot();
             string? baseDirSnapshot = _studio.AuthorizedBaseDir;
-            bool trim = TrimOnExport;
             var root = _lastOpenedRoot;
-            var plan = await Task.Run(() => BatchSpriteExporter.BuildPlan(comp, tpl, ResourceLimits.Default, infer), ct);
+            var plan = await Task.Run(() => BatchSpriteExporter.BuildPlan(comp, tpl, ResourceLimits.Default, infer, filter), ct);
             ct.ThrowIfCancellationRequested();
 
             if (plan.ExceedsLimit)
@@ -262,7 +279,7 @@ public sealed partial class MainWindowViewModel
             }
             if (plan.TotalCombinations == 0)
             {
-                StatusText = "当前图层与分组条件下没有可导出的组合（请检查分组是否为空或已隐藏）。";
+                StatusText = "当前图层与筛选条件下没有可导出的组合（请检查分组是否为空、已隐藏或已被全部取消勾选）。";
                 return;
             }
             if (plan.CollisionPaths.Count > 0)
@@ -271,12 +288,16 @@ public sealed partial class MainWindowViewModel
                 return;
             }
 
-            var existing = await Task.Run(() => plan.Items.Count(item =>
-            {
-                ct.ThrowIfCancellationRequested();
-                var path = _extractionService.ValidateDestinationPath(outputDirectory, item.RelativeOutputPath);
-                return path.IsSuccess && File.Exists(path.Value);
-            }), ct);
+            var existingPaths = await Task.Run(() => plan.Items
+                .Where(item =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var path = _extractionService.ValidateDestinationPath(outputDirectory, item.RelativeOutputPath);
+                    return path.IsSuccess && File.Exists(path.Value);
+                })
+                .Select(item => item.RelativeOutputPath)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase), ct);
+            int existing = existingPaths.Count;
             if (existing > 0 && !await ConfirmAsync("覆盖已有图片",
                     $"共导出 {plan.TotalCombinations:N0} 张，其中 {existing:N0} 张与目录中的文件同名。确定覆盖吗？", "覆盖"))
             {
@@ -307,10 +328,11 @@ public sealed partial class MainWindowViewModel
                     (l, token) => _studio.ResolveLayerCachedAsync(l, cacheSnapshot, baseDirSnapshot, ResourceLimits.Default, token),
                     _compositor,
                     _extractionService,
-                    new SpriteRenderOptions(TrimTransparent: trim),
+                    renderOptions,
                     webp: webp,
                     context: ctx,
-                    overwrite: existing > 0);
+                    overwrite: existing > 0,
+                    authorizedOverwritePaths: existingPaths);
             }, ct);
 
             if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
@@ -331,13 +353,84 @@ public sealed partial class MainWindowViewModel
         }
     }
 
+    public async Task BatchComposeSelectedMetadataAsync(string outputDirectory, bool webp)
+    {
+        if (!CanBatchComposeSelectedMetadata || _vfs is not { } vfs) return;
+        var metadataNodes = GetEffectiveSelectedNodes().Where(UiFormat.IsSpriteMetadata).ToArray();
+        if (metadataNodes.Length == 0)
+        {
+            StatusText = "请先选择至少一份立绘元数据文件";
+            return;
+        }
+
+        string tpl = BatchFilenameTemplate(webp);
+        var renderOptions = BuildStudioRenderOptions();
+        var root = _lastOpenedRoot;
+        long opSeq = BeginBusyOperation(indeterminate: true, out var cts);
+        var ct = cts.Token;
+        var progress = new ThrottledProgress(p =>
+        {
+            if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
+            IsProgressIndeterminate = p.Fraction is null;
+            if (p.Fraction is { } fraction) ProgressValue = fraction * 100.0;
+            StatusText = $"整批立绘合成 {p.Completed:N0}/{p.Total:N0}: {p.CurrentItem}";
+        });
+
+        try
+        {
+            var queue = new SpriteBatchQueueService(new SpriteManifestLoader(_registry, _compositor), _compositor, _extractionService);
+            // Preflight resolves the queue's real subfolders and output plan from metadata only,
+            // so confirmation matches exactly what the export will write without decoding textures on the UI thread.
+            var preflightOptions = new SpriteBatchQueueOptions(tpl, renderOptions, WebP: webp, Overwrite: false, CreateSubfolderPerCharacter: true);
+            var preflight = await Task.Run(
+                () => queue.PreflightAsync(vfs, metadataNodes, outputDirectory, preflightOptions, BuildContext(root, ct, progress)), ct);
+            if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
+
+            var authorizedPaths = new HashSet<string>(preflight.ExistingOutputPaths, StringComparer.OrdinalIgnoreCase);
+            bool overwrite = false;
+            if (authorizedPaths.Count > 0)
+            {
+                int directoryCount = preflight.ExistingOutputDirectories.Count;
+                if (!await ConfirmAsync("覆盖已有立绘文件",
+                        $"目标位置已有 {authorizedPaths.Count:N0} 个与本次导出同名的图片文件（位于 {directoryCount:N0} 个角色子目录）。确定仅覆盖这些已确认的文件吗？", "覆盖继续"))
+                {
+                    StatusText = "已取消整批立绘合成，原有文件已保留";
+                    return;
+                }
+                overwrite = true;
+            }
+            if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
+            ct.ThrowIfCancellationRequested();
+
+            var options = new SpriteBatchQueueOptions(tpl, renderOptions, WebP: webp, Overwrite: overwrite, CreateSubfolderPerCharacter: true);
+            var res = await Task.Run(
+                () => queue.RunAsync(vfs, metadataNodes, outputDirectory, options, BuildContext(root, ct, progress), preflight, authorizedPaths), ct);
+            if (opSeq != Volatile.Read(ref _busyOpSeq)) return;
+
+            AddDiagnostics(res.Diagnostics);
+            StatusText = res.Cancelled
+                ? $"整批立绘合成已取消（已完成 {res.TotalExportedImages:N0} 张）"
+                : $"整批立绘合成完成：{res.SucceededCharacters}/{res.TotalCharacters} 角色成功，共 {res.TotalExportedImages:N0} 张（跳过 {res.SkippedCharacters}，失败 {res.TotalFailedImages:N0}）";
+            ProgressValue = 100;
+        }
+        catch (OperationCanceledException)
+        {
+            if (opSeq == Volatile.Read(ref _busyOpSeq)) StatusText = "整批立绘合成已取消";
+        }
+        finally
+        {
+            progress.Complete();
+            EndBusyOperation(opSeq, cts);
+        }
+    }
+
     public async Task ExportStudioImageAsync(string outputPath, bool webp)
     {
         if (!CanExportStudio) return;
         var comp = BuildCurrentComposition();
         var snapshot = _studio.CreateSnapshot();
         string? baseDirSnapshot = _studio.AuthorizedBaseDir;
-        bool trim = TrimOnExport;
+        var renderOptions = BuildStudioRenderOptions();
 
         long opSeq = BeginBusyOperation(indeterminate: true, out var cts);
         var ct = cts.Token;
@@ -348,7 +441,7 @@ public sealed partial class MainWindowViewModel
                 var res = await _compositor.RenderAsync(
                     comp,
                     (l, token) => _studio.ResolveLayerCachedAsync(l, snapshot, baseDirSnapshot, ResourceLimits.Default, token),
-                    new SpriteRenderOptions(TrimTransparent: trim),
+                    renderOptions,
                     ct).ConfigureAwait(false);
                 if (!res.IsSuccess) return (Bytes: (byte[]?)null, Width: 0, Height: 0, Error: res.Error);
 

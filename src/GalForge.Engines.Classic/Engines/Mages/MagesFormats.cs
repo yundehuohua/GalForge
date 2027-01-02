@@ -190,8 +190,9 @@ public sealed class MagesLayArchiveFormat()
         int layerCount = s.ReadInt32LE(0);
         int coordCount = s.ReadInt32LE(4);
         if (layerCount <= 0 || layerCount > l.MaxEntryCount || coordCount <= 0 || coordCount > 1_000_000) return false;
-        long expectedSize = checked(8L + (long)layerCount * 12L + (long)coordCount * 16L);
-        if (expectedSize != s.Length || expectedSize > l.MaxIndexBytes) return false;
+        long baseSize = checked(8L + (long)layerCount * 12L + (long)coordCount * 16L);
+        long tailSize = checked(baseSize + coordCount);
+        if ((s.Length != baseSize && s.Length != tailSize) || baseSize > l.MaxIndexBytes) return false;
         if (l.MaxProbeBytes >= 20)
         {
             int first = s.ReadInt32LE(12);
@@ -225,7 +226,8 @@ public sealed class MagesLayArchiveFormat()
 
             int layerCount = Size(source.ReadInt32LE(0), context.Limits.MaxEntryCount);
             int coordCount = Size(source.ReadInt32LE(4), 1_000_000);
-            int indexBytes = Size(source.Length - 8, context.Limits.MaxIndexBytes);
+            long baseBytes = checked((long)layerCount * 12L + (long)coordCount * 16L);
+            int indexBytes = Size(baseBytes, context.Limits.MaxIndexBytes);
             byte[] data = Bytes(source, 8, indexBytes, context.Limits.MaxIndexBytes, context.CancellationToken);
 
             var layers = new List<LayerInfo>(layerCount);

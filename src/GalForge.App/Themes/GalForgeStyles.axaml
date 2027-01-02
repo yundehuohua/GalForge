@@ -895,4 +895,49 @@
     <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusFloating}" />
     <Setter Property="Padding" Value="24" />
   </Style>
+
+  <!-- ===== Explorer Gallery View & In-Pane Text Find ===== -->
+  <Style Selector="ListBox.gallery-rows">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Padding" Value="6,6" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+  </Style>
+  <Style Selector="ListBox.gallery-rows > ListBoxItem">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Focusable" Value="False" />
+  </Style>
+  <Style Selector="ListBox.gallery-rows > ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                  ListBox.gallery-rows > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                  ListBox.gallery-rows > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                  ListBox.gallery-rows > ListBoxItem:selected:focus /template/ ContentPresenter#PART_ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+  </Style>
+  <Style Selector="Border.gallery-tile">
+    <Setter Property="Background" Value="{DynamicResource GF.SurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderSubtleBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusControl}" />
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Cursor" Value="Hand" />
+  </Style>
+  <Style Selector="Border.gallery-tile:pointerover">
+    <Setter Property="Background" Value="{DynamicResource GF.HoverBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderStrongBrush}" />
+  </Style>
+  <Style Selector="Border.gallery-tile.selected">
+    <Setter Property="Background" Value="{DynamicResource GF.SelectedBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.AccentHairlineBrush}" />
+    <Setter Property="BorderThickness" Value="1.5" />
+  </Style>
+  <Style Selector="Border.text-find-bar">
+    <Setter Property="Background" Value="{DynamicResource GF.SurfaceSubtleBrush}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource GF.BorderBrush}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="{StaticResource GF.RadiusControl}" />
+    <Setter Property="Padding" Value="6,4" />
+  </Style>
 </Styles>

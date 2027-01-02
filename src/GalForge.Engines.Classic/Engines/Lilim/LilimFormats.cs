@@ -12,7 +12,7 @@ public sealed class LilimAosV1ArchiveFormat() : ClassicArchive("archive.lilim.ao
 
     protected override bool Matches(string name, IBinarySource s, ResourceLimits l)
     {
-        if (s.Length < 0x40 || l.MaxProbeBytes < 0x20 || s.ReadUInt8(0) == 0) return false;
+        if (!Extension(name) || s.Length < 0x40 || l.MaxProbeBytes < 0x20 || s.ReadUInt8(0) == 0) return false;
         long firstOff = s.ReadUInt32LE(0x10);
         if (firstOff < 0x20 || firstOff + 0x10 > s.Length || (firstOff & 0x1F) != 0) return false;
         byte[] marker = Bytes(s, firstOff, 0x10, 0x10);

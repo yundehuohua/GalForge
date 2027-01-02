@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     private readonly ImagePanController _studioPan;
 
     private MainWindowViewModel? _boundVm;
+    private GlobalSearchDialog? _globalSearchDialog;
     private bool _disposeCompleted;
     private bool _closingFlowActive;
     private bool _previewExpanded;
@@ -74,6 +75,12 @@ public sealed partial class MainWindow : Window
 
         EntryList.AddHandler(KeyDownEvent, OnEntryListKeyDownAsync, RoutingStrategies.Tunnel);
         EntryList.AddHandler(PointerPressedEvent, OnEntryListPointerPressed, RoutingStrategies.Tunnel);
+        GalleryRowList.AddHandler(KeyDownEvent, OnEntryListKeyDownAsync, RoutingStrategies.Tunnel);
+        GalleryRowList.AddHandler(PointerPressedEvent, OnGalleryListPointerPressed, RoutingStrategies.Tunnel);
+        GalleryRowList.ContainerPrepared += OnGalleryRowContainerPrepared;
+        GalleryRowList.ContainerClearing += OnGalleryRowContainerClearing;
+        GalleryRowList.SizeChanged += (_, e) => Vm?.UpdateGalleryViewportWidth(e.NewSize.Width);
+        PreviewTextSearchBox.AddHandler(KeyDownEvent, OnPreviewTextSearchBoxKeyDown, RoutingStrategies.Tunnel);
         StudioLayersList.AddHandler(KeyDownEvent, OnStudioLayersKeyDown, RoutingStrategies.Tunnel);
         StudioLayersList.AddHandler(PointerPressedEvent, OnStudioLayersPointerPressed, RoutingStrategies.Tunnel);
         DiagnosticsList.AddHandler(PointerPressedEvent, OnDiagnosticsPointerPressed, RoutingStrategies.Tunnel);
@@ -165,11 +172,18 @@ public sealed partial class MainWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        if (_globalSearchDialog is { } searchDialog)
+        {
+            _globalSearchDialog = null;
+            searchDialog.Close();
+        }
         if (_boundVm is not null)
         {
             _boundVm.PropertyChanged -= OnVmPropertyChanged;
             _boundVm.KeyEntryFocusRequested -= OnKeyEntryFocusRequested;
             _boundVm.EntryListResetRequested -= OnEntryListResetRequested;
+            _boundVm.PreviewTextSelectionRequested -= OnPreviewTextSelectionRequested;
+            _boundVm.PreviewTextSearchFocusRequested -= OnPreviewTextSearchFocusRequested;
             _boundVm.Breadcrumbs.CollectionChanged -= OnBreadcrumbsChanged;
             _boundVm.RestartForUpdateRequested -= OnRestartForUpdateRequested;
             _boundVm = null;
@@ -192,6 +206,8 @@ public sealed partial class MainWindow : Window
             _boundVm.PropertyChanged -= OnVmPropertyChanged;
             _boundVm.KeyEntryFocusRequested -= OnKeyEntryFocusRequested;
             _boundVm.EntryListResetRequested -= OnEntryListResetRequested;
+            _boundVm.PreviewTextSelectionRequested -= OnPreviewTextSelectionRequested;
+            _boundVm.PreviewTextSearchFocusRequested -= OnPreviewTextSearchFocusRequested;
             _boundVm.Breadcrumbs.CollectionChanged -= OnBreadcrumbsChanged;
             _boundVm.RestartForUpdateRequested -= OnRestartForUpdateRequested;
         }
@@ -204,6 +220,8 @@ public sealed partial class MainWindow : Window
         _boundVm.PropertyChanged += OnVmPropertyChanged;
         _boundVm.KeyEntryFocusRequested += OnKeyEntryFocusRequested;
         _boundVm.EntryListResetRequested += OnEntryListResetRequested;
+        _boundVm.PreviewTextSelectionRequested += OnPreviewTextSelectionRequested;
+        _boundVm.PreviewTextSearchFocusRequested += OnPreviewTextSearchFocusRequested;
         _boundVm.Breadcrumbs.CollectionChanged += OnBreadcrumbsChanged;
         _boundVm.RestartForUpdateRequested += OnRestartForUpdateRequested;
 
@@ -259,9 +277,14 @@ public sealed partial class MainWindow : Window
         }
         else if (e.PropertyName == nameof(MainWindowViewModel.HasOpenedRoot))
         {
-            if (!_boundVm.HasOpenedRoot && _previewExpanded)
+            if (!_boundVm.HasOpenedRoot)
             {
-                SetPreviewExpanded(false);
+                if (_previewExpanded) SetPreviewExpanded(false);
+                if (_globalSearchDialog is { } searchDialog)
+                {
+                    _globalSearchDialog = null;
+                    searchDialog.Close();
+                }
             }
         }
         else if (e.PropertyName == nameof(MainWindowViewModel.PreviewBitmap))
@@ -308,6 +331,18 @@ public sealed partial class MainWindow : Window
     private void OnEntryListResetRequested(object? sender, VfsNode? scrollTarget) =>
         Dispatcher.UIThread.Post(() =>
         {
+            if (Vm is { IsExplorerGalleryView: true } vm)
+            {
+                if (scrollTarget is not null && vm.FindGalleryRowForNode(scrollTarget) is { } row)
+                {
+                    GalleryRowList.ScrollIntoView(row);
+                }
+                else if (GalleryRowList.Scroll is ScrollViewer gsv)
+                {
+                    gsv.Offset = new Vector(0, 0);
+                }
+                return;
+            }
             if (scrollTarget is not null)
             {
                 EntryList.ScrollIntoView(scrollTarget);
@@ -317,6 +352,43 @@ public sealed partial class MainWindow : Window
                 sv.Offset = new Vector(0, 0);
             }
         }, DispatcherPriority.Loaded);
+
+    private void OnPreviewTextSelectionRequested(object? sender, (int Start, int Length) range) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            int textLen = PreviewTextBox.Text?.Length ?? 0;
+            int start = Math.Clamp(range.Start, 0, textLen);
+            int end = Math.Clamp(range.Start + range.Length, start, textLen);
+            PreviewTextBox.SelectionStart = start;
+            PreviewTextBox.SelectionEnd = end;
+            PreviewTextBox.CaretIndex = end;
+        }, DispatcherPriority.Background);
+
+    private void OnPreviewTextSearchFocusRequested(object? sender, EventArgs e) =>
+        Dispatcher.UIThread.Post(() =>
+        {
+            PreviewTextSearchBox.Focus();
+            PreviewTextSearchBox.SelectAll();
+        }, DispatcherPriority.Input);
+
+    private void OnGlobalSearchClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { HasOpenedRoot: true } vm) return;
+        vm.GlobalSearchDialogVm.RefreshLocationContext();
+        if (_globalSearchDialog is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        var dialog = new GlobalSearchDialog { DataContext = vm.GlobalSearchDialogVm };
+        _globalSearchDialog = dialog;
+        dialog.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_globalSearchDialog, dialog))
+                _globalSearchDialog = null;
+        };
+        dialog.Show(this);
+    }
 
     private void OnBreadcrumbsChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
         Dispatcher.UIThread.Post(() =>
@@ -511,6 +583,39 @@ public sealed partial class MainWindow : Window
             if (Vm is not { CanSendSelectedToStudio: true } vm) return;
             await vm.SendSelectedToStudioAsync();
         }, "送入立绘合成");
+
+    private async void OnComposeSiblingDiffsClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanComposeSiblingDiffs: true } vm) return;
+            await vm.ComposeSiblingDiffsForSelectedAsync();
+        }, "自动拼合同组差分");
+
+    private async void OnBatchComposeSelectedPngClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanBatchComposeSelectedMetadata: true } vm) return;
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "选择整批立绘合成输出目录 (PNG)",
+                AllowMultiple = false
+            });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+                await vm.BatchComposeSelectedMetadataAsync(local, webp: false);
+        }, "批量合成立绘");
+
+    private async void OnBatchComposeSelectedWebpClick(object? sender, RoutedEventArgs e)
+        => await RunSafeAsync(async () =>
+        {
+            if (Vm is not { CanBatchComposeSelectedMetadata: true } vm) return;
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+            {
+                Title = "选择整批立绘合成输出目录 (WebP)",
+                AllowMultiple = false
+            });
+            if (folders.Count > 0 && folders[0].TryGetLocalPath() is { } local)
+                await vm.BatchComposeSelectedMetadataAsync(local, webp: true);
+        }, "批量合成立绘 WebP");
 
     private async void OnImportStudioImagesClick(object? sender, RoutedEventArgs e)
         => await RunSafeAsync(async () =>

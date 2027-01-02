@@ -10,7 +10,11 @@ public sealed record AppSettings(
     bool IsDarkTheme = true,
     bool IsRailExpanded = false,
     bool AutoCheckUpdates = true,
-    string SkippedUpdateVersion = "");
+    string SkippedUpdateVersion = "",
+    double AudioVolume = 1.0,
+    bool AudioAutoAdvance = false,
+    bool AudioLoopSingle = false,
+    bool IsExplorerGalleryView = false);
 
 public sealed class AppSettingsStore(string? filePath = null)
 {

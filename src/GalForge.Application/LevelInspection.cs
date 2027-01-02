@@ -59,6 +59,8 @@ internal sealed class LevelInspection(FormatRegistry registry, OperationContext 
             caps |= Caps.NestedArchive;
             if (archive is ICompanionGroupFormat) caps |= Caps.CompanionGroup;
             if (archiveResult.IsProtected) caps |= Caps.Protected;
+            if (!archiveResult.IsProtected && matches.Any(m => m.Probe is ISpriteMetadataReader))
+                caps |= Caps.SpriteMetadata;
             Record(archive.EngineFamily, archive.FormatId, path, archiveResult);
             return new(caps, archive.FormatId, archive.EngineFamily);
         }

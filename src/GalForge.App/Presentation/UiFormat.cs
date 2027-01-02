@@ -36,8 +36,14 @@ public static partial class UiFormat
             (node.Kind is VfsNodeKind.File or VfsNodeKind.ArchiveEntry && !IsContainer(node)));
 
     public static bool CanSendToStudio(VfsNode? node) =>
-        node is not null && IsListExportable(node) &&
-        (node.Capabilities & (ArchiveEntryCapabilities.PreviewImage | ArchiveEntryCapabilities.SpriteMetadata)) != 0;
+        IsSpriteMetadata(node) ||
+        (node is not null && IsListExportable(node) &&
+         (node.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0);
+
+    public static bool IsSpriteMetadata(VfsNode? node) =>
+        node is not null && !IsUnavailable(node) && !IsProtected(node) &&
+        node.Kind != VfsNodeKind.Directory &&
+        (node.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0;
 
     public static string FolderPath(VfsNode folder, string? openedRootPath = null)
     {
@@ -61,10 +67,10 @@ public static partial class UiFormat
         { Kind: VfsNodeKind.Directory } => "Icon.Folder",
         _ when IsContainer(n) => IsProtected(n) ? "Icon.ArchiveLock" : "Icon.Archive",
         _ when IsUnavailable(n) => "Icon.File",
+        _ when (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0 => "Icon.Layers",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 => "Icon.Image",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0 => "Icon.Video",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0 => "Icon.Audio",
-        _ when (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0 => "Icon.Layers",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewText) != 0 => "Icon.Text",
         _ => "Icon.File"
     };
@@ -74,9 +80,12 @@ public static partial class UiFormat
         null => string.Empty,
         { Kind: VfsNodeKind.Directory } => "目录",
         _ when n.IsCompanionGroup => "模型资源组",
+        _ when IsContainer(n) && !IsProtected(n) && (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0 => "立绘容器",
         _ when IsContainer(n) => IsProtected(n) ? "加密封包" : "封包",
         _ when IsUnavailable(n) => "不可提取",
         { Size: 0 } => "空文件",
+        _ when (n.Capabilities & (ArchiveEntryCapabilities.PreviewImage | ArchiveEntryCapabilities.SpriteMetadata)) ==
+               (ArchiveEntryCapabilities.PreviewImage | ArchiveEntryCapabilities.SpriteMetadata) => "立绘图像",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewImage) != 0 => "图像",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewVideo) != 0 => "视频",
         _ when (n.Capabilities & ArchiveEntryCapabilities.PreviewAudio) != 0 => "音频",

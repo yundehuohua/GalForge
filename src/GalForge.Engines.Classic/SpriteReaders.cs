@@ -226,22 +226,126 @@ public abstract class FrameReader(string id, ClassicImage decoder)
         var result = await decoder.DecodeAsync(name, s, c).ConfigureAwait(false);
         if (!result.IsSuccess) throw new FormatFailure(result.Error!.Code, result.Error.Message);
         using var set = result.Value;
-        var layers = set.Images.Select((img, i) => new SpriteLayerDefinition(i.ToString(), img.Name ?? i.ToString(),
-            name, img.OffsetX, img.OffsetY, i, SubImageIndex: i,
-            Metadata: new Dictionary<string, string>
+        var ordered = set.Images
+            .Select((img, idx) => (Image: img, Index: idx,
+                Priority: img.Metadata.TryGetValue("atx.priority", out var ps) && double.TryParse(ps, NumberStyles.Float, CultureInfo.InvariantCulture, out var pv) ? pv : idx))
+            .OrderBy(x => x.Priority)
+            .ThenBy(x => x.Index)
+            .ToArray();
+
+        int canvasW = set.CanvasWidth ?? Math.Max(1, ordered.Max(x => Math.Max(x.Image.Width, x.Image.OffsetX + x.Image.Width)));
+        int canvasH = set.CanvasHeight ?? Math.Max(1, ordered.Max(x => Math.Max(x.Image.Height, x.Image.OffsetY + x.Image.Height)));
+        bool hasExplicitOrder = set.Images.Any(img => img.Metadata.ContainsKey("atx.priority"));
+
+        var layers = ordered.Select((entry, z) =>
+        {
+            var img = entry.Image;
+            SpriteBlendMode blend = img.Metadata.TryGetValue("atx.blend", out var b)
+                ? b.ToLowerInvariant() switch
+                {
+                    "multiply" => SpriteBlendMode.Multiply,
+                    "screen" => SpriteBlendMode.Screen,
+                    "add" or "linear_dodge" => SpriteBlendMode.Add,
+                    "overlay" => SpriteBlendMode.Overlay,
+                    "darken" => SpriteBlendMode.Darken,
+                    "lighten" => SpriteBlendMode.Lighten,
+                    _ => SpriteBlendMode.Normal
+                }
+                : SpriteBlendMode.Normal;
+            var meta = new Dictionary<string, string>(StringComparer.Ordinal)
             {
-                ["width"] = img.Width.ToString(), ["height"] = img.Height.ToString()
-            })).ToArray();
-        return Definition(name, set.CanvasWidth ?? set.Images[0].Width, set.CanvasHeight ?? set.Images[0].Height, layers);
+                ["width"] = img.Width.ToString(CultureInfo.InvariantCulture),
+                ["height"] = img.Height.ToString(CultureInfo.InvariantCulture)
+            };
+            return new SpriteLayerDefinition(entry.Index.ToString(CultureInfo.InvariantCulture), img.Name ?? entry.Index.ToString(CultureInfo.InvariantCulture),
+                name, img.OffsetX, img.OffsetY, z, BlendMode: blend, SubImageIndex: entry.Index, Metadata: meta);
+        }).ToArray();
+
+        var def = Definition(name, canvasW, canvasH, layers);
+        return hasExplicitOrder
+            ? def with { Metadata = new Dictionary<string, string>(StringComparer.Ordinal) { ["explicit_z"] = "1" } }
+            : def;
     }
 }
 
-public sealed class G00SpriteMetadataReader() : FrameReader("metadata.g00", new G00ImageDecoder());
-public sealed class Hg3SpriteMetadataReader() : FrameReader("metadata.catsystem2.hg3", new Hg3ImageDecoder());
-public sealed class PnaSpriteMetadataReader() : FrameReader("metadata.advhd.pna", new PnaImageDecoder());
+public sealed class G00SpriteMetadataReader() : FrameReader("metadata.g00", new G00ImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
+}
+
+public sealed class Hg3SpriteMetadataReader() : FrameReader("metadata.catsystem2.hg3", new Hg3ImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("HG-3"u8);
+}
+
+public sealed class PnaSpriteMetadataReader() : FrameReader("metadata.advhd.pna", new PnaImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("PNAP"u8);
+}
+
+public sealed class CatSystemAtxSpriteMetadataReader() : FrameReader("metadata.catsystem.atx", new CatSystemAtxImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [0x04034B50], RequiresKnownExtension: true);
+}
+
+public sealed class ShiinaRioS25SpriteMetadataReader() : FrameReader("metadata.shiinario.s25", new ShiinaRioS25ImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("S25\0"u8);
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    {
+        if (!base.Matches(name, s, limits)) return false;
+        uint count = s.ReadUInt32LE(4);
+        int nonZero = 0;
+        for (uint i = 0; i < count && 8L + i * 4L + 4L <= s.Length; i++)
+        {
+            if (s.ReadUInt32LE(8 + i * 4L) != 0 && ++nonZero >= 2)
+                return true;
+        }
+        return false;
+    }
+}
+
+public sealed class AdvHdWipSpriteMetadataReader() : FrameReader("metadata.advhd.wip", new WipImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("WIPF"u8);
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits) =>
+        !name.EndsWith(".msk", StringComparison.OrdinalIgnoreCase) &&
+        base.Matches(name, s, limits) &&
+        s.Length >= 8 &&
+        s.ReadUInt16LE(4) >= 2;
+}
+
+public sealed class KaguyaAnmSpriteMetadataReader() : FrameReader("metadata.kaguya.anm", new KaguyaAnmImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic("AN"u8);
+}
+
+public sealed class MngSpriteMetadataReader() : FrameReader("metadata.mng", new MngImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => FormatProbeHints.FromMagic([0x8A, 0x4D, 0x4E, 0x47]);
+}
+
+public sealed class MalieDziSpriteMetadataReader() : FrameReader("metadata.malie.dzi", new MalieDziImageDecoder())
+{
+    public override FormatProbeHints ProbeHints => new(MagicDwordsLE: [U32("DZI\r"u8, 0), U32("DZI\n"u8, 0)]);
+
+    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
+    {
+        if (!base.Matches(name, s, limits)) return false;
+        int take = (int)Math.Min(s.Length, Math.Min(limits.MaxProbeBytes, 256));
+        byte[] head = new byte[take];
+        s.ReadExactlyAt(0, head);
+        string[] lines = Encoding.ASCII.GetString(head).Replace("\r\n", "\n").Split('\n');
+        return lines.Length >= 3 && int.TryParse(lines[2].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int groups) && groups >= 2;
+    }
+}
 
 public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata.krkr.fgimage", "fgimage", "Kirikiri", ".txt", ".sinfo", ".json", ".pbd")
 {
+    public override FormatProbeHints ProbeHints => FormatProbeHints.None;
+
     private static bool IsBinaryPbd(IBinarySource s) =>
         Magic(s, "TJS/ns0\0"u8) || Magic(s, "TJS/4s0\0"u8);
 
@@ -252,6 +356,8 @@ public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata
         string text = Text(s, limits.MaxProbeBytes, true).TrimStart();
         if (text.StartsWith('{') || text.StartsWith('['))
             return text.Contains("\"layers\"") || text.Contains("\"layer_id\"") || text.Contains("\"source\"");
+        if (Path.GetExtension(name).Equals(".sinfo", StringComparison.OrdinalIgnoreCase) && HasVariantDirectives(text))
+            return true;
         return text.Contains('\t') && (text.Contains("layer_id") || text.Split('\n').Take(32).Any(line =>
         {
             var fields = line.Split('\t');
@@ -259,11 +365,11 @@ public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata
         }));
     }
 
-    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
+    protected override async ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
     {
         var limits = c.Limits;
         if (Magic(s, "KBAD100\0"u8))
-            return ReadVariantTableAsync(Layers(name, Pbd.Read(s, limits), limits, false), c, sinfo: true);
+            return await ReadVariantTableAsync(Layers(name, Pbd.Read(s, limits), limits, false), c, sinfo: true).ConfigureAwait(false);
         if (IsBinaryPbd(s))
         {
             byte[] raw = Bytes(s, 0, s.Length, limits.MaxMetadataBytes);
@@ -272,11 +378,25 @@ public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata
             Require(PbdDecoder.TryReadJson(plain, nodeLimit, out JsonNode? tree) && tree is not null,
                 "Invalid Kirikiri PBD value tree.");
             var pbd = Layers(name, tree, limits, pimg: false, reverseZOrder: true, opacityByteScale: true);
-            return ReadVariantTableAsync(pbd, c, sinfo: true);
+            return await ReadVariantTableAsync(pbd, c, sinfo: true).ConfigureAwait(false);
         }
         string text = Text(s, limits.MaxMetadataBytes).TrimStart(' ', '\r', '\n');
         if (text.StartsWith('{') || text.StartsWith('['))
-            return ValueTask.FromResult(Layers(name, JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }), limits, false));
+            return Layers(name, JsonNode.Parse(text, documentOptions: new() { AllowDuplicateProperties = false }), limits, false);
+
+        if (Path.GetExtension(name).Equals(".sinfo", StringComparison.OrdinalIgnoreCase) && HasVariantDirectives(text))
+        {
+            var merged = await LoadCompanionCoordTableForSinfoAsync(name, text, c).ConfigureAwait(false);
+            Require(merged is not null, "Variant .sinfo file has no matching coordinate table (.pbd/.txt).");
+            return merged!;
+        }
+
+        var sprite = ParseTsvSprite(name, text, limits);
+        return await ReadVariantTableAsync(sprite, c, sinfo: Path.GetExtension(name).Equals(".sinfo", StringComparison.OrdinalIgnoreCase)).ConfigureAwait(false);
+    }
+
+    private SpriteCompositionDefinition ParseTsvSprite(string name, string text, ResourceLimits limits)
+    {
         var rows = new JsonArray();
         var root = new JsonObject { ["layers"] = rows };
         string[]? columns = null;
@@ -306,96 +426,6 @@ public sealed partial class KrkrFgimageMetadataReader() : SpriteReader("metadata
             }
             else rows.Add(row);
         }
-        var sprite = Layers(name, root, limits, false);
-        return ReadVariantTableAsync(sprite, c);
-    }
-}
-
-public sealed class ArtemisSpriteMetadataReader() : SpriteReader("metadata.artemis.sprite", "Artemis sprite table", "Artemis", ".ipt", ".ast")
-{
-    private static readonly Regex Fields = new("""(?<key>[a-z_]+)\s*[:=]\s*(?:"(?<value>[^"]+)"|'(?<value>[^']+)'|(?<value>[-.\w/\\]+))""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    private static readonly Regex ScenarioMarker = new("""\b(?:astver|astname|linknext|linkback)\s*=|\b(?:ast|text|block_\d+)\s*=\s*\{|\{\s*["'](?:text|savetitle|bgm|se|vo|cgdel|fgdel|fgact|msgoff|msgon|extrans|quake|movie|select|excall|exreturn|rt2|ruby)["']\s*[,}]""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    private static readonly Regex ScenarioStageCommand = new("""^\s*["'](?:bg|fg|fg2|cg|ev)["']\s*,""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    private static readonly Regex ScenarioStageAttr = new("""\b(?:path\s*=\s*["']:|(?:speed|time|sync|ch|mx|my)\s*=)""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
-
-    public override FormatProbeHints ProbeHints => FormatProbeHints.ByExtension;
-
-    protected override bool Matches(string name, IBinarySource s, ResourceLimits limits)
-    {
-        if (!Extension(name)) return false;
-        string text = Text(s, limits.MaxProbeBytes, true);
-        return !IsScenarioScript(name, text) && Rows(text).Any(IsLayer);
-    }
-
-    private static bool IsScenarioScript(string name, string text)
-    {
-        if (ScenarioMarker.IsMatch(text)) return true;
-        bool isAst = Path.GetExtension(name).Equals(".ast", StringComparison.OrdinalIgnoreCase);
-        foreach (string fragment in text.Split(['{', '}'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            if (ScenarioStageCommand.IsMatch(fragment) && (isAst || ScenarioStageAttr.IsMatch(fragment)))
-                return true;
-        }
-        return false;
-    }
-
-    private static bool IsInt(JsonNode? node) =>
-        node is JsonValue v && int.TryParse(v.ToString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out _);
-
-    private static bool OptionalInt(JsonObject row, string key) =>
-        row[key] is null || IsInt(row[key]);
-
-    private static bool IsLayer(JsonObject row)
-    {
-        string? source = (row["file"] ?? row["storage"] ?? row["filename"] ?? row["source"] ?? row["name"])?.ToString();
-        return !string.IsNullOrWhiteSpace(source) &&
-               (row["x"] ?? row["left"]) != null && (row["y"] ?? row["top"]) != null &&
-               OptionalInt(row, "x") && OptionalInt(row, "left") &&
-               OptionalInt(row, "y") && OptionalInt(row, "top") &&
-               OptionalInt(row, "width") && OptionalInt(row, "height");
-    }
-
-    private static IEnumerable<JsonObject> Rows(string text)
-    {
-        foreach (string fragment in text.Split(['{', '}'], StringSplitOptions.RemoveEmptyEntries))
-        {
-            var row = new JsonObject();
-            foreach (Match m in Fields.Matches(fragment))
-            {
-                string key = m.Groups["key"].Value.ToLowerInvariant();
-                if (row.ContainsKey(key) && IsLayer(row)) { yield return row; row = new(); }
-                row[key] = m.Groups["value"].Value;
-            }
-            if (row.Count > 0) yield return row;
-        }
-    }
-
-    protected override ValueTask<SpriteCompositionDefinition> Parse(string name, IBinarySource s, OperationContext c)
-    {
-        string text = Text(s, c.Limits.MaxMetadataBytes);
-        Require(!IsScenarioScript(name, text), "Artemis scenario script is not sprite metadata.");
-        var layers = new JsonArray();
-        var root = new JsonObject { ["layers"] = layers };
-        foreach (var row in Rows(text))
-        {
-            if (IsLayer(row))
-            {
-                Size(layers.Count + 1L, c.Limits.MaxEntryCount);
-                layers.Add(row);
-            }
-            else if (IsInt(row["width"]) && IsInt(row["height"]))
-            {
-                root["width"] = row["width"]!.DeepClone();
-                root["height"] = row["height"]!.DeepClone();
-            }
-        }
-        return ValueTask.FromResult(Layers(name, root, c.Limits, false));
+        return Layers(name, root, limits, false);
     }
 }

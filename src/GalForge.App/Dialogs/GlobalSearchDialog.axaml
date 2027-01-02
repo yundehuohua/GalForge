@@ -1,0 +1,101 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:GalForge.App.ViewModels"
+        xmlns:app="using:GalForge.Application"
+        xmlns:conv="using:GalForge.App.Converters"
+        x:Class="GalForge.App.Dialogs.GlobalSearchDialog"
+        x:DataType="vm:GlobalSearchDialogViewModel"
+        Width="780" Height="560" MinWidth="620" MinHeight="420"
+        CanResize="True" ShowInTaskbar="False" WindowStartupLocation="CenterOwner"
+        Background="{DynamicResource GF.SurfaceBrush}" Foreground="{DynamicResource GF.TextPrimaryBrush}"
+        Title="全局查找">
+  <Grid RowDefinitions="Auto,Auto,*,Auto">
+    <Border Classes="dialog-header">
+      <Grid RowDefinitions="Auto,Auto" RowSpacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+          <TextBox x:Name="QueryBox" Text="{Binding Query, Mode=TwoWay}"
+                   PlaceholderText="输入文件名、路径或脚本内容" />
+          <Button Grid.Column="1" Classes="primary" IsVisible="{Binding !IsSearching}"
+                  Command="{Binding StartSearchCommand}" MinWidth="106">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Classes="i14" Data="{StaticResource Icon.Search}" />
+              <TextBlock Text="开始查找" />
+            </StackPanel>
+          </Button>
+          <Button Grid.Column="1" Classes="secondary" IsVisible="{Binding IsSearching}"
+                  Command="{Binding CancelSearchCommand}" MinWidth="106" Content="取消" />
+          <Button Grid.Column="2" Classes="ghost small" Content="清除" Command="{Binding ClearResultsCommand}" />
+        </Grid>
+        <Grid Grid.Row="1" ColumnDefinitions="*,*,Auto,Auto" ColumnSpacing="12">
+          <ComboBox ItemsSource="{Binding ModeOptions}" SelectedIndex="{Binding SelectedModeIndex, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch" AutomationProperties.Name="查找模式" />
+          <ComboBox Grid.Column="1" ItemsSource="{Binding ScopeOptions}" SelectedIndex="{Binding SelectedScopeIndex, Mode=TwoWay}"
+                    HorizontalAlignment="Stretch" AutomationProperties.Name="查找范围" />
+          <CheckBox Grid.Column="2" Content="正则" IsChecked="{Binding UseRegex}" />
+          <CheckBox Grid.Column="3" Content="区分大小写" IsChecked="{Binding CaseSensitive}" />
+        </Grid>
+      </Grid>
+    </Border>
+    <Grid Grid.Row="1" RowDefinitions="Auto,3" RowSpacing="8" Margin="24,0,24,8">
+      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+        <TextBlock Classes="section" Text="当前位置" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Classes="secondary" Text="{Binding CurrentLocationLabel}"
+                   TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding CurrentLocationLabel}" />
+      </Grid>
+      <ProgressBar Grid.Row="1" Height="3" IsIndeterminate="{Binding IsSearching}" IsVisible="{Binding IsSearching}" />
+    </Grid>
+    <Border Grid.Row="2" Classes="card" Padding="0" Margin="24,0,24,16" ClipToBounds="True">
+      <ListBox x:Name="ResultsList" Classes="divided" ItemsSource="{Binding Results}"
+               SelectedItem="{Binding SelectedHit, Mode=TwoWay}"
+               DoubleTapped="OnResultDoubleTapped"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+        <ListBox.ItemsPanel>
+          <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+        </ListBox.ItemsPanel>
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="app:GlobalSearchHit">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10" Margin="12,8">
+              <Grid VerticalAlignment="Top" Margin="0,3,0,0">
+                <PathIcon Classes="i14 muted" Data="{StaticResource Icon.File}"
+                          IsVisible="{Binding LineNumber, Converter={x:Static ObjectConverters.IsNull}}" />
+                <PathIcon Classes="i14 accent" Data="{StaticResource Icon.Script}"
+                          IsVisible="{Binding LineNumber, Converter={x:Static ObjectConverters.IsNotNull}}" />
+              </Grid>
+              <StackPanel Grid.Column="1" Spacing="3">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
+                  <TextBlock FontWeight="SemiBold" Text="{Binding EntryName}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="1" Classes="muted" Text="{Binding KindLabel}" />
+                  <TextBlock Grid.Column="2" Classes="muted" MaxWidth="220" TextTrimming="CharacterEllipsis"
+                             IsVisible="{Binding DecoderFormatName, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}"
+                             Text="{Binding DecoderFormatName}" />
+                </Grid>
+                <TextBlock Classes="muted" Text="{Binding DisplayLocation}" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding DisplayLocation}" />
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10"
+                      IsVisible="{Binding MatchSnippet, Converter={x:Static conv:GfConverters.IsNotNullOrEmpty}}">
+                  <TextBlock Classes="mono" Foreground="{DynamicResource GF.AccentTextBrush}"
+                             Text="{Binding LineNumber, StringFormat='第 {0} 行'}" />
+                  <TextBlock Grid.Column="1" Classes="mono" Text="{Binding MatchSnippet}"
+                             TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding MatchSnippet}" />
+                </Grid>
+              </StackPanel>
+            </Grid>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+    <Border Grid.Row="3" Classes="dialog-footer">
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+        <TextBlock Classes="secondary" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis"
+                   ToolTip.Tip="{Binding StatusText}" VerticalAlignment="Center" />
+        <Button Grid.Column="1" Classes="secondary" Click="OnCloseClick" Content="关闭" />
+        <Button Grid.Column="2" Classes="primary" Command="{Binding NavigateSelectedHitCommand}">
+          <StackPanel Orientation="Horizontal" Spacing="6">
+            <PathIcon Classes="i14" Data="{StaticResource Icon.Locate}" />
+            <TextBlock Text="定位所选" />
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>

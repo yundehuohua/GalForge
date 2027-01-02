@@ -33,7 +33,11 @@ public sealed partial class MainWindowViewModel
     {
         if (IsClosing || !_settingsLoaded) return;
         var snapshot = new AppSettings(VgmstreamEnabled, VgmstreamPath, VgmstreamArgs, IsDarkTheme, IsRailExpanded,
-            AutoCheckUpdates, SkippedUpdateVersion);
+            AutoCheckUpdates, SkippedUpdateVersion,
+            Math.Clamp(AudioVolumePercent / 100.0, 0.0, 1.0),
+            AudioAutoAdvance,
+            AudioLoopSingle,
+            IsExplorerGalleryView);
         long version = Interlocked.Increment(ref _settingsVersion);
         var previous = _settingsWrite;
         _settingsWrite = Track(Task.Run(async () =>

@@ -28,13 +28,41 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         if (options.TrimPadding < 0 || options.MaxOutputWidth <= 0 || options.MaxOutputHeight <= 0)
             return Result<DecodedImage>.Fail(DiagnosticCode.InvalidProject, "Invalid padding or output dimensions.");
 
-        var canvas = new DecodedImage(composition.CanvasWidth, composition.CanvasHeight,
-            new byte[checked(composition.CanvasWidth * composition.CanvasHeight * 4)])
+        var canvas = CreateBlankCanvas(composition.CanvasWidth, composition.CanvasHeight);
+        var ordered = composition.Layers.OrderBy(x => x.ZIndex).ToArray();
+        var draw = await DrawLayersOntoAsync(canvas, ordered, imageResolver, cancellationToken).ConfigureAwait(false);
+        if (!draw.IsSuccess) return draw;
+        cancellationToken.ThrowIfCancellationRequested();
+        return Result<DecodedImage>.Ok(FinalizeCanvas(canvas, options, cancellationToken));
+    }
+
+    internal static DecodedImage CreateBlankCanvas(int width, int height) =>
+        new(width, height, new byte[checked(width * height * 4)])
         {
-            CanvasWidth = composition.CanvasWidth,
-            CanvasHeight = composition.CanvasHeight
+            CanvasWidth = width,
+            CanvasHeight = height
         };
-        foreach (var layer in composition.Layers.OrderBy(x => x.ZIndex))
+
+    internal static DecodedImage CloneCanvas(DecodedImage source)
+    {
+        var copy = new byte[source.Pixels.Length];
+        Buffer.BlockCopy(source.Pixels, 0, copy, 0, copy.Length);
+        return new(source.Width, source.Height, copy)
+        {
+            OffsetX = source.OffsetX,
+            OffsetY = source.OffsetY,
+            CanvasWidth = source.CanvasWidth,
+            CanvasHeight = source.CanvasHeight
+        };
+    }
+
+    internal static async ValueTask<Result<DecodedImage>> DrawLayersOntoAsync(
+        DecodedImage canvas,
+        IReadOnlyList<SpriteLayerDefinition> layers,
+        Func<SpriteLayerDefinition, CancellationToken, ValueTask<Result<DecodedImage>>> imageResolver,
+        CancellationToken cancellationToken)
+    {
+        foreach (var layer in layers)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!layer.Visible || layer.Opacity == 0) continue;
@@ -47,9 +75,11 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
                 return Result<DecodedImage>.Fail(DiagnosticCode.InvalidProject, "Source rectangle exceeds image.", layer.LayerId);
             Draw(canvas, result.Value, layer, crop, cancellationToken);
         }
-        cancellationToken.ThrowIfCancellationRequested();
-        return Result<DecodedImage>.Ok(Finish(canvas, options, cancellationToken));
+        return Result<DecodedImage>.Ok(canvas);
     }
+
+    internal static DecodedImage FinalizeCanvas(DecodedImage canvas, SpriteRenderOptions options, CancellationToken token) =>
+        Finish(canvas, options, token);
 
     private static void Draw(DecodedImage canvas, DecodedImage image, SpriteLayerDefinition layer,
         SpriteSourceRect crop, CancellationToken token)
@@ -59,6 +89,9 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         int bottom = (int)Math.Min(canvas.Height, (long)layer.OffsetY + crop.Height);
         if (left >= right || top >= bottom) return;
 
+        bool isNormal = layer.BlendMode == SpriteBlendMode.Normal;
+        bool fullOpacity = layer.Opacity == 1.0f;
+        double opacity = layer.Opacity;
         var target = canvas.Pixels.AsSpan();
         var pixels = image.Pixels;
         for (int y = top; y < bottom; y++)
@@ -66,19 +99,52 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
             token.ThrowIfCancellationRequested();
             int src = (crop.Y + (y - layer.OffsetY)) * image.Stride + (crop.X + (left - layer.OffsetX)) * 4;
             int dst = y * canvas.Stride + left * 4;
+            if (isNormal)
+            {
+                for (int x = left; x < right; x++, src += 4, dst += 4)
+                {
+                    byte srcA = pixels[src + 3];
+                    if (srcA == 0) continue;
+                    double sa = srcA * opacity / 255;
+                    byte dstA = target[dst + 3];
+                    if (dstA == 0 || (fullOpacity && srcA == 255))
+                    {
+                        target[dst] = pixels[src];
+                        target[dst + 1] = pixels[src + 1];
+                        target[dst + 2] = pixels[src + 2];
+                        target[dst + 3] = fullOpacity ? srcA : Round(sa * 255);
+                        continue;
+                    }
+
+                    double da = dstA / 255d;
+                    double daFactor = da * (1 - sa);
+                    double alpha = sa + daFactor;
+                    double invAlpha = 1 / alpha;
+                    target[dst] = Round((sa * pixels[src] + daFactor * target[dst]) * invAlpha);
+                    target[dst + 1] = Round((sa * pixels[src + 1] + daFactor * target[dst + 1]) * invAlpha);
+                    target[dst + 2] = Round((sa * pixels[src + 2] + daFactor * target[dst + 2]) * invAlpha);
+                    target[dst + 3] = Round(alpha * 255);
+                }
+                continue;
+            }
+
             for (int x = left; x < right; x++, src += 4, dst += 4)
             {
-                if (pixels[src + 3] == 0) continue;
-                double sa = pixels[src + 3] * (double)layer.Opacity / 255;
-                double da = target[dst + 3] / 255d;
-                if (da == 0 || (sa == 1 && layer.BlendMode == SpriteBlendMode.Normal))
+                byte srcA = pixels[src + 3];
+                if (srcA == 0) continue;
+                double sa = srcA * opacity / 255;
+                byte dstA = target[dst + 3];
+                if (dstA == 0)
                 {
-                    pixels.AsSpan(src, 4).CopyTo(target[dst..]);
-                    target[dst + 3] = Round(sa * 255);
+                    target[dst] = pixels[src];
+                    target[dst + 1] = pixels[src + 1];
+                    target[dst + 2] = pixels[src + 2];
+                    target[dst + 3] = fullOpacity ? srcA : Round(sa * 255);
                     continue;
                 }
 
                 // Source-over, with the blend function applied only in the overlap.
+                double da = dstA / 255d;
                 double alpha = sa + da * (1 - sa);
                 for (int c = 0; c < 3; c++)
                 {
@@ -108,27 +174,59 @@ public sealed class SkiaSpriteCompositor : ISpriteCompositor
         int left = 0, top = 0, right = canvas.Width, bottom = canvas.Height;
         if (options.TrimTransparent)
         {
-            left = canvas.Width;
-            top = canvas.Height;
-            right = bottom = 0;
-            for (int y = 0; y < canvas.Height; y++)
+            int wCanvas = canvas.Width, hCanvas = canvas.Height, stride = canvas.Stride;
+            top = hCanvas;
+            for (int y = 0; y < hCanvas; y++)
             {
                 token.ThrowIfCancellationRequested();
-                for (int x = 0; x < canvas.Width; x++)
+                int row = y * stride + 3;
+                for (int x = 0; x < wCanvas; x++)
                 {
-                    if (pixels[y * canvas.Stride + 4 * x + 3] == 0) continue;
-                    left = Math.Min(x, left);
-                    top = Math.Min(y, top);
-                    right = Math.Max(x + 1, right);
-                    bottom = Math.Max(y + 1, bottom);
+                    if (pixels[row + 4 * x] == 0) continue;
+                    top = y;
+                    goto FoundTop;
                 }
             }
-            if (right == 0) return new(1, 1, new byte[4]);
-            int pad = Math.Min(options.TrimPadding, Math.Max(canvas.Width, canvas.Height));
+            FoundTop:
+            if (top == hCanvas) return new(1, 1, new byte[4]);
+
+            bottom = top + 1;
+            for (int y = hCanvas - 1; y > top; y--)
+            {
+                token.ThrowIfCancellationRequested();
+                int row = y * stride + 3;
+                for (int x = 0; x < wCanvas; x++)
+                {
+                    if (pixels[row + 4 * x] == 0) continue;
+                    bottom = y + 1;
+                    goto FoundBottom;
+                }
+            }
+            FoundBottom:
+            left = wCanvas;
+            right = 0;
+            for (int y = top; y < bottom; y++)
+            {
+                token.ThrowIfCancellationRequested();
+                int row = y * stride + 3;
+                for (int x = 0; x < left; x++)
+                {
+                    if (pixels[row + 4 * x] == 0) continue;
+                    left = x;
+                    break;
+                }
+                for (int x = wCanvas - 1; x >= right; x--)
+                {
+                    if (pixels[row + 4 * x] == 0) continue;
+                    right = x + 1;
+                    break;
+                }
+            }
+            int pad = Math.Min(options.TrimPadding, Math.Max(wCanvas, hCanvas));
             left = Math.Max(0, left - pad);
             top = Math.Max(0, top - pad);
-            right = Math.Min(canvas.Width, right + pad);
-            bottom = Math.Min(canvas.Height, bottom + pad);
+            right = Math.Min(wCanvas, right + pad);
+            bottom = Math.Min(hCanvas, bottom + pad);
         }
 
         int w = right - left, h = bottom - top;

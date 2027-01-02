@@ -27,6 +27,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
     private readonly FormatRegistry _registry;
     private readonly EngineDetector _detector;
+    private readonly GlobalSearchService _globalSearchService;
+    private readonly ThumbnailCacheService _thumbnailCache;
     private readonly ExtractionOrchestrator _extractor;
     private readonly IExtractionService _extractionService;
     private readonly IExternalToolRunner _externalToolRunner;
@@ -78,6 +80,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     private bool _suppressSearchFilter;
     private readonly AudioPreviewService _audioPlayer;
     private readonly Services.VideoExternalPlayerService _videoPlayer = new();
+    public GlobalSearchDialogViewModel GlobalSearchDialogVm { get; }
     private ActiveAnimationHandle? _activeAnimationHandle;
     private readonly object _disposeLock = new();
     private DispatcherTimer? _animationTimer;
@@ -181,6 +184,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     public bool HasFileSelection => SelectedFileNode is { } n && !UiFormat.IsContainer(n) &&
         !UiFormat.IsUnavailable(n);
     public bool CanSendSelectedToStudio => !IsBusy && GetEffectiveSelectedNodes().Any(UiFormat.CanSendToStudio);
+    public bool CanBatchComposeSelectedMetadata => !IsBusy && _vfs is not null && GetEffectiveSelectedNodes().Any(UiFormat.IsSpriteMetadata);
+    [ObservableProperty] private string _batchComposeSelectedButtonText = "批量合成立绘…";
     public bool ShowInspectorActionFooter => HasFileSelection || IsMultiSelection;
     public bool HasSearchQuery => !string.IsNullOrEmpty(SearchQuery);
 
@@ -255,6 +260,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         nameof(MoveSelectedLayerToBackCommand), nameof(MoveSelectedLayerToFrontCommand))]
     private StudioLayerViewModel? _selectedStudioLayer;
     [ObservableProperty] private bool _trimOnExport = true;
+    [ObservableProperty] private int _studioTrimPadding;
+    [ObservableProperty] private bool _limitStudioExportSize;
+    [ObservableProperty] private int _studioMaxExportWidth = 2048;
+    [ObservableProperty] private int _studioMaxExportHeight = 2048;
+    [ObservableProperty] private bool _psdExportVisibleOnly;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(StudioZoomText))] private double _studioZoom = 1.0;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(StudioZoomText))] private double _studioFitScale = 1.0;
     public string StudioZoomText => $"{(StudioFitToView ? StudioFitScale : StudioZoom) * 100:0}%";
@@ -266,19 +276,36 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     [ObservableProperty] private bool _showCheckerboard = true;
     public bool HasStudioLayers => StudioLayers.Count > 0;
     public int StudioLayerCount => StudioLayers.Count;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasStudioLayerFilter))]
+    private string _studioLayerSearchQuery = string.Empty;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(HasStudioLayerFilter))]
+    private bool _showOnlyVisibleStudioLayers;
+    public bool HasStudioLayerFilter => !string.IsNullOrWhiteSpace(StudioLayerSearchQuery) || ShowOnlyVisibleStudioLayers;
+    public string StudioLayerCountText => HasStudioLayerFilter
+        ? $"{FilteredStudioLayers.Count}/{StudioLayers.Count}"
+        : $"{StudioLayers.Count}";
     [ObservableProperty] private string _studioHint = "可从资源浏览器点击「送入立绘合成」，或导入 PNG 图层 / 目录(智能分组)";
     [ObservableProperty] private string _batchTemplate = "{name}_{index:D4}.png";
     [ObservableProperty] private string _studioBatchComboSummary = string.Empty;
+    [ObservableProperty] private string _studioBatchSampleName = string.Empty;
     [ObservableProperty] private bool _inferStudioGroups;
     [ObservableProperty] private string _studioBatchButtonText = "合成全部";
+    public bool HasStudioVariantAxes => StudioVariantAxes.Count > 0;
+    public bool HasActiveBatchSubsetFilter => StudioVariantAxes.Any(a => a.HasSubsetFilter);
     private string? _studioSourceFormatId;
     private IReadOnlyList<SpriteVariantAxis>? _studioVariantAxes;
+    private SpriteVariantInspection? _studioVariantInspection;
+    private bool _suppressVariantApply;
+    private readonly Random _variantRandom = new();
     [ObservableProperty] private bool _hasPendingAlign;
     [ObservableProperty] private string _alignResultText = string.Empty;
     private (StudioLayerViewModel Layer, long Revision, int PrevX, int PrevY, int NewX, int NewY, long? AppliedRevision)? _pendingAlign;
     public IReadOnlyList<SpriteBlendMode> BlendModes { get; } = Enum.GetValues<SpriteBlendMode>();
     public BulkObservableCollection<StudioLayerViewModel> StudioLayers { get; } = [];
+    public BulkObservableCollection<StudioLayerViewModel> FilteredStudioLayers { get; } = [];
     public ObservableCollection<SpriteGroupDefinition> StudioGroups { get; } = [];
+    public ObservableCollection<StudioVariantAxisViewModel> StudioVariantAxes { get; } = [];
+    public ObservableCollection<StudioTemplateTokenViewModel> StudioTemplateTokens { get; } = [];
 
     // Schemes & Keys state
     public BulkObservableCollection<SchemeCatalogEntry> BuiltInSchemes { get; } = [];
@@ -351,7 +378,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         RecentPathsStore? recentStore = null,
         AppSettingsStore? settingsStore = null,
         AudioPreviewService? audioPlayer = null,
-        IAppUpdateService? updateService = null)
+        IAppUpdateService? updateService = null,
+        GlobalSearchService? globalSearchService = null,
+        ThumbnailCacheService? thumbnailCache = null)
     {
         _updateService = updateService ?? NullAppUpdateService.Instance;
         CanApplyUpdateInPlace = _updateService.CanApplyInPlace;
@@ -359,10 +388,19 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         _recentStore = recentStore ?? new();
         _settingsStore = settingsStore ?? new();
         _registry = registry;
+        _globalSearchService = globalSearchService ?? new GlobalSearchService(registry);
+        _thumbnailCache = thumbnailCache ?? new ThumbnailCacheService(registry);
         _repackService = repackService;
         _imageConversionService = imageConversionService;
         _previewLoader = new ResourcePreviewLoader(registry);
         _detector = detector;
+        GlobalSearchDialogVm = new GlobalSearchDialogViewModel(
+            _globalSearchService,
+            () => _lastOpenedRoot,
+            GetCurrentContainerSegments,
+            GetCurrentLocationLabel,
+            (root, ct) => BuildContext(root, ct),
+            NavigateToGlobalSearchHitAsync);
         _extractor = extractor;
         _extractionService = extractionService;
         _externalToolRunner = externalToolRunner;
@@ -392,15 +430,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
             OnPropertyChanged(nameof(HasStudioLayers));
             OnPropertyChanged(nameof(StudioLayerCount));
             NotifyStudioCommands();
-            if (!_suppressLayerRefresh) BumpStudioRevision();
+            if (!_suppressLayerRefresh)
+            {
+                RefreshFilteredStudioLayers();
+                BumpStudioRevision();
+                RebuildStudioVariantAxes();
+                RefreshStudioBatchSummary();
+            }
+            else
+            {
+                OnPropertyChanged(nameof(StudioLayerCountText));
+            }
             ShowAllLayersCommand.NotifyCanExecuteChanged();
             HideAllLayersCommand.NotifyCanExecuteChanged();
-            if (!_suppressLayerRefresh) RefreshStudioBatchSummary();
+            SoloSelectedLayerCommand.NotifyCanExecuteChanged();
         };
         StudioGroups.CollectionChanged += (_, _) =>
         {
             if (_suppressLayerRefresh) return;
             BumpStudioRevision();
+            RebuildStudioVariantAxes();
             RefreshStudioBatchSummary();
         };
         UpdateDiagnosticResult();
@@ -434,6 +483,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         VgmstreamArgs = settings.VgmstreamArgs;
         AutoCheckUpdates = settings.AutoCheckUpdates;
         SkippedUpdateVersion = settings.SkippedUpdateVersion;
+        AudioVolumePercent = Math.Clamp(settings.AudioVolume * 100.0, 0.0, 100.0);
+        _audioPlayer.Volume = (float)EffectiveAudioVolume;
+        AudioLoopSingle = settings.AudioLoopSingle;
+        AudioAutoAdvance = !settings.AudioLoopSingle && settings.AudioAutoAdvance;
+        IsExplorerGalleryView = settings.IsExplorerGalleryView;
         _settingsLoaded = true;
     }
 
@@ -615,9 +669,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
     partial void OnDiagnosticsFilterIndexChanged(int value) => ApplyDiagnosticsFilter();
     partial void OnStudioTitleChanged(string value) => BumpStudioRevision();
     partial void OnBatchTemplateChanged(string value) => ScheduleStudioBatchSummaryRefresh();
+    partial void OnStudioLayerSearchQueryChanged(string value) => RefreshFilteredStudioLayers();
+    partial void OnShowOnlyVisibleStudioLayersChanged(bool value) => RefreshFilteredStudioLayers();
     partial void OnInferStudioGroupsChanged(bool value)
     {
-        if (!_suppressLayerRefresh) RefreshStudioBatchSummary();
+        if (!_suppressLayerRefresh)
+        {
+            RebuildStudioVariantAxes();
+            RefreshStudioBatchSummary();
+        }
     }
     partial void OnSelectedStudioLayerChanged(StudioLayerViewModel? value)
     {
@@ -661,6 +721,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
         OnPropertyChanged(nameof(CanExtractSelected));
         OnPropertyChanged(nameof(CanExtractCurrentList));
         OnPropertyChanged(nameof(CanSendSelectedToStudio));
+        OnPropertyChanged(nameof(CanBatchComposeSelectedMetadata));
         if (!value) IsProgressIndeterminate = false;
     }
 
@@ -862,6 +923,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IAsyncDispos
 
         _activeCts?.Cancel();
         _runtimeKeyCts?.Cancel();
+        GlobalSearchDialogVm.CancelActiveSearch();
+        CancelGalleryThumbnails(clearCache: true, clearRows: true);
+        _thumbnailCache.Dispose();
+        ResetTextPreviewState();
         ReleaseUpdateResources();
         IsBusy = false;
 

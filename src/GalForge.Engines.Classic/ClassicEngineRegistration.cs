@@ -309,10 +309,31 @@ public static class ClassicEngineRegistration
         addImage(new StandardMagicImageDecoder());
 
         addSpriteMetadata(new KrkrFgimageMetadataReader());
+        addSpriteMetadata(new KrkrStandMetadataReader());
         addSpriteMetadata(new G00SpriteMetadataReader());
         addSpriteMetadata(new ArtemisSpriteMetadataReader());
+        addSpriteMetadata(new ArtemisExlistMetadataReader());
+        addSpriteMetadata(new ArtemisPosPngSpriteMetadataReader());
         addSpriteMetadata(new PnaSpriteMetadataReader());
         addSpriteMetadata(new Hg3SpriteMetadataReader());
+        addSpriteMetadata(new CatSystemAtxSpriteMetadataReader());
+        addSpriteMetadata(new ShiinaRioS25SpriteMetadataReader());
+        addSpriteMetadata(new AdvHdWipSpriteMetadataReader());
+        addSpriteMetadata(new KaguyaAnmSpriteMetadataReader());
+        addSpriteMetadata(new MngSpriteMetadataReader());
+        addSpriteMetadata(new MalieDziSpriteMetadataReader());
+        addSpriteMetadata(new FvpNvsgSpriteMetadataReader());
+        addSpriteMetadata(new BgiBaseSpriteMetadataReader());
+        addSpriteMetadata(new EscudeLsfSpriteMetadataReader());
+        addSpriteMetadata(new MagesLaySpriteMetadataReader());
+        addSpriteMetadata(new EntisLayerSetMetadataReader());
+        addSpriteMetadata(new QlieAbmpSpriteMetadataReader());
+        addSpriteMetadata(new KaguyaPl00SpriteMetadataReader());
+        addSpriteMetadata(new KaguyaPl10SpriteMetadataReader());
+        addSpriteMetadata(new Fc01McaSpriteMetadataReader());
+        addSpriteMetadata(new IkuraTanSpriteMetadataReader());
+        addSpriteMetadata(new LilimAbmSpriteMetadataReader());
+        addSpriteMetadata(new PsdSpriteMetadataReader());
         addSpriteMetadata(new PimgSpriteMetadataReader());
 
         if (addAudio is not null) ClassicAdditionalRegistration.Audio(addAudio);

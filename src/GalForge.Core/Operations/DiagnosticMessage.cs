@@ -25,7 +25,8 @@ public enum DiagnosticCode
     ExternalToolDisabled = 112,
     ExternalToolFailed = 113,
     InvalidProject = 114,
-    VerificationRequired = 115
+    VerificationRequired = 115,
+    InvalidInput = 116
 }
 
 public sealed record DiagnosticMessage(

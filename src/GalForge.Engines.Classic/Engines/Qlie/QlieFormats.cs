@@ -172,6 +172,128 @@ public sealed class QlieAbmpArchiveFormat()
         return items;
     }
 
+    internal readonly record struct AbmpImageEntry(string Name, long Offset, long Size, bool Is1Pc);
+
+    internal static IReadOnlyList<AbmpImageEntry> EnumerateImageEntries(string name, IBinarySource s, OperationContext c)
+    {
+        string baseName = Wave6Batch5Helper.StemOrDefault(name, "abmp");
+        var items = new List<AbmpImageEntry>();
+        long pos = 0x10;
+        int n = 0;
+        byte[] typeBuf = new byte[0x10];
+
+        while (pos + 0x10 <= s.Length)
+        {
+            c.CancellationToken.ThrowIfCancellationRequested();
+            s.ReadExactlyAt(pos, typeBuf);
+            pos += 0x10;
+
+            if (typeBuf.AsSpan().StartsWith("abdata"u8))
+            {
+                Bounds(pos, 4, s.Length);
+                uint size = s.ReadUInt32LE(pos);
+                pos += 4;
+                Bounds(pos, size, s.Length);
+                pos = checked(pos + size);
+            }
+            else if (typeBuf.AsSpan().StartsWith("abimage10\0"u8) ||
+                     typeBuf.AsSpan().StartsWith("absound10\0"u8))
+            {
+                bool isImage = typeBuf.AsSpan().StartsWith("abimage10\0"u8);
+                Bounds(pos, 1, s.Length);
+                int count = s.ReadUInt8(pos++);
+                for (int i = 0; i < count; i++)
+                {
+                    c.CancellationToken.ThrowIfCancellationRequested();
+                    if (pos + 0x10 > s.Length) break;
+                    s.ReadExactlyAt(pos, typeBuf);
+                    pos += 0x10;
+                    int tagEnd = typeBuf.AsSpan().IndexOf((byte)0);
+                    string tag = Encoding.ASCII.GetString(typeBuf, 0, tagEnd < 0 ? 0x10 : tagEnd);
+                    string? rawName = null;
+
+                    if (tag == "abimgdat15")
+                    {
+                        Bounds(pos, 6, s.Length);
+                        int ver = s.ReadInt32LE(pos);
+                        pos += 4;
+                        int ulen = s.ReadUInt16LE(pos);
+                        pos += 2;
+                        if (ulen > 0)
+                        {
+                            int byteLen = checked(ulen * 2);
+                            Bounds(pos, byteLen, s.Length);
+                            rawName = Wide.GetString(Bytes(s, pos, byteLen, c.Limits.MaxMetadataBytes, c.CancellationToken));
+                            pos += byteLen;
+                        }
+                        Bounds(pos, 2, s.Length);
+                        int alen = s.ReadUInt16LE(pos);
+                        pos += 2;
+                        if (alen > 0)
+                        {
+                            Bounds(pos, alen, s.Length);
+                            if (string.IsNullOrEmpty(rawName))
+                                rawName = NameLenient(Bytes(s, pos, alen, c.Limits.MaxMetadataBytes, c.CancellationToken));
+                            pos += alen;
+                        }
+                        pos = checked(pos + 1 + (ver == 2 ? 0x1D : 0x11));
+                    }
+                    else if (tag == "absnddat12")
+                    {
+                        Bounds(pos, 6, s.Length);
+                        pos += 4;
+                        int ulen = s.ReadUInt16LE(pos);
+                        pos += 2;
+                        if (ulen > 0) pos = checked(pos + checked(ulen * 2));
+                        if (s.Length - pos <= 7) break;
+                        pos += 7;
+                    }
+                    else
+                    {
+                        Bounds(pos, 2, s.Length);
+                        int alen = s.ReadUInt16LE(pos);
+                        pos += 2;
+                        if (alen > 0)
+                        {
+                            Bounds(pos, alen, s.Length);
+                            rawName = NameLenient(Bytes(s, pos, alen, c.Limits.MaxMetadataBytes, c.CancellationToken));
+                            pos += alen;
+                        }
+                        if (tag != "abimgdat10" && tag != "absnddat10")
+                        {
+                            Bounds(pos, 2, s.Length);
+                            int skip = s.ReadUInt16LE(pos);
+                            pos = checked(pos + 2 + skip);
+                            if (tag == "abimgdat13") pos = checked(pos + 0x0C);
+                            else if (tag == "abimgdat14") pos = checked(pos + 0x4C);
+                        }
+                        Bounds(pos, 1, s.Length);
+                        pos += 1;
+                    }
+
+                    Bounds(pos, 4, s.Length);
+                    uint size = s.ReadUInt32LE(pos);
+                    pos += 4;
+                    if (isImage && size != 0 && pos + size <= s.Length)
+                    {
+                        string fallback = $"{baseName}#{n++}";
+                        string entryName = string.IsNullOrWhiteSpace(rawName)
+                            ? fallback
+                            : Wave6Batch5Helper.SanitizeName(rawName, fallback);
+                        bool is1Pc = size >= 12 && s.ReadUInt32LE(pos) == 0xFF435031u;
+                        items.Add(new(entryName, pos, size, is1Pc));
+                    }
+                    pos = checked(pos + size);
+                }
+            }
+            else
+            {
+                break;
+            }
+        }
+        return items;
+    }
+
     internal static Item CreateEntry(IBinarySource s, string name, long off, long size)
     {
         if (size >= 12 && s.ReadUInt32LE(off) == 0xFF435031u)

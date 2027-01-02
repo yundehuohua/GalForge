@@ -93,7 +93,8 @@ try
         "pack" => await RunPackAsync(parsed, registry, sp.GetRequiredService<ArchiveRepackService>(), ctx, output),
         "convert-image" => await RunConvertImageAsync(parsed, registry, sp.GetRequiredService<ImageConversionService>(), ctx, output),
         "runtime-key" => await RunRuntimeKeyAsync(parsed, sp.GetRequiredService<IRuntimeKeyExtractor>(), catalog, ctx, output),
-        "compose" => await RunComposeAsync(parsed, sp.GetRequiredService<ISpriteCompositor>(),
+        "compose" => await RunComposeAsync(parsed, registry, sp.GetRequiredService<ISpriteCompositor>(),
+            sp.GetRequiredService<SpriteManifestLoader>(), sp.GetRequiredService<SpriteBatchQueueService>(),
             sp.GetRequiredService<IExtractionService>(), ctx, output),
         "render-anim" => await RunRenderAnimAsync(parsed, registry, sp.GetRequiredService<ISpriteCompositor>(),
             sp.GetRequiredService<IExtractionService>(), ctx, output),
@@ -412,19 +413,84 @@ static async Task<int> RunConvertImageAsync(
 
 static async Task<int> RunComposeAsync(
     CliArgs cli,
+    FormatRegistry registry,
     ISpriteCompositor compositor,
+    SpriteManifestLoader manifestLoader,
+    SpriteBatchQueueService batchQueueService,
     IExtractionService extractionService,
     OperationContext ctx,
     CliOutput output)
 {
     if (cli.Positionals.Count < 1 || string.IsNullOrWhiteSpace(cli.Output))
     {
-        return output.Usage("Usage: galforge compose <project.json|folder> --output <file|dir> [--format png|webp|psd] [--trim] [--rle] [--batch] [--template ...] [--auto-align] [--json]");
+        return output.Usage("Usage: galforge compose <project.json|metadata|folder|archive> --output <file|dir> [--format png|webp|psd] [--trim] [--trim-padding <n>] [--max-width <n>] [--max-height <n>] [--visible-only] [--rle] [--batch] [--batch-all] [--filter <axis=v1,v2>] [--template ...] [--auto-align] [--overwrite] [--json]");
     }
 
     string inputPath = Path.GetFullPath(cli.Positionals[0]);
+    string fmt = (cli.Format ?? (cli.Batch || cli.BatchAll ? "png" : Path.GetExtension(cli.Output!).TrimStart('.'))).ToLowerInvariant();
+    if ((cli.Batch || cli.BatchAll) && fmt is not ("png" or "webp"))
+    {
+        return output.Error(DiagnosticMessage.Error(
+            DiagnosticCode.UnsupportedFormat,
+            $"Batch compose supports only png and webp output, not '{fmt}'."));
+    }
+    var renderOpts = new SpriteRenderOptions(
+        TrimTransparent: cli.Trim,
+        TrimPadding: cli.Trim ? cli.TrimPadding : 0,
+        MaxOutputWidth: cli.MaxWidth,
+        MaxOutputHeight: cli.MaxHeight);
+    SpriteVariantFilter? variantFilter = cli.VariantFilters.Count > 0
+        ? new SpriteVariantFilter(cli.VariantFilters.ToDictionary(
+            kv => kv.Key,
+            kv => (IReadOnlySet<string>)new HashSet<string>(kv.Value, StringComparer.Ordinal),
+            StringComparer.OrdinalIgnoreCase))
+        : null;
+
+    if (cli.BatchAll)
+    {
+        var openRes = await VirtualFileSystem.OpenForExplorerAsync(inputPath, registry, ctx);
+        if (!openRes.IsSuccess) return output.Error(openRes.Error!);
+        await using var vfs = openRes.Value;
+        var listRes = await vfs.ListChildrenAsync(vfs.Root.Id, ctx);
+        if (!listRes.IsSuccess) return output.Error(listRes.Error!);
+        var metadataNodes = listRes.Value
+            .Where(n => n.Metadata?.ContainsKey("unavailableReason") != true &&
+                        (n.Capabilities & ArchiveEntryCapabilities.SpriteMetadata) != 0)
+            .OrderBy(n => n.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (metadataNodes.Length == 0)
+            return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"No sprite metadata files found in {inputPath}."));
+
+        string ext = fmt == "webp" ? "webp" : "png";
+        string tpl = string.IsNullOrWhiteSpace(cli.Template) ? $"{{name}}_{{index:D4}}.{ext}" : cli.Template!;
+        var queueOpts = new SpriteBatchQueueOptions(
+            tpl, renderOpts, WebP: fmt == "webp", Overwrite: cli.Overwrite, CreateSubfolderPerCharacter: true, VariantFilter: variantFilter);
+        var queueRes = await batchQueueService.RunAsync(vfs, metadataNodes, cli.Output!, queueOpts, ctx);
+        if (queueRes.Cancelled) throw new OperationCanceledException(ctx.CancellationToken);
+
+        bool ok = queueRes.TotalFailedImages == 0 && queueRes.SucceededCharacters > 0;
+        if (cli.Json)
+        {
+            output.WriteJson(queueRes, ok ? null :
+                queueRes.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) ??
+                DiagnosticMessage.Error(DiagnosticCode.IoError, "Batch sprite queue completed with failures or no exported characters."),
+                queueRes.Diagnostics);
+        }
+        else
+        {
+            Console.WriteLine($"Batch queue exported {queueRes.TotalExportedImages} image(s) across {queueRes.SucceededCharacters}/{queueRes.TotalCharacters} character(s) ({queueRes.SkippedCharacters} skipped, {queueRes.TotalFailedImages} failed) -> {cli.Output}");
+            foreach (var c in queueRes.Characters)
+                Console.WriteLine(c.Skipped ? $"  [SKIP] {c.SourceName}: {c.SkipReason}" : $"  [OK] {c.SourceName} -> {c.OutputSubfolder}: {c.Succeeded}/{c.TotalCombinations} ({c.Failed} failed)");
+        }
+        return ok ? 0 : 1;
+    }
+
     SpriteCompositionDefinition comp;
     string baseDir;
+    bool isMetadataSource = false;
+    StudioSessionManager? manifestSession = null;
+    Dictionary<string, byte[]>? manifestSnapshot = null;
+    var companionRefs = new List<string>();
 
     if (Directory.Exists(inputPath))
     {
@@ -437,10 +503,19 @@ static async Task<int> RunComposeAsync(
             {
                 ctx.CancellationToken.ThrowIfCancellationRequested();
                 using var info = SKCodec.Create(f);
-                return info is null ? (FilePath: f, Width: 0, Height: 0) : (FilePath: f, info.Info.Width, info.Info.Height);
+                if (info is null || info.Info.Width <= 0 || info.Info.Height <= 0)
+                    return (Rel: f, Name: Path.GetFileName(f), Width: 0, Height: 0, HasCoord: false, Coord: default(PngCoordinateInfo));
+                bool hasCoord = false;
+                PngCoordinateInfo coord = default;
+                if (Path.GetExtension(f).Equals(".png", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var fs = new GalForge.Infrastructure.IO.FileBinarySource(f);
+                    hasCoord = PngCoordinateMetadata.TryRead(fs, ctx.Limits, out coord);
+                }
+                string rel = Path.GetRelativePath(inputPath, f).Replace('\\', '/');
+                return (Rel: rel, Name: Path.GetFileName(f), Width: info.Info.Width, Height: info.Info.Height, HasCoord: hasCoord, Coord: coord);
             })
             .Where(static x => x.Width > 0 && x.Height > 0)
-            .Select(x => (FilePath: Path.GetRelativePath(inputPath, x.FilePath).Replace('\\', '/'), x.Width, x.Height))
             .ToArray();
 
         if (imgFiles.Length == 0)
@@ -449,27 +524,85 @@ static async Task<int> RunComposeAsync(
         }
 
         string groupName = Path.GetFileName(inputPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        comp = SmartFilenameGrouper.GroupFiles(string.IsNullOrEmpty(groupName) ? "sprite" : groupName, imgFiles);
+        string safeGroupName = string.IsNullOrEmpty(groupName) ? "sprite" : groupName;
+        bool sameCanvas = imgFiles.All(f => f.Width == imgFiles[0].Width && f.Height == imgFiles[0].Height);
+        bool anyCoord = imgFiles.Any(f => f.HasCoord);
+        if (!sameCanvas || anyCoord)
+        {
+            var diffInputs = imgFiles.Select(f => new SpriteDiffLayerInput(
+                f.Rel, f.Name, f.Width, f.Height,
+                f.HasCoord ? f.Coord.OffsetX : 0,
+                f.HasCoord ? f.Coord.OffsetY : 0,
+                0, 0, f.HasCoord,
+                f.HasCoord && f.Coord.FrameCount > 1 && f.Coord.FrameWidth.HasValue && f.Coord.FrameHeight.HasValue
+                    ? new SpriteSourceRect(0, 0, f.Coord.FrameWidth.Value, f.Coord.FrameHeight.Value) : null)).ToArray();
+            if (!SpriteDiffSetAssembler.TryAssembleSelection(safeGroupName, diffInputs, requireStrongSignal: false, out var assembled) ||
+                assembled is null)
+            {
+                return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Could not assemble sprite/CG directory: {inputPath}."));
+            }
+            comp = assembled;
+        }
+        else
+        {
+            comp = SmartFilenameGrouper.GroupFiles(safeGroupName, imgFiles.Select(f => (f.Rel, f.Width, f.Height)).ToArray());
+        }
     }
     else if (File.Exists(inputPath))
     {
         baseDir = Path.GetDirectoryName(inputPath) ?? Path.GetPathRoot(inputPath)!;
-        var loaded = await SpriteProjectSerializer.LoadFromFileAsync(inputPath, ctx.CancellationToken);
-        if (!loaded.IsSuccess)
+        Result<SpriteCompositionDefinition>? projectLoaded = null;
+        if (Path.GetExtension(inputPath).Equals(".json", StringComparison.OrdinalIgnoreCase))
         {
-            return output.Error(loaded.Error!);
+            projectLoaded = await SpriteProjectSerializer.LoadFromFileAsync(inputPath, ctx.CancellationToken);
         }
-        comp = loaded.Value;
+        if (projectLoaded is { IsSuccess: true } okProject)
+        {
+            comp = okProject.Value;
+        }
+        else
+        {
+            var manifestRes = await manifestLoader.LoadLocalMetadataFileAsync(inputPath, ctx);
+            if (!manifestRes.IsSuccess)
+                return output.Error(projectLoaded?.Error ?? manifestRes.Error!);
+            comp = manifestRes.Value.Composition;
+            isMetadataSource = true;
+            manifestSession = new StudioSessionManager();
+            foreach (var (key, bytes) in manifestRes.Value.Assets)
+            {
+                manifestSession.ImageCache[key] = bytes;
+            }
+            companionRefs.AddRange(manifestRes.Value.ResolvedCompanionPaths);
+            manifestSnapshot = manifestSession.CreateSnapshot();
+            foreach (var d in manifestRes.Value.Diagnostics) output.Diagnostics.Report(d);
+        }
     }
     else
     {
         return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, $"Input path not found: {inputPath}"));
     }
 
+    static bool SameFullPath(string left, string right) =>
+        SafePathValidator.PathIdentity.AreSamePath(left, right);
+
+    HashSet<string> CollectProtectedInputPaths()
+    {
+        var protectedPaths = new HashSet<string>(SafePathValidator.PathIdentity.Comparer);
+        if (File.Exists(inputPath)) protectedPaths.Add(Path.GetFullPath(inputPath));
+        foreach (string inputRef in comp.Layers.Select(l => l.SourceRef).Concat(companionRefs))
+        {
+            if (SafePathValidator.ResolveSafeFullPath(baseDir, inputRef) is { IsSuccess: true } sourcePath)
+                protectedPaths.Add(Path.GetFullPath(sourcePath.Value));
+        }
+        return protectedPaths;
+    }
+
     // Strictly restrict ALL layer SourceRef paths inside baseDir (no absolute paths, no traversal, no symlinks).
     ValueTask<Result<DecodedImage>> ResolveLayer(SpriteLayerDefinition layer, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
+        if (manifestSession is not null && manifestSnapshot is not null)
+            return manifestSession.ResolveLayerCachedAsync(layer, manifestSnapshot, null, ctx.Limits, ct);
         var safePath = SafePathValidator.ResolveSafeFullPath(baseDir, layer.SourceRef);
         if (!safePath.IsSuccess)
         {
@@ -479,140 +612,200 @@ static async Task<int> RunComposeAsync(
         return ValueTask.FromResult(StraightAlphaImageDecoder.DecodeFile(safePath.Value, ctx.Limits, layer.LayerId));
     }
 
-    if (cli.AutoAlign && comp.Layers.Count > 1)
+    try
     {
-        var ordered = comp.Layers.OrderBy(l => l.ZIndex).ToList();
-        var baseRes = await ResolveLayer(ordered[0], ctx.CancellationToken);
-        if (baseRes.IsSuccess)
+        if (cli.AutoAlign && comp.Layers.Count > 1)
         {
-            using var baseImg = baseRes.Value;
-            var updated = new List<SpriteLayerDefinition>(ordered.Count) { ordered[0] };
-            for (int i = 1; i < ordered.Count; i++)
+            var ordered = comp.Layers.OrderBy(l => l.ZIndex).ToList();
+            var baseRes = await ResolveLayer(ordered[0], ctx.CancellationToken);
+            if (baseRes.IsSuccess)
             {
-                var ovRes = await ResolveLayer(ordered[i], ctx.CancellationToken);
-                if (!ovRes.IsSuccess) { updated.Add(ordered[i]); continue; }
-                using var ovImg = ovRes.Value;
-                var align = AlphaEdgeAutoAligner.Align(baseImg, ovImg);
-                if (!align.IsAmbiguous)
+                using var baseImg = baseRes.Value;
+                var updated = new List<SpriteLayerDefinition>(ordered.Count) { ordered[0] };
+                for (int i = 1; i < ordered.Count; i++)
                 {
-                    updated.Add(ordered[i] with { OffsetX = align.OffsetX, OffsetY = align.OffsetY });
+                    var ovRes = await ResolveLayer(ordered[i], ctx.CancellationToken);
+                    if (!ovRes.IsSuccess) { updated.Add(ordered[i]); continue; }
+                    using var ovImg = ovRes.Value;
+                    var align = AlphaEdgeAutoAligner.Align(baseImg, ovImg);
+                    if (!align.IsAmbiguous)
+                    {
+                        updated.Add(ordered[i] with { OffsetX = align.OffsetX, OffsetY = align.OffsetY });
+                    }
+                    else
+                    {
+                        output.Diagnostics.Report(DiagnosticMessage.Warn(
+                            DiagnosticCode.AmbiguousMatch,
+                            $"Auto-align skipped ambiguous layer '{ordered[i].DisplayName}': {align.DiagnosticNote} (conf={align.Confidence:F2})",
+                            ordered[i].LayerId));
+                        updated.Add(ordered[i]);
+                    }
                 }
-                else
+                comp = comp with { Layers = updated };
+            }
+        }
+
+        if (cli.Batch)
+        {
+            string ext = fmt == "webp" ? "webp" : "png";
+            string tpl = string.IsNullOrWhiteSpace(cli.Template) ? $"{{name}}_{{index:D4}}.{ext}" : cli.Template!;
+            var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits,
+                inferGroups: isMetadataSource || comp.VariantAxes is { Count: > 0 }, filter: variantFilter);
+            if (plan.TotalCombinations == 0)
+            {
+                return output.Error(DiagnosticMessage.Error(
+                    DiagnosticCode.InvalidProject,
+                    "Batch compose produced no combinations to export (check groups and --filter)."));
+            }
+            if (plan.ExceedsLimit || plan.CollisionPaths.Count > 0)
+            {
+                return output.Error(DiagnosticMessage.Error(
+                    plan.ExceedsLimit ? DiagnosticCode.ResourceLimitExceeded : DiagnosticCode.CollisionDetected,
+                    plan.ExceedsLimit
+                        ? $"Batch combination count ({plan.TotalCombinations}) exceeds limit ({ctx.Limits.MaxBatchCombinations})."
+                        : $"Batch output collisions detected: {string.Join(", ", plan.CollisionPaths)}"));
+            }
+
+            var protectedPaths = CollectProtectedInputPaths();
+            foreach (var item in plan.Items)
+            {
+                ctx.CancellationToken.ThrowIfCancellationRequested();
+                var destination = extractionService.ValidateDestinationPath(cli.Output!, item.RelativeOutputPath);
+                if (!destination.IsSuccess)
+                    return output.Error(destination.Error!);
+                string destinationFull = Path.GetFullPath(destination.Value);
+                if (protectedPaths.Contains(destinationFull))
                 {
-                    output.Diagnostics.Report(DiagnosticMessage.Warn(
-                        DiagnosticCode.AmbiguousMatch,
-                        $"Auto-align skipped ambiguous layer '{ordered[i].DisplayName}': {align.DiagnosticNote} (conf={align.Confidence:F2})",
-                        ordered[i].LayerId));
-                    updated.Add(ordered[i]);
+                    return output.Error(DiagnosticMessage.Error(
+                        DiagnosticCode.CollisionDetected,
+                        $"Batch output path must not overwrite an input or layer file: {destinationFull}",
+                        item.RelativeOutputPath));
                 }
             }
-            comp = comp with { Layers = updated };
+
+            var batchResult = await BatchSpriteExporter.ExecuteAsync(
+                comp, plan, cli.Output!, ResolveLayer, compositor, extractionService, renderOpts,
+                webp: fmt == "webp", context: ctx, overwrite: cli.Overwrite);
+            if (batchResult.Cancelled) throw new OperationCanceledException(ctx.CancellationToken);
+
+            if (cli.Json)
+            {
+                output.WriteJson(batchResult, batchResult.Failed == 0 ? null :
+                    batchResult.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) ??
+                    DiagnosticMessage.Error(DiagnosticCode.IoError, "Batch export failed."), batchResult.Diagnostics);
+            }
+            else
+            {
+                Console.WriteLine($"Batch exported {batchResult.Succeeded}/{plan.TotalCombinations} ({batchResult.Failed} failed) -> {cli.Output}");
+                foreach (var d in batchResult.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+            }
+            return batchResult.Failed == 0 ? 0 : 1;
         }
-    }
 
-    string fmt = (cli.Format ?? (cli.Batch ? "png" : Path.GetExtension(cli.Output!).TrimStart('.'))).ToLowerInvariant();
-    var renderOpts = new SpriteRenderOptions(TrimTransparent: cli.Trim);
-
-    if (cli.Batch)
-    {
-        string ext = fmt == "webp" ? "webp" : "png";
-        string tpl = string.IsNullOrWhiteSpace(cli.Template) ? $"{{name}}_{{index:D4}}.{ext}" : cli.Template!;
-        var plan = BatchSpriteExporter.BuildPlan(comp, tpl, ctx.Limits, inferGroups: comp.VariantAxes is { Count: > 0 });
-        if (plan.ExceedsLimit || plan.CollisionPaths.Count > 0)
+        string outFull = Path.GetFullPath(cli.Output!);
+        string outDir = Path.GetDirectoryName(outFull) ?? Directory.GetCurrentDirectory();
+        var protectedInputPaths = CollectProtectedInputPaths();
+        if (File.Exists(inputPath) && SameFullPath(inputPath, outFull))
         {
             return output.Error(DiagnosticMessage.Error(
-                plan.ExceedsLimit ? DiagnosticCode.ResourceLimitExceeded : DiagnosticCode.CollisionDetected,
-                plan.ExceedsLimit
-                    ? $"Batch combination count ({plan.TotalCombinations}) exceeds limit ({ctx.Limits.MaxBatchCombinations})."
-                    : $"Batch output collisions detected: {string.Join(", ", plan.CollisionPaths)}"));
+                DiagnosticCode.CollisionDetected,
+                $"Output path must not overwrite the input file: {outFull}",
+                outFull));
+        }
+        if (protectedInputPaths.Contains(outFull))
+        {
+            return output.Error(DiagnosticMessage.Error(
+                DiagnosticCode.CollisionDetected,
+                $"Output path must not overwrite an input layer file: {outFull}",
+                outFull));
+        }
+        if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
+
+        if (fmt == "psd")
+        {
+            var psdComp = cli.VisibleOnly
+                ? comp with { Layers = comp.Layers.Where(l => l.Visible).ToArray() }
+                : comp;
+            if (psdComp.Layers.Count == 0)
+                return output.Error(DiagnosticMessage.Error(DiagnosticCode.InvalidProject, "No visible layers remain for PSD export."));
+
+            var mergedRes = await compositor.RenderAsync(psdComp, ResolveLayer, new SpriteRenderOptions(TrimTransparent: false), ctx.CancellationToken);
+            if (!mergedRes.IsSuccess)
+            {
+                return output.Error(mergedRes.Error!);
+            }
+
+            using var merged = mergedRes.Value;
+            var resolved = new List<(SpriteLayerDefinition Layer, DecodedImage Image)>();
+            try
+            {
+                foreach (var layer in psdComp.Layers)
+                {
+                    var r = await ResolveLayer(layer, ctx.CancellationToken);
+                    if (!r.IsSuccess)
+                    {
+                        return output.Error(r.Error!);
+                    }
+                    resolved.Add((layer, r.Value));
+                }
+
+                var psdRes = PsdWriter.WritePsd(psdComp, resolved, merged, usePackBitsRle: cli.Rle);
+                if (!psdRes.IsSuccess)
+                {
+                    return output.Error(psdRes.Error!);
+                }
+
+                var psdWrite = await extractionService.WriteBytesAtomicAsync(
+                    outDir, Path.GetFileName(outFull), psdRes.Value, ctx, overwrite: cli.Overwrite);
+                if (!psdWrite.IsSuccess)
+                {
+                    return output.Error(psdWrite.Error!);
+                }
+                if (cli.Json)
+                    output.WriteJson(new { ok = true, output = outFull, format = "psd", layers = resolved.Count, bytes = psdRes.Value.Length });
+                else
+                    Console.WriteLine($"Composed PSD ({resolved.Count} layers, {psdRes.Value.Length} bytes, rle={cli.Rle}) -> {outFull}");
+                return 0;
+            }
+            finally
+            {
+                foreach (var (_, img) in resolved) img.Dispose();
+            }
         }
 
-        var batchResult = await BatchSpriteExporter.ExecuteAsync(
-            comp, plan, cli.Output!, ResolveLayer, compositor, extractionService, renderOpts, webp: fmt == "webp", context: ctx);
-        if (batchResult.Cancelled) throw new OperationCanceledException(ctx.CancellationToken);
+        var renderRes = await compositor.RenderAsync(comp, ResolveLayer, renderOpts, ctx.CancellationToken);
+        if (!renderRes.IsSuccess)
+        {
+            return output.Error(renderRes.Error!);
+        }
 
+        using var rendered = renderRes.Value;
+        var encoded = fmt == "webp" ? compositor.EncodeWebP(rendered) : compositor.EncodePng(rendered);
+        if (!encoded.IsSuccess)
+        {
+            return output.Error(encoded.Error!);
+        }
+
+        var imageWrite = await extractionService.WriteBytesAtomicAsync(
+            outDir, Path.GetFileName(outFull), encoded.Value, ctx, overwrite: cli.Overwrite);
+        if (!imageWrite.IsSuccess)
+        {
+            return output.Error(imageWrite.Error!);
+        }
         if (cli.Json)
         {
-            output.WriteJson(batchResult, batchResult.Failed == 0 ? null :
-                batchResult.Diagnostics.FirstOrDefault(d => d.Severity == DiagnosticSeverity.Error) ??
-                DiagnosticMessage.Error(DiagnosticCode.IoError, "Batch export failed."), batchResult.Diagnostics);
+            output.WriteJson(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height, format = fmt });
         }
         else
         {
-            Console.WriteLine($"Batch exported {batchResult.Succeeded}/{plan.TotalCombinations} ({batchResult.Failed} failed) -> {cli.Output}");
-            foreach (var d in batchResult.Diagnostics) Console.WriteLine($"[{d.Severity}/{d.Code}] {d.Message}");
+            Console.WriteLine($"Composed {rendered.Width}x{rendered.Height} -> {outFull}");
         }
-        return batchResult.Failed == 0 ? 0 : 1;
+        return 0;
     }
-
-    string outFull = Path.GetFullPath(cli.Output!);
-    string? outDir = Path.GetDirectoryName(outFull);
-    if (!string.IsNullOrEmpty(outDir)) Directory.CreateDirectory(outDir);
-
-    if (fmt == "psd")
+    finally
     {
-        var mergedRes = await compositor.RenderAsync(comp, ResolveLayer, new SpriteRenderOptions(TrimTransparent: false), ctx.CancellationToken);
-        if (!mergedRes.IsSuccess)
-        {
-            return output.Error(mergedRes.Error!);
-        }
-
-        using var merged = mergedRes.Value;
-        var resolved = new List<(SpriteLayerDefinition Layer, DecodedImage Image)>();
-        try
-        {
-            foreach (var layer in comp.Layers)
-            {
-                var r = await ResolveLayer(layer, ctx.CancellationToken);
-                if (!r.IsSuccess)
-                {
-                    return output.Error(r.Error!);
-                }
-                resolved.Add((layer, r.Value));
-            }
-
-            var psdRes = PsdWriter.WritePsd(comp, resolved, merged, usePackBitsRle: cli.Rle);
-            if (!psdRes.IsSuccess)
-            {
-                return output.Error(psdRes.Error!);
-            }
-
-            await File.WriteAllBytesAsync(outFull, psdRes.Value, ctx.CancellationToken);
-            if (cli.Json)
-                output.WriteJson(new { ok = true, output = outFull, format = "psd", layers = resolved.Count, bytes = psdRes.Value.Length });
-            else
-                Console.WriteLine($"Composed PSD ({resolved.Count} layers, {psdRes.Value.Length} bytes, rle={cli.Rle}) -> {outFull}");
-            return 0;
-        }
-        finally
-        {
-            foreach (var (_, img) in resolved) img.Dispose();
-        }
+        manifestSession?.Clear();
     }
-
-    var renderRes = await compositor.RenderAsync(comp, ResolveLayer, renderOpts, ctx.CancellationToken);
-    if (!renderRes.IsSuccess)
-    {
-        return output.Error(renderRes.Error!);
-    }
-
-    using var rendered = renderRes.Value;
-    var encoded = fmt == "webp" ? compositor.EncodeWebP(rendered) : compositor.EncodePng(rendered);
-    if (!encoded.IsSuccess)
-    {
-        return output.Error(encoded.Error!);
-    }
-
-    await File.WriteAllBytesAsync(outFull, encoded.Value, ctx.CancellationToken);
-    if (cli.Json)
-    {
-        output.WriteJson(new { ok = true, output = outFull, width = rendered.Width, height = rendered.Height, format = fmt });
-    }
-    else
-    {
-        Console.WriteLine($"Composed {rendered.Width}x{rendered.Height} -> {outFull}");
-    }
-    return 0;
 }
 
 static async Task<int> RunRuntimeKeyAsync(
@@ -1017,7 +1210,7 @@ static void PrintHelp()
                                                             Write translated script text back to engine script format
           runtime-key <game-folder> --exe <path> --format <id> --key-name <name>
                                                             Launch/attach, instrument archive reads, and scan memory for keys
-          compose <project.json|folder> --output <out>      Render PNG/WebP/PSD or batch variants
+          compose <project.json|metadata|folder|archive> --output <out>  Render PNG/WebP/PSD or batch variants
 
         Options:
           --json                 Emit machine-readable JSON output (runtime-key omits raw values by default)
@@ -1027,7 +1220,7 @@ static void PrintHelp()
           --decode-images        Auto-decode supported images to PNG during extract
           --decode-scripts       Decode BGI/Ethornell DSC scripts and script tables to readable TXT
           --flat                 Do not preserve archive subdirectories
-          --overwrite            Allow pack, convert-image, extract or render-anim to replace existing output files
+          --overwrite            Allow pack, convert-image, extract, compose or render-anim to replace existing output files (input and layer source files are never overwritten)
           --format, -f <id>      Archive format for pack or image format for convert-image (inferred from extension when unique)
           --compress | --no-compress
                                  Enable (default) or disable compression for pack / convert-image
@@ -1040,8 +1233,14 @@ static void PrintHelp()
           --canvas-height <n>    Override canvas height for convert-image
           --format, -f png|webp|psd  Output format for compose
           --trim                 Trim transparent margins on compose
+          --trim-padding <n>     Padding pixels preserved when --trim is enabled (0..256)
+          --max-width <n>        Maximum output width in pixels for compose (16..16384)
+          --max-height <n>       Maximum output height in pixels for compose (16..16384)
+          --visible-only         Export only visible layers for compose --format psd
           --rle                  Use PackBits RLE compression for PSD output
           --batch                Export all mutually-exclusive combinations
+          --batch-all            Batch-compose all sprite metadata files in a directory or archive
+          --filter <axis=v1,v2>  Repeatable variant subset filter for compose --batch / --batch-all
           --template <pattern>   Filename template for --batch (default: {name}_{index:D4}.png)
           --auto-align           Auto-align unambiguous overlay layers against layer 0
           --exe <path>           Game executable for runtime-key (required; never auto-launched)
@@ -1160,8 +1359,14 @@ internal sealed class CliArgs
     public bool DecodeScripts { get; private set; }
     public bool Flat { get; private set; }
     public bool Trim { get; private set; }
+    public int TrimPadding { get; private set; }
+    public int? MaxWidth { get; private set; }
+    public int? MaxHeight { get; private set; }
+    public bool VisibleOnly { get; private set; }
     public bool Rle { get; private set; }
     public bool Batch { get; private set; }
+    public bool BatchAll { get; private set; }
+    public Dictionary<string, HashSet<string>> VariantFilters { get; } = new(StringComparer.OrdinalIgnoreCase);
     public bool AutoAlign { get; private set; }
     public bool Save { get; private set; }
     public bool ShowSecret { get; private set; }
@@ -1249,8 +1454,44 @@ internal sealed class CliArgs
                 case "--decode-scripts": r.DecodeScripts = true; break;
                 case "--flat": r.Flat = true; break;
                 case "--trim": r.Trim = true; break;
+                case "--trim-padding":
+                    if (TryTakeValue(a, ref i, out string tpRaw))
+                    {
+                        if (int.TryParse(tpRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int tp) && tp is >= 0 and <= 256) r.TrimPadding = tp;
+                        else r.Errors.Add($"{a} requires an integer in 0..256, got '{tpRaw}'.");
+                    }
+                    break;
+                case "--max-width":
+                    if (TryTakeValue(a, ref i, out string mwRaw))
+                    {
+                        if (int.TryParse(mwRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int mw) && mw is >= 16 and <= 16384) r.MaxWidth = mw;
+                        else r.Errors.Add($"{a} requires an integer in 16..16384, got '{mwRaw}'.");
+                    }
+                    break;
+                case "--max-height":
+                    if (TryTakeValue(a, ref i, out string mhRaw))
+                    {
+                        if (int.TryParse(mhRaw, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int mh) && mh is >= 16 and <= 16384) r.MaxHeight = mh;
+                        else r.Errors.Add($"{a} requires an integer in 16..16384, got '{mhRaw}'.");
+                    }
+                    break;
+                case "--visible-only": r.VisibleOnly = true; break;
                 case "--rle": r.Rle = true; break;
                 case "--batch": r.Batch = true; break;
+                case "--batch-all": r.BatchAll = true; break;
+                case "--filter":
+                {
+                    if (!TryTakeValue(a, ref i, out string spec)) break;
+                    int eq = spec.IndexOf('=');
+                    if (eq <= 0) { r.Errors.Add($"{a} requires axis=val1,val2, got '{spec}'."); break; }
+                    string axis = spec[..eq].Trim();
+                    string rawValues = spec[(eq + 1)..];
+                    if (!r.VariantFilters.TryGetValue(axis, out var set))
+                        r.VariantFilters[axis] = set = new HashSet<string>(StringComparer.Ordinal);
+                    if (rawValues.Length > 0)
+                        foreach (string part in rawValues.Split(',')) set.Add(part);
+                    break;
+                }
                 case "--auto-align": r.AutoAlign = true; break;
                 case "--save": r.Save = true; break;
                 case "--show-secret": r.ShowSecret = true; break;

@@ -59,7 +59,10 @@ public static class GalForgeServices
             return registry;
         });
         services.AddSingleton<EngineDetector>();
+        services.AddSingleton<GlobalSearchService>();
         services.AddSingleton<ISpriteCompositor>(_ => StudioRegistration.CreateCompositor());
+        services.AddSingleton<SpriteManifestLoader>();
+        services.AddSingleton<SpriteBatchQueueService>();
         services.AddSingleton<ExtractionOrchestrator>();
         services.AddSingleton<ArchiveRepackService>();
         services.AddSingleton<ImageConversionService>();
