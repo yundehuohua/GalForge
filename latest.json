@@ -1,21 +1,21 @@
 {
   "schemaVersion": 1,
-  "version": "1.3.0",
-  "tag": "v1.3.0",
-  "publishedAt": "2027-01-01T01:18:41Z",
-  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.3.0",
+  "version": "1.4.0",
+  "tag": "v1.4.0",
+  "publishedAt": "2027-01-02T05:01:08Z",
+  "releasePageUrl": "https://github.com/yundehuohua/GalForge/releases/tag/v1.4.0",
   "notes": [
-    "新增 133 个归档读取器、78 个图像解码器和 15 个音频解码器，改进 Selene KCAP 封包支持。",
-    "新增 Siglus、CatSystem2、Escu:de、BGI 和 NeXAS 五类脚本回写，支持批量处理。",
-    "支持预览 Kirikiri PBD 图层表、按坐标导入立绘及自动匹配 TLG 切片位置，改进高分辨率立绘自动对齐。",
-    "扩展 Siglus 和 Kirikiri 文本预览，修复 PBD 和 Artemis 场景脚本的格式误判。",
-    "新增社区方案包导入、个人方案损坏备份、脱敏诊断报告导出和命令行 --json-v2 输出。",
-    "重新设计桌面界面，优化格式探测速度，减少启动时的界面卡顿。"
+    "立绘元数据读取器由 6 类扩充至 27 类，覆盖 Artemis、BGI、Kirikiri、FVP、Escu:de、MAGES、Entis GLS、QLIE、PSD 等并支持同组差分自动拼合。",
+    "新增纸娃娃式差分搭配切换、按维度子集筛选批量导出与多角色整包队列合成，支持命名占位符与示例文件名预览。",
+    "图层栏新增关键词搜索、仅看可见、独显此层、全部隐藏与重做（Ctrl+Y / Ctrl+Shift+Z），导出接入裁切留白、最大尺寸与 PSD 仅可见图层。",
+    "资源浏览器新增虚拟化缩略图网格视图与 Ctrl+Shift+F 跨封包文件名及脚本全文全局搜索，双击结果可直接定位到对应行。",
+    "文本预览支持内嵌 Ctrl+F 查找与手动切换编码，音频预览支持音量调节、静音、单曲循环与自动连播。",
+    "CLI compose 支持直读元数据、--batch-all 与输入/伴随源文件防覆盖保护；修复 XP3 同内容多文件名覆盖与 BGI 伴随文件误判。"
   ],
   "winX64": {
-    "fileName": "GalForge-v1.3.0-win-x64.zip",
-    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.3.0/GalForge-v1.3.0-win-x64.zip",
-    "sha256": "E05CB92556E9A9B255D9919AE28264850F54E74D543ECF895A1123298D786044",
-    "sizeBytes": 62943336
+    "fileName": "GalForge-v1.4.0-win-x64.zip",
+    "downloadUrl": "https://github.com/yundehuohua/GalForge/releases/download/v1.4.0/GalForge-v1.4.0-win-x64.zip",
+    "sha256": "85731400DE991EB3EB79752694ECD8C0C8CCF3A9280055D3B9844D3E3178D7A5",
+    "sizeBytes": 63143202
   }
 }
